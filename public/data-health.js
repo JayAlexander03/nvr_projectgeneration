@@ -62,11 +62,15 @@ function drawStatus() {
   if (!health) return;
 
   const claimsSource = health.sources.find((s) => s.code === 'blm_claims_open');
-  const { latest, lastGood, due, isDue } = claimsSource;
-  const failed = Boolean((latest && isBad(latest.status)) || (sync && sync.lastError));
+  const { lastGood } = claimsSource;
+  const built = health.sources.filter((s) => s.built);
+  const isDue = built.some((s) => s.isDue);
+  const due = built.map((s) => s.due).filter(Boolean).sort()[0]; // dates in ISO form sort by time
+  const failed = built.some((s) => s.latest && isBad(s.latest.status)) || Boolean(sync && sync.lastError);
   $('headline').textContent = running ? 'Sync running'
     : failed ? 'The last sync did not finish'
     : !lastGood ? 'No claims loaded yet'
+    : built.some((s) => !s.lastGood) ? 'Some sources are not loaded yet'
     : isDue ? 'A sync is overdue'
     : 'Data is up to date';
   $('summary').textContent = !lastGood && running
@@ -75,22 +79,26 @@ function drawStatus() {
     ? 'Run a sync to copy the open claims from BLM. It takes a few minutes.'
     : claims(health.states.reduce((sum, s) => sum + s.open, 0)) + ', copied from BLM on ' +
       dateTime(lastGood.finished_at) + '. ' +
-      (isDue ? 'The next sync was due ' : 'The next sync is due ') + date(due) + ' and runs when the app starts.';
+      (isDue ? 'A sync is due and runs when the app starts.' : 'The next sync is due ' + date(due) + ' and runs when the app starts.');
 }
 
 function drawAttention() {
   const items = [];
   const add = (title, text) => items.push(el('li', {}, el('strong', {}, title), ' ' + text));
   if (sync && sync.lastError && !sync.running) add('The last sync stopped.', sync.lastError);
-  for (const s of health.sources.filter((x) => x.built && x.latest)) {
+  for (const s of health.sources.filter((x) => x.built)) {
+    if (!s.latest) {
+      add(s.title + ': not loaded yet.', 'Nothing in the app takes it into account.');
+      continue;
+    }
     const { status, message } = s.latest;
-    if (isBad(status) && !(sync && sync.lastError === message)) {
+    if (isBad(status)) {
       add(s.title + ': ' + RESULTS[status].toLowerCase() + '.',
         (message && message !== 'interrupted' ? message + ' ' : '') +
         (s.lastGood ? 'The app is still using the data from ' + date(s.lastGood.finished_at) + '.' : 'There is no earlier data.'));
-    } else if (status === 'warning') {
-      add(s.title + ': warnings.', message || '');
     }
+    // The warnings of the data in use, also when a later attempt failed.
+    if (s.lastGood && s.lastGood.status === 'warning') add(s.title + ': warnings.', s.lastGood.message || '');
   }
   const covered = health.states.filter((s) => s.covered);
   const missing = covered.reduce((sum, s) => sum + s.no_shape, 0);

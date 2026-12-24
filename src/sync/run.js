@@ -50,7 +50,7 @@ async function recordSync(db, sourceCode, work) {
         `UPDATE meta.sync_run SET finished_at = now(), status = 'failed', message = $2
           WHERE id = $1 AND status = 'running'`,
         [runId, err.message]
-      ).catch(() => {}); // connection lost: the next sync marks the run as interrupted
+      ).then(() => { err.recorded = true; }, () => {}); // connection lost: the next sync marks the run as interrupted
       throw err;
     }
   } finally {

@@ -3,12 +3,32 @@
 
 const { syncStates } = require('./states');
 const { syncOpenClaims } = require('./open-claims');
+const { SOURCES: LISTINGS, syncClaimants } = require('./claimants');
+const { syncInferredOwners } = require('./inferred-owners');
+const { syncGrid } = require('./grid');
+const { syncSurface, syncDesignation } = require('./land-status');
+const { syncWithdrawals } = require('./withdrawals');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue.
 const STEPS = {
   states: { source: 'blm_states', once: true, run: syncStates },
   claims: { source: 'blm_claims_open', run: syncOpenClaims },
+  // One step per listing service, so one failing does not stop the others:
+  // names-nv, names-az ... names-wy.
+  ...Object.fromEntries(LISTINGS.map((source) => [
+    source.replace('claims_', 'names-').replaceAll('_', '-'), { source, run: syncClaimants(source) },
+  ])),
+  // Reads only what the claims and names steps stored, so it follows them all.
+  'inferred-owners': { source: 'claims_inferred', run: syncInferredOwners },
+  withdrawals: { source: 'blm_withdrawals', run: syncWithdrawals },
+  wilderness: { source: 'blm_wilderness_wsa', run: syncDesignation('blm_wilderness_wsa') },
+  'study-areas': { source: 'blm_wsa', run: syncDesignation('blm_wsa') },
+  monuments: { source: 'blm_monuments_nca', run: syncDesignation('blm_monuments_nca') },
+  acec: { source: 'blm_acec', run: syncDesignation('blm_acec') },
+  'usfs-wilderness': { source: 'usfs_wilderness', run: syncDesignation('usfs_wilderness') },
+  surface: { source: 'blm_sma', run: syncSurface },
+  grid: { source: 'blm_plss', once: true, run: syncGrid },
 };
 
 // The steps a plain sync runs. Data loaded once is skipped, unless it is

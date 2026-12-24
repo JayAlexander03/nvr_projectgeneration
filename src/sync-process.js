@@ -7,17 +7,21 @@ const { spawn } = require('node:child_process');
 
 const SCRIPT = path.join(__dirname, '..', 'scripts', 'sync.js');
 
+// Exit code of a sync whose failures are all in the sources' own records.
+const RECORDED = 2;
+
 function createSyncProcess({ script = SCRIPT, env = process.env, log = console.log } = {}) {
   let child = null;
   let lastError = null;
   let lastErrorAt = null;
 
-  // Returns false when a sync started here is still running.
-  function start() {
+  // Runs the named steps, or every step a plain sync runs. Returns false when
+  // a sync started here is still running.
+  function start(steps = []) {
     if (child) return false;
     lastError = null;
     let errorText = '';
-    const started = spawn(process.execPath, [script], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const started = spawn(process.execPath, [script, ...steps], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     child = started;
     started.stdout.on('data', (chunk) => log(String(chunk).trimEnd()));
     started.stderr.on('data', (chunk) => { errorText = (errorText + chunk).slice(-4000); });
@@ -30,7 +34,7 @@ function createSyncProcess({ script = SCRIPT, env = process.env, log = console.l
       if (message) log('sync failed: ' + message);
     };
     started.on('error', (err) => end(err.message));
-    started.on('close', (code) => end(code === 0 ? null : errorText.trim() || 'the sync stopped unexpectedly'));
+    started.on('close', (code) => end(code === 0 || code === RECORDED ? null : errorText.trim() || 'the sync stopped unexpectedly'));
     return true;
   }
 

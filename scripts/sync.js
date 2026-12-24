@@ -1,6 +1,6 @@
 // Copies remote sources into the local database.
 // Usage: npm run sync              everything that is built so far
-//        npm run sync -- claims    one step (states, claims)
+//        npm run sync -- claims    one step; the steps are listed in src/sync/steps.js
 'use strict';
 
 const { connect, explain } = require('../src/db');
@@ -28,16 +28,29 @@ async function main() {
   try {
     const steps = asked.length > 0 ? asked : await stepsToRun(db);
     const arcgis = createArcgisClient();
+    // One source failing does not stop the others.
+    const failures = [];
+    let failed = false;
     for (const name of steps) {
       console.log('sync ' + name);
       const started = Date.now();
-      const r = await STEPS[name].run(db, arcgis, { onProgress: progress() });
-      const seconds = Math.round((Date.now() - started) / 1000);
-      const parts = [['read', r.read], ['new', r.new], ['changed', r.changed], ['closed', r.closed],
-        ['without a shape', r.noShape]].filter(([, n]) => n !== undefined);
-      console.log('  ' + r.status + ' in ' + seconds + ' s: ' + parts.map(([l, n]) => n + ' ' + l).join(', '));
-      if (r.message) console.log('  ' + r.message);
+      try {
+        const r = await STEPS[name].run(db, arcgis, { onProgress: progress() });
+        const seconds = Math.round((Date.now() - started) / 1000);
+        const parts = [['read', r.read], ['new', r.new], ['changed', r.changed], ['closed', r.closed],
+          ['without a shape', r.noShape]].filter(([, n]) => n != null);
+        console.log('  ' + r.status + ' in ' + seconds + ' s: ' + parts.map(([l, n]) => n + ' ' + l).join(', '));
+        if (r.message) console.log('  ' + r.message);
+      } catch (err) {
+        if (explain(err)) throw err; // the database itself: nothing further can work
+        console.log('  failed: ' + err.message);
+        failed = true;
+        if (!err.recorded) failures.push(name + ': ' + err.message);
+      }
     }
+    // Exit code 2 says every failure is in its source's own record.
+    if (failures.length > 0) throw new Error(failures.join('\n'));
+    if (failed) process.exitCode = 2;
   } finally {
     await db.end();
   }

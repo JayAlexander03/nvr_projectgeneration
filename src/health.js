@@ -34,12 +34,8 @@ async function currentRun(db) {
   return rows[0] || null;
 }
 
-async function lastSuccessAt(db) {
-  const { rows } = await db.query(
-    `SELECT max(finished_at) AS at FROM meta.sync_run
-      WHERE status IN ('ok', 'warning') AND source_code = 'blm_claims_open'`
-  );
-  return rows[0].at;
+async function lastRunAt(db) {
+  return (await db.query('SELECT max(started_at) AS at FROM meta.sync_run')).rows[0].at;
 }
 
 // When each step last succeeded and whether it is due again.
@@ -74,7 +70,7 @@ async function readHealth(db, now = new Date()) {
   );
   const runs = await db.query(
     `SELECT ${RUN_COLUMNS}, (SELECT title FROM meta.source WHERE code = source_code) AS title
-       FROM meta.sync_run ORDER BY id DESC LIMIT 20`
+       FROM meta.sync_run ORDER BY id DESC LIMIT 40`
   );
   const covered = (await getSetting(db, 'states')).split(',');
   const states = await db.query(
@@ -107,4 +103,4 @@ async function readHealth(db, now = new Date()) {
   };
 }
 
-module.exports = { readHealth, currentRun, isSyncLocked, lastSuccessAt, schedule };
+module.exports = { readHealth, currentRun, isSyncLocked, lastRunAt, schedule };

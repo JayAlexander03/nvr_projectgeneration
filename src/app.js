@@ -4,7 +4,7 @@
 const path = require('node:path');
 const express = require('express');
 const { explain } = require('./db');
-const { readHealth, currentRun, lastSuccessAt } = require('./health');
+const { readHealth, currentRun, lastRunAt } = require('./health');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -31,12 +31,12 @@ function createApp({ db, sync }) {
 
   const syncState = async () => {
     const run = await currentRun(db);
-    // A failure stops mattering once any later sync succeeded, even one
-    // started from the command line.
+    // Only failures that are in no source's record. One stops mattering once a
+    // later sync got as far as a source.
     let { lastError } = sync;
     if (lastError) {
-      const success = await lastSuccessAt(db);
-      if (success && success > sync.lastErrorAt) lastError = null;
+      const recorded = await lastRunAt(db);
+      if (recorded && recorded > sync.lastErrorAt) lastError = null;
     }
     return { running: sync.running || run !== null, run, lastError };
   };

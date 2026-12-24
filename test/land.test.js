@@ -1,0 +1,302 @@
+// Grid, surface, designation and withdrawal syncs against a scratch database.
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { connect } = require('../src/db');
+const { syncGrid } = require('../src/sync/grid');
+const { syncSurface, syncDesignation } = require('../src/sync/land-status');
+const { syncWithdrawals } = require('../src/sync/withdrawals');
+const { createScratchDatabase } = require('./helpers/scratch-database');
+
+const box = (x, y, w = 0.01, h = w) => ({
+  type: 'Polygon',
+  coordinates: [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]],
+});
+
+// Stands in for the ArcGIS client. `layers` maps the end of a layer address to
+// its records; a where clause on PLSSID is honoured, others pass everything.
+const source = (layers, { vanished = 0, listed = Infinity } = {}) => {
+  const rowsOf = (url, where = '') => {
+    const key = Object.keys(layers).find((k) => url.endsWith(k));
+    const prefix = /PLSSID LIKE '(..)%'/.exec(where);
+    return layers[key].filter((r) => !prefix || r.PLSSID.startsWith(prefix[1]));
+  };
+  const asked = [];
+  return {
+    asked,
+    findLayer: async (url, pattern) => url + (pattern.test('PLSS Township') ? '/1' : '/2'),
+    describeIds: async () => ({ idField: 'OBJECTID' }),
+    count: async (url, where) => { asked.push(where); return rowsOf(url, where).length; },
+    async readLayer(url, { where, onPage }) {
+      const features = rowsOf(url, where).slice(0, listed).map(({ geometry, ...properties }, i) => ({
+        properties: { OBJECTID: i + 1, ...properties }, geometry,
+      }));
+      const kept = features.slice(0, features.length - vanished);
+      if (kept.length > 0) await onPage(kept);
+      return { expected: features.length, read: kept.length, vanished: Array(vanished).fill(0) };
+    },
+  };
+};
+
+let scratch;
+let db;
+test.before(async () => {
+  scratch = await createScratchDatabase('land');
+  db = await connect({ database: scratch.name });
+});
+test.after(async () => {
+  if (db) await db.end();
+  await scratch.drop();
+});
+const statesAre = (list) => db.query("UPDATE meta.setting SET value = $1 WHERE key = 'states'", [list]);
+let drafts;
+test.beforeEach(async () => {
+  // The draft rules that come with the database, kept for the test about them.
+  drafts ??= {
+    rules: (await db.query('SELECT * FROM land.withdrawal_rule')).rows,
+    terms: (await db.query('SELECT * FROM land.segregation_rule')).rows,
+    cases: (await db.query('SELECT * FROM land.withdrawal_case_rule')).rows,
+  };
+  await statesAre('NV');
+  await db.query(`TRUNCATE land.township, land.section, land.surface, land.designation, land.withdrawal,
+                  land.withdrawal_rule, land.segregation_rule, land.withdrawal_case_rule, meta.sync_run CASCADE`);
+});
+const rows = async (sql, args) => (await db.query(sql, args)).rows;
+
+const townships = [{ PLSSID: 'NV1', TWNSHPLAB: '1N 1E', geometry: box(-117, 39, 0.1) }];
+const section = (over) => ({
+  PLSSID: 'NV1', FRSTDIVID: 'NV1SN010', FRSTDIVTYP: 'SN', FRSTDIVLAB: '1', SURVTYPTXT: null, geometry: box(-117, 39), ...over,
+});
+
+test('grid: pieces of one section become one cell, blank ids stay apart', async () => {
+  const r = await syncGrid(db, source({
+    '/1': townships,
+    '/2': [
+      section(), section({ geometry: box(-116.99, 39) }),
+      section({ FRSTDIVID: 'NV1UP020', FRSTDIVTYP: 'UP', FRSTDIVLAB: '2' }),
+      section({ FRSTDIVID: 'NV1SN030', SURVTYPTXT: 'Unsurveyed Protracted', FRSTDIVLAB: '3' }),
+      section({ FRSTDIVID: ' ' }), section({ FRSTDIVID: null }),
+    ],
+  }));
+  assert.equal(r.status, 'ok');
+  assert.match(r.message, /1 townships and 5 sections/);
+  const cells = await rows('SELECT section_id AS id, state, is_surveyed AS s, ST_NumGeometries(geom) AS parts, round(ST_Area(geom)::numeric, 6)::text AS area FROM land.section ORDER BY 1');
+  assert.deepEqual(cells.find((c) => c.id === 'NV1SN010'), { id: 'NV1SN010', state: 'NV', s: true, parts: 1, area: '0.000200' });
+  assert.equal(cells.find((c) => c.id === 'NV1UP020').s, false);
+  assert.equal(cells.find((c) => c.id === 'NV1SN030').s, false);
+  assert.equal(cells.filter((c) => c.id.startsWith('NV1:')).length, 2);
+});
+
+test('land layers must be read completely, and may not shrink', async () => {
+  const surface = (n) => Array.from({ length: n }, (_, i) => ({ ADMIN_ST: 'NV', ADMIN_AGENCY_CODE: 'BLM', geometry: box(-117 + i * 0.1, 39) }));
+  await syncSurface(db, source({ '/1': surface(20) }));
+  await assert.rejects(syncSurface(db, source({ '/1': surface(20) }, { vanished: 1 })), /could not be read/);
+  await assert.rejects(syncSurface(db, source({ '/1': surface(17) })), /stopped/);
+  await assert.rejects(syncSurface(db, source({ '/1': [] })), /no records/);
+  assert.equal((await rows('SELECT 1 FROM land.surface')).length, 20);
+});
+
+test('surface: classes follow the agreed rules and nothing is lost in cutting', async () => {
+  await statesAre('OR,UT,WA');
+  const codes = ['BLM', 'USFS', 'PVT', 'UND', 'NPS', 'ST', null];
+  const many = { type: 'Polygon', coordinates: [[...Array.from({ length: 1000 }, (_, i) => [
+    -110 + Math.cos((i / 1000) * 2 * Math.PI), 40 + Math.sin((i / 1000) * 2 * Math.PI)]), [-109, 40]]] };
+  const s = source({ '/1': [
+    ...codes.map((c, i) => ({ ADMIN_ST: 'OR', ADMIN_AGENCY_CODE: c, geometry: box(-117 + i, 39) })),
+    { ADMIN_ST: 'UT', ADMIN_AGENCY_CODE: 'BLM', geometry: many },
+    { ADMIN_ST: 'UT', ADMIN_AGENCY_CODE: 'NPS', geometry: { type: 'MultiPolygon', coordinates: [box(-100, 39).coordinates, box(-99, 39).coordinates] } },
+  ] });
+  const r = await syncSurface(db, s);
+  assert.deepEqual([r.read, r.noShape], [9, 0]);
+  assert.equal((await rows("SELECT 1 FROM land.surface WHERE admin_state = 'UT' AND agency_code = 'NPS'")).length, 2);
+  assert.doesNotMatch(s.asked[0], /WA/);
+  const classes = Object.fromEntries((await rows("SELECT agency_code, land_class FROM land.surface WHERE admin_state = 'OR' ORDER BY 1")).map((r) => [r.agency_code, r.land_class]));
+  assert.deepEqual(classes, { BLM: 'open', NPS: 'excluded', PVT: 'private', ST: 'excluded', UND: 'excluded', USFS: 'open' });
+  const [cut] = await rows("SELECT count(*)::int AS n, max(ST_NPoints(geom))::int AS corners, sum(ST_Area(geom)) AS area FROM land.surface WHERE admin_state = 'UT' AND agency_code = 'BLM'");
+  assert.ok(cut.n > 1 && cut.corners <= 256);
+  assert.ok(Math.abs(cut.area - Math.PI) < 0.001);
+});
+
+test('designations: study areas stay open, each source replaces only its own', async () => {
+  const wild = source({ '/0': [{ NLCS_NAME: 'A', geometry: box(-117, 39) }], '/1': [{ NLCS_NAME: 'B', geometry: box(-116, 39) }] });
+  await syncDesignation('blm_wilderness_wsa')(db, wild);
+  await syncDesignation('blm_wsa')(db, wild);
+  await syncDesignation('blm_wsa')(db, wild);
+  await syncDesignation('blm_monuments_nca')(db, source({ '/0': [
+    { NCA_NAME: 'X', sma_code: 'BLM_NM', geometry: box(-115, 39) },
+    { NCA_NAME: 'Y National Conservation Area', sma_code: null, geometry: box(-114, 39) },
+    { NCA_NAME: 'Z Outstanding Natural Area', sma_code: 'BLM_ONA', geometry: box(-113, 39) },
+  ] }));
+  assert.deepEqual(await rows('SELECT name, kind, closes_land AS c FROM land.designation ORDER BY name'), [
+    { name: 'A', kind: 'wilderness', c: true },
+    { name: 'B', kind: 'wilderness_study_area', c: false },
+    { name: 'X', kind: 'national_monument', c: true },
+    { name: 'Y National Conservation Area', kind: 'conservation_area', c: true },
+    { name: 'Z Outstanding Natural Area', kind: 'other', c: true },
+  ]);
+});
+
+const wdl = (nr, type, disp, seg = null, over = {}) => ({
+  CSE_NR: nr, CSE_TYPE_NR: type, CSE_DISP: disp, SEG_MIN: seg, GEO_STATE: 'NV', geometry: box(-117, 39), ...over,
+});
+
+test('withdrawals: the case field decides, then the rule for type and status', async () => {
+  await db.query(`INSERT INTO land.segregation_rule (term, effect) VALUES
+    ('LOCATABLE MINERALS', 'closes'), ('NONE', 'open'), ('CLSD-EXCP METALIFRUS MNG', 'closes_nonmetallic'), ('UNKNOWN', NULL)`);
+  await db.query(`INSERT INTO land.withdrawal_rule (agency, product_code, disposition, effect, use_segregation) VALUES
+    ('BLM', '1', '*', 'open', true), ('BLM', '1', 'Pending', 'closes', true), ('BLM', '2', '*', 'open', false)`);
+  const r = await syncWithdrawals(db, source({ '/1': [
+    wdl('a', '1', 'Authorized', 'LOCATABLE MINERALS'),
+    wdl('b', '1', 'Authorized', 'NONE,Locatable Minerals'),
+    wdl('c', '1', 'Authorized', 'CLSD-EXCP METALIFRUS MNG,NONE'),
+    wdl('d', '1', 'Authorized'),
+    wdl('e', '1', 'Pending', 'UNKNOWN'),
+    wdl('f', '2', 'Authorized', 'LOCATABLE MINERALS'),
+    wdl('g', '9', 'Authorized'),
+    wdl('h', '9', 'Authorized', 'LOCATABLE MINERALS', { geometry: null }),
+    wdl('i', '9', 'Authorized', 'NONE,Brand new', { geometry: null }),
+  ] }), { date: '2026-12-24' });
+  assert.deepEqual(
+    (await rows('SELECT case_number AS c, effect AS e, effect_basis AS b FROM land.withdrawal ORDER BY 1')).map((x) => [x.c, x.e, x.b]),
+    [['a', 'closes', 'segregation'], ['b', 'closes', 'segregation'], ['c', 'closes_nonmetallic', 'segregation'],
+      ['d', 'open', 'type'], ['e', 'closes', 'type'], ['f', 'open', 'type'], ['g', null, null], ['h', 'closes', 'segregation'], ['i', null, null]]
+  );
+  assert.equal(r.status, 'warning');
+  assert.match(r.message, /2 cases have no rule yet/);
+  assert.match(r.message, /2 cases that close land, or may close it, have no shape/);
+  assert.match(r.message, /without a rule: BRAND NEW/);
+
+  await db.query("INSERT INTO land.withdrawal_rule (agency, product_code, effect) VALUES ('BLM', '9', 'closes')");
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  assert.equal((await rows("SELECT effect FROM land.withdrawal WHERE case_number = 'g'"))[0].effect, 'closes');
+});
+
+test('withdrawals: dropped cases are kept as no longer current, and shapes survive', async () => {
+  const all = Array.from({ length: 20 }, (_, i) => wdl('c' + String(i).padStart(2, '0'), '1', 'Authorized'));
+  const first = await syncWithdrawals(db, source({ '/1': all }), { date: '2026-12-24' });
+  assert.equal(first.new, undefined);
+  const next = [{ ...all[0], geometry: null }, ...all.slice(1, 19), wdl('new', '1', 'Authorized')];
+  const r = await syncWithdrawals(db, source({ '/1': next }), { date: '2026-12-31' });
+  assert.deepEqual([r.new, r.closed], [1, 1]);
+  assert.deepEqual(
+    await rows("SELECT case_number AS c, is_current AS cur, first_seen::text AS f, last_seen::text AS l, geom IS NOT NULL AS g FROM land.withdrawal WHERE case_number IN ('c00','c19','new') ORDER BY 1"),
+    [{ c: 'c00', cur: true, f: '2026-12-24', l: '2026-12-31', g: true },
+      { c: 'c19', cur: false, f: '2026-12-24', l: '2026-12-24', g: true },
+      { c: 'new', cur: true, f: '2026-12-31', l: '2026-12-31', g: true }]
+  );
+});
+
+test('withdrawals: the drafted rules follow the agreed decisions', async () => {
+  const put = async (table, list) => {
+    for (const r of list) {
+      const keys = Object.keys(r);
+      await db.query(`INSERT INTO ${table} (${keys}) VALUES (${keys.map((_, i) => '$' + (i + 1))})`, Object.values(r));
+    }
+  };
+  await put('land.withdrawal_rule', drafts.rules);
+  await put('land.segregation_rule', drafts.terms);
+  await put('land.withdrawal_case_rule', drafts.cases);
+  const forest = { geometry: box(-117, 39, 0.2) }; // about 380 square kilometres
+  const METALS = 'CLSD-EXCP METALIFRUS MNG';
+  const cases = [
+    ['232113', 'Authorized', 'LOCATABLE MINERALS', 'open', forest],   // the forest itself
+    ['232113', 'Authorized', 'LOCATABLE MINERALS', 'closes'],         // a small site inside one
+    ['232113', 'Authorized', 'LOCATABLE MINERALS', 'closes', { ...forest, RCRD_ACRS: 1068 }], // small site, drawn large
+    ['232113', 'Authorized', 'LOCATABLE MINERALS', 'open', { ...forest, RCRD_ACRS: 1 }],      // placeholder acreage
+    ['232113', 'Authorized', null, 'open'],
+    ['231170', 'Interim', 'LOCATABLE MINERALS', 'closes'],
+    ['231170', 'Interim', 'LOCATABLE MINERALS', 'open', { CSE_NR: 'NVNV105892456' }], // ruled on by itself
+    ['232113', 'Pending', null, 'closes'],
+    ['231201', 'Pending', 'NONE', 'closes'],                  // pending always closes
+    ['231104', 'Pending', METALS, 'closes'],
+    ['231201', 'Status Record', null, 'open'],
+    ['231104', 'Authorized', METALS, 'closes_nonmetallic'],
+    ['231104', 'Authorized', null, 'closes_nonmetallic'],
+    ['231201', 'Authorized', null, 'closes'],
+    ['231201', 'Authorized', 'NONE', 'open'],
+    ['231201', 'Authorized', 'NONE,OTHER OR COMBINATIONS', 'closes'],  // unsettled wording: the type decides
+    ['231109', 'Authorized', 'SUBJECT TO SEC.24 OF FPA', 'open'],
+    ['231109', 'Authorized', 'SUBJECT TO SEC.24 OF FPA,' + METALS, 'closes_nonmetallic'],
+    ['231109', 'Authorized', METALS + ',Something new', 'closes_nonmetallic'],
+    ['231105', 'Authorized', 'OPN MIN LSE, CLSD MINING', 'closes'],
+    ['999999', 'Authorized', null, null],                     // a type BLM adds later
+  ];
+  await syncWithdrawals(db, source({ '/1': cases.map(([type, disp, seg, , over], i) => wdl('c' + String(i).padStart(2, '0'), type, disp, seg, over)) }));
+  const got = new Map((await rows('SELECT case_number, effect FROM land.withdrawal')).map((r) => [r.case_number, r.effect]));
+  cases.forEach((c, i) => {
+    const number = c[4]?.CSE_NR ?? 'c' + String(i).padStart(2, '0');
+    assert.equal(got.get(number), c[3], c.slice(0, 4).join(' | '));
+  });
+  assert.deepEqual((await rows('SELECT code FROM app.commodity WHERE is_metal ORDER BY code')).map((r) => r.code), ['ag', 'au', 'cu']);
+});
+
+test('withdrawals: a closing case without a shape is a warning by itself', async () => {
+  await db.query("INSERT INTO land.withdrawal_rule (agency, product_code, effect) VALUES ('BLM', '1', 'closes')");
+  const r = await syncWithdrawals(db, source({ '/1': [wdl('a', '1', 'Authorized', null, { geometry: null })] }));
+  assert.equal(r.status, 'warning');
+});
+
+test('withdrawals: repeated or missing case numbers stop the sync', async () => {
+  await assert.rejects(syncWithdrawals(db, source({ '/1': [wdl('a', '1', 'Authorized'), wdl('a', '1', 'Authorized')] })), /repeat a case number/);
+  await assert.rejects(syncWithdrawals(db, source({ '/1': [wdl(null, '1', 'Authorized')] })), /or have none/);
+});
+
+const wilderness = (n, over = {}) => Array.from({ length: n }, (_, i) => ({ NLCS_NAME: 'W' + i, geometry: box(-117 + i * 0.1, 39), ...over }));
+const syncWild = (list, options) => syncDesignation('blm_wilderness_wsa')(db, source({ '/0': list }, options));
+
+test('a short id list or a lost shape never replaces stored closures', async () => {
+  await syncWild(wilderness(20));
+  await assert.rejects(syncWild(wilderness(20), { listed: 0 }), /listed only 0 of its 20/);
+  await assert.rejects(syncWild(wilderness(20), { listed: 19 }), /listed only 19/);
+  await assert.rejects(syncWild([...wilderness(19), { NLCS_NAME: 'W19', geometry: null }]), /have no shape/);
+  assert.equal((await rows('SELECT 1 FROM land.designation')).length, 20);
+});
+
+test('designations no longer listed are named in a warning', async () => {
+  await syncWild(wilderness(20));
+  const r = await syncWild(wilderness(19));
+  assert.deepEqual([r.status, r.closed], ['warning', 1]);
+  assert.match(r.message, /No longer listed: W19\./);
+});
+
+test('overlapping parts of one area do not leave a hole', async () => {
+  const square = (x, y, w) => box(x, y, w).coordinates;
+  await syncWild([{ NLCS_NAME: 'A', geometry: { type: 'MultiPolygon', coordinates: [square(-117, 39, 0.4), square(-116.9, 39.1, 0.1)] } }]);
+  const [r] = await rows('SELECT round(sum(ST_Area(geom))::numeric, 6)::text AS area FROM land.designation');
+  assert.equal(r.area, '0.160000');
+});
+
+test('monuments and conservation areas are told apart by name when the code is no help', async () => {
+  const r = await syncDesignation('blm_monuments_nca')(db, source({ '/0': [
+    { NCA_NAME: 'Bears Ears', sma_code: null, geometry: box(-117, 39) },
+    { NCA_NAME: "Baaj Nwaavjo I'tah Kukveni - Ancestral Footprints of the Grand Canyon", sma_code: null, geometry: box(-116, 39) },
+    { NCA_NAME: 'Red Cliffs', sma_code: 'BLM_NM', geometry: box(-115, 39) },
+    { NCA_NAME: 'Mystery', sma_code: null, geometry: box(-114, 39) },
+  ] }));
+  assert.deepEqual((await rows('SELECT kind FROM land.designation ORDER BY name')).map((x) => x.kind),
+    ['national_monument', 'national_monument', 'other', 'conservation_area']);
+  assert.match(r.message, /not recognised, still closed: Mystery\./);
+});
+
+test('a covered state with no records stops the grid and surface syncs', async () => {
+  await statesAre('NV,UT');
+  await assert.rejects(syncGrid(db, source({ '/1': townships, '/2': [section()] })), /no grid for UT/);
+  await assert.rejects(syncSurface(db, source({ '/1': [{ ADMIN_ST: 'NV', ADMIN_AGENCY_CODE: 'BLM', geometry: box(-117, 39) }] })), /nothing for UT/);
+});
+
+test('a hole on the edge of an area stays a hole', async () => {
+  const [outer] = box(-117, 39, 0.4).coordinates;
+  const [hole] = box(-117, 39.1, 0.1).coordinates;
+  const geometry = { type: 'Polygon', coordinates: [outer, hole] };
+  await syncSurface(db, source({ '/1': [{ ADMIN_ST: 'NV', ADMIN_AGENCY_CODE: 'BLM', geometry }] }));
+  await syncWild([{ NLCS_NAME: 'A', geometry }]);
+  for (const table of ['surface', 'designation']) {
+    const [r] = await rows(`SELECT round(sum(ST_Area(geom))::numeric, 6)::text AS area FROM land.${table}`);
+    assert.equal(r.area, '0.150000', table);
+  }
+});
+
+test('a failed sync is marked as recorded on its source', async () => {
+  await assert.rejects(syncWild([]), (err) => err.recorded === true);
+});

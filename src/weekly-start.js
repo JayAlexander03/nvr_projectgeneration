@@ -12,7 +12,7 @@ async function startWhenDue({ db, sync, log = console.log, retryMs = 15000, stop
       const due = (await schedule(db)).filter((step) => step.isDue).map((step) => step.name);
       if (due.length === 0 || (await isSyncLocked(db))) return false;
       log('sync is due (' + due.join(', ') + '), starting it');
-      return sync.start();
+      return sync.start(due);
     } catch (err) {
       if (!told) log(explain(err) || err.message);
       told = true;

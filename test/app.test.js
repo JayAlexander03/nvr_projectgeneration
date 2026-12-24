@@ -12,7 +12,7 @@ const { createApp } = require('../src/app');
 const { readHealth, schedule } = require('../src/health');
 const { createSyncProcess } = require('../src/sync-process');
 const { startWhenDue } = require('../src/weekly-start');
-const { stepsToRun } = require('../src/sync/steps');
+const { STEPS, stepsToRun } = require('../src/sync/steps');
 const { LOCK_KEY } = require('../src/sync/run');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
@@ -20,7 +20,7 @@ let scratch;
 let pool;
 let server;
 let base;
-const sync = { running: false, lastError: null, lastErrorAt: null, started: 0, start() { this.started += 1; this.running = true; return true; } };
+const sync = { running: false, lastError: null, lastErrorAt: null, started: 0, start(steps) { this.started += 1; this.steps = steps; this.running = true; return true; } };
 
 test.before(async () => {
   scratch = await createScratchDatabase('app');
@@ -46,6 +46,10 @@ const addRun = (source, status, startedAgo, over = {}) => pool.query(
    VALUES ($1, $2, now() - $3::interval, CASE WHEN $2 <> 'running' THEN now() - $3::interval END, $4, $5)`,
   [source, status, startedAgo, over.rows ?? 5, over.message ?? null]
 );
+// Marks every sync except `names` as done a moment ago.
+const finishOthers = async (...names) => {
+  for (const [name, step] of Object.entries(STEPS)) if (!names.includes(name)) await addRun(step.source, 'ok', '1 minute');
+};
 const find = (health, code) => health.sources.find((s) => s.code === code);
 
 test('an empty database reports nothing loaded and everything due', async () => {
@@ -53,16 +57,25 @@ test('an empty database reports nothing loaded and everything due', async () => 
   const claims = find(health, 'blm_claims_open');
   assert.deepEqual([claims.built, claims.latest, claims.lastGood, claims.isDue], [true, null, null, true]);
   assert.equal(find(health, 'usfs_ownership'), undefined);
-  assert.equal(find(health, 'blm_plss').built, false);
-  assert.deepEqual((await schedule(pool)).filter((s) => s.isDue).map((s) => s.name), ['states', 'claims']);
+  assert.equal(find(health, 'usgs_mrds').built, false);
+  assert.ok((await schedule(pool)).every((s) => s.isDue));
+});
+
+test('inferred owners run after the claims and every listing', async () => {
+  const order = await stepsToRun(pool);
+  const at = order.indexOf('inferred-owners');
+  const inputs = order.filter((name) => name === 'claims' || name.startsWith('names-'));
+  assert.equal(inputs.length, 11);
+  assert.ok(inputs.every((name) => order.indexOf(name) < at));
 });
 
 test('weekly sources fall due after 7 days, state boundaries never do', async () => {
   await addRun('blm_states', 'ok', '400 days');
   await addRun('blm_claims_open', 'warning', '6 days 23 hours');
-  assert.deepEqual((await schedule(pool)).map((s) => s.isDue), [false, false]);
-  const later = new Date(Date.now() + 2 * 60 * 60 * 1000);
-  assert.deepEqual((await schedule(pool, later)).map((s) => s.isDue), [false, true]);
+  await finishOthers('states', 'claims');
+  const due = async (now) => (await schedule(pool, now)).filter((s) => s.isDue).map((s) => s.name);
+  assert.deepEqual(await due(), []);
+  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims']);
 });
 
 test('a failed attempt does not hide the data in use or reset the schedule', async () => {
@@ -151,6 +164,10 @@ test('the sync process reports failure and can be started again', async () => {
     await until(() => !runner.running);
     assert.equal(runner.lastError, 'no database');
     assert.ok(runner.lastErrorAt instanceof Date);
+    fs.writeFileSync(script, 'process.exit(2)'); // failures are in the sources' records
+    assert.equal(runner.start(), true);
+    await until(() => !runner.running);
+    assert.equal(runner.lastError, null);
     fs.writeFileSync(script, '');
     assert.equal(runner.start(), true);
     await until(() => !runner.running);
@@ -160,27 +177,29 @@ test('the sync process reports failure and can be started again', async () => {
   }
 });
 
-test('a failure is dropped once a later sync succeeds', async () => {
+test('an unrecorded failure is reported until a later sync reaches a source', async () => {
   const lastError = async () => (await (await fetch(base + '/api/sync')).json()).lastError;
   Object.assign(sync, { lastError: 'source down', lastErrorAt: new Date(Date.now() - 60 * 60 * 1000) });
   await addRun('blm_claims_open', 'ok', '2 hours');
   assert.equal(await lastError(), 'source down');
-  await addRun('blm_claims_open', 'ok', '1 minute');
+  await addRun('blm_wsa', 'failed', '1 minute');
   assert.equal(await lastError(), null);
 });
 
 test('state boundaries are loaded once, and again after a failed attempt', async () => {
-  assert.deepEqual(await stepsToRun(pool), ['states', 'claims']);
+  assert.deepEqual(await stepsToRun(pool), Object.keys(STEPS));
   await addRun('blm_states', 'ok', '3 days');
-  assert.deepEqual(await stepsToRun(pool), ['claims']);
+  await addRun('blm_plss', 'ok', '3 days');
+  assert.deepEqual(await stepsToRun(pool), Object.keys(STEPS).filter((name) => !['states', 'grid'].includes(name)));
   await addRun('blm_states', 'failed', '1 day');
-  assert.deepEqual(await stepsToRun(pool), ['states', 'claims']);
+  assert.equal((await stepsToRun(pool)).includes('states'), true);
 });
 
 test('the weekly sync starts only when due and not beside another', async () => {
   const quiet = { db: pool, sync, log: () => {} };
   await addRun('blm_states', 'ok', '30 days');
   await addRun('blm_claims_open', 'ok', '1 day');
+  await finishOthers('states', 'claims');
   assert.equal(await startWhenDue(quiet), false);
   await pool.query("UPDATE meta.sync_run SET finished_at = now() - interval '8 days'");
   const worker = await connect({ database: scratch.name });
@@ -191,6 +210,8 @@ test('the weekly sync starts only when due and not beside another', async () => 
   await worker.end();
   assert.equal(await startWhenDue(quiet), true);
   assert.equal(sync.started, 1);
+  assert.equal(sync.steps.includes('claims'), true);
+  assert.equal(sync.steps.includes('grid'), false); // loaded once, never overdue
 });
 
 test('the weekly sync waits for a database that is not up yet', async () => {
