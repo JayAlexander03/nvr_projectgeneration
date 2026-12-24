@@ -1,0 +1,21 @@
+{
+  "name": "nvresources-projectgeneration",
+  "version": "0.3.0",
+  "description": "Finds open, prospective ground on BLM and USFS land and tracks claim staking across the western US",
+  "private": true,
+  "scripts": {
+    "db:up": "docker compose up -d --wait db",
+    "db:psql": "docker exec -it nvr-db psql -U nvr nvr",
+    "db:down": "docker compose down",
+    "db:migrate": "node scripts/migrate.js",
+    "sync": "node scripts/sync.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "dotenv": "^17.2.0",
+    "pg": "^8.13.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

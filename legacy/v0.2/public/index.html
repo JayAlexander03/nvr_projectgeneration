@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NV Resources — Project Generation</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header>
+  <h1>NV Resources — Project Generation</h1>
+  <div class="controls">
+    <label>State <select id="state"><option value="">All</option><option value="NEVADA">Nevada</option><option value="ARIZONA">Arizona</option><option value="UTAH">Utah</option><option value="CALIFORNIA">California</option><option value="IDAHO">Idaho</option><option value="OREGON">Oregon</option><option value="MONTANA">Montana</option><option value="WYOMING">Wyoming</option><option value="COLORADO">Colorado</option><option value="NEW MEXICO">New Mexico</option></select></label>
+    <label>Commodity <input id="commodity" placeholder="e.g. lithium" /></label>
+    <label>PLSS tile <input id="plss" placeholder="e.g. T12N R45E Sec 14" /></label>
+    <button id="load">Load layers</button>
+    <button id="plssBtn" class="secondary">PLSS grid</button>
+    <button id="scoreBtn" class="secondary">Score area</button>
+    <button id="watchlist">Watchlist (new claims)</button>
+    <span id="status"></span>
+  </div>
+</header>
+<div id="map"></div>
+<aside id="panel" class="hidden">
+  <h2>Candidate area</h2>
+  <form id="candidate-form">
+    <label>Name <input name="name" required /></label>
+    <label>Commodity <input name="commodity" required /></label>
+    <label>PLSS tile <input name="plss" required /></label>
+    <label>Score <span id="score">—</span></label>
+    <button type="submit">Save candidate</button>
+  </form>
+  <button id="close-panel">Close</button>
+</aside>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

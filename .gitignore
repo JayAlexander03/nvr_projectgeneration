@@ -1,0 +1,17 @@
+# dependencies
+node_modules/
+
+# secrets and local settings
+.env
+
+# local databases and downloaded data
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+data/
+backups/
+
+# OS and editor files
+Thumbs.db
+.DS_Store
+.vscode/

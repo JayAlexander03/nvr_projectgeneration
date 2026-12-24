@@ -1,0 +1,27 @@
+# Local database for the app. No password: the port is bound to this PC only
+# (127.0.0.1), so nothing outside the machine can reach it. Add a password
+# before the database ever moves to a server.
+#
+# Host port 5433 is used so the container never collides with another
+# PostgreSQL already listening on the default port 5432.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: nvr-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER:-nvr}
+      POSTGRES_DB: ${PGDATABASE:-nvr}
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:${PGPORT:-5433}:5432"
+    volumes:
+      - nvr-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-nvr} -d ${PGDATABASE:-nvr}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  nvr-pgdata:

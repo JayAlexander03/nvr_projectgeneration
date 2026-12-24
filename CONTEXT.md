@@ -1,0 +1,71 @@
+# CONTEXT.md: domain glossary
+
+Glossary only. No implementation details.
+
+## Terms
+
+**Claim**
+A BLM unpatented mining claim or site on federal land, identified by its serial number. Open while BLM's disposition is anything other than closed.
+
+**Claimant**
+The person or company holding a claim, as a source spells it. Several claimants can belong to one company.
+
+**Private Individuals**
+How the app shows a claimant whose name the source has masked.
+
+**Inferred owner**
+A probable claimant assigned to a new claim from its name stem and neighbouring claims, shown until a source confirms the holder.
+
+**Company**
+A parent company maintained by the geologist, with ticker and market capitalization. Large means above US$100 million.
+
+**Commodity**
+The mineral target. At launch: gold, silver, copper, rare earth elements, fluorite.
+
+**Critical mineral**
+A mineral on the 2025 US List of Critical Minerals. Silver, copper, the rare earths and fluorspar are on it; gold is not.
+
+**Open land**
+BLM surface, USFS surface, and Wilderness Study Areas.
+
+**Private land**
+Shown by default and flagged "possible, not recommended".
+
+**Excluded land**
+Designated wilderness, national monuments, national conservation areas and similar units, Areas of Critical Environmental Concern, other designations that bar mining, withdrawals, land with an undetermined surface manager, and every other surface manager.
+
+**Withdrawal rule**
+A table, reviewed by the geologist, that says which withdrawal types and statuses close land to location.
+
+**Mineral estate**
+Not handled. The app considers surface management only.
+
+**Grid**
+Township, section, and quarter-quarter section (40 acres). The map shows larger cells when zoomed out and smaller cells when zoomed in.
+
+**Prospectivity**
+A 0 to 100 score for a grid cell and commodity: MRDS points matching the commodity (60%) plus recent staking within 5 km weighted by claimant size (40%).
+
+**Availability**
+The share of a grid cell that is open land and not covered by an active claim.
+
+**Candidate**
+A set of quarter-quarter sections saved by the geologist for one commodity. It never overlaps an active claim.
+
+**Candidate status**
+Candidate, Reviewing, then Project or Rejected. Changed manually. Comments can be added.
+
+**Activity**
+New claims, Notices and Plans of Operations across the 11 states, shown as a hotspot map over the last 90 days or 12 months.
+
+**Falling open**
+Claims recently closed or past their next payment date, ranked by the prospectivity of the ground beneath.
+
+**Sync**
+The weekly copy of every source into the local database. It runs at app start when the last sync is more than 7 days old and keeps dated history.
+
+**Staking / Vend**
+Out of scope. The app never generates location notices, tracks staking deadlines, or handles sales.
+
+**Admin**
+Single user who is also the only geologist. No email, no password, no roles.

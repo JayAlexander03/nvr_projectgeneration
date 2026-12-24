@@ -1,0 +1,31 @@
+# Project notes for Claude Code
+
+Read [HANDOFF.md](HANDOFF.md) first: it holds the project's purpose, every
+agreed decision, the data audit, the current state and the next steps.
+[CONTEXT.md](CONTEXT.md) is the glossary; use its terms in code and in the interface.
+
+## Working rules
+
+- Do not push to GitHub. The owner pushes; say when a build is fit to push.
+- Propose and ask before large changes; build phase by phase.
+- Open-source software and open data only.
+- Remote data services are read-only. Never call an edit operation on them.
+- Do not scrape `reports.blm.gov`.
+- The app never queries a government server at map time; sync into PostGIS first.
+- `legacy/v0.2` is reference only. Do not reuse its data access code.
+
+## Commands
+
+    npm install
+    npm run db:up        # start PostGIS in Docker (host port 5433, no password)
+    npm run db:migrate   # apply db/migrations
+    npm run db:psql      # open a SQL prompt in the container
+    npm run sync         # copy remote sources into the database (states, claims)
+    npm test             # needs the database container running
+    npm run db:down      # stop the database, keeping data
+
+## Conventions
+
+- Node.js 22, CommonJS, no build step so far.
+- Geometry is stored in EPSG:4326; cast to geography for areas and distances.
+- Schema changes go in a new numbered file in `db/migrations`; never edit an applied one.
