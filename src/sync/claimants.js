@@ -1,0 +1,430 @@
+// Copies claimant names from a claim listing service into claims.claimant and
+// claims.claim_holder, and the sections each claim is listed in, with the
+// listing's point for each, into claims.claim_section.
+//
+// A listing has one row per claim, claimant and piece of a section, so a claim
+// is many rows. Holders and sections are never deleted: one that drops out of
+// the listing is marked as no longer current.
+'use strict';
+
+const { inTransaction } = require('../db');
+const { recordSync, getSetting, today } = require('./run');
+
+const SOURCES = [
+  'claims_nv', 'claims_az', 'claims_ca', 'claims_co', 'claims_id',
+  'claims_mt', 'claims_nm', 'claims_or_wa', 'claims_ut', 'claims_wy',
+];
+// Nine sources are service addresses; the layer id differs in each.
+const LAYER_NAME = /Mining Claims Listings Points$/i;
+const HAS_LAYER_ID = /\/\d+$/;
+const FIELDS = [
+  'Serial_Number', 'Claimant', 'Customer_Id', 'LocDate', 'Next_Pmt_Due_Date',
+  'County', 'MTRS', 'Subdivision',
+];
+const SERIAL = /^[A-Z0-9]+$/;
+// Share of listed rows that may disappear while the layer is being read.
+const MAX_VANISHED_SHARE = 0.005;
+
+const LEGAL_SUFFIX = new Set([
+  'LLC', 'LC', 'INC', 'INCORPORATED', 'CORP', 'CORPORATION', 'CO', 'COMPANY',
+  'LTD', 'LIMITED', 'LP', 'LLP', 'LLLP', 'PLC', 'PLLC', 'ULC',
+]);
+
+const clean = (value) => {
+  const text = String(value ?? '').replaceAll('\u0000', '').trim();
+  return text === '' ? null : text;
+};
+const count = (n) => Number(n).toLocaleString('en-US');
+
+// 'D.T. Mining Co., LLC' -> 'DT MINING', so spellings of one company match.
+function normalizeName(name) {
+  const words = String(name ?? '')
+    .toUpperCase()
+    .replace(/[.'’]/g, '')
+    .replace(/&/g, ' AND ')
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+  while (words.length > 1 && LEGAL_SUFFIX.has(words[words.length - 1])) words.pop();
+  return words.join(' ');
+}
+
+// '2340067.0' -> '2340067'. Ids are text: some look like 'B20010025_001'.
+function cleanCustomerId(value) {
+  const id = clean(value);
+  return id === null ? null : id.replace(/\.0$/, '');
+}
+
+const isoDate = (year, month, day) => {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const valid = date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  return valid && year >= 1000 && year <= 9999 ? date.toISOString().slice(0, 10) : null;
+};
+
+// '9/1/2027' (Nevada) or '2027-09-01' (the others) -> '2027-09-01'.
+function parseDateText(value) {
+  const text = clean(value);
+  if (text === null) return null;
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
+  if (m) return isoDate(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  if (m) return isoDate(Number(m[3]), Number(m[1]), Number(m[2]));
+  return null;
+}
+
+// Milliseconds since 1970, UTC -> '1996-05-10'.
+function dateFromMs(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return null;
+  return isoDate(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+}
+
+const QUARTERS = ['NE', 'NW', 'SW', 'SE'];
+const HALVES = { N: ['NE', 'NW'], S: ['SW', 'SE'], E: ['NE', 'SE'], W: ['NW', 'SW'] };
+
+// The quarter sections a subdivision names: 'NW' -> NW, 'SWNE' (the south-west
+// quarter of the north-east quarter) -> NE, 'NW,SW' -> NW and SW,
+// 'Government Lot 3' -> none.
+function quartersOf(subdivision) {
+  const found = new Set();
+  for (const token of String(subdivision ?? '').toUpperCase().split(/[\s,]+/)) {
+    if (/^(?:[NSEW]2?)*?(?:[NS][EW])+$/.test(token)) found.add(token.slice(-2));
+    else if (/^[NSEW]2$/.test(token)) HALVES[token[0]].forEach((q) => found.add(q));
+  }
+  return QUARTERS.filter((q) => found.has(q));
+}
+
+// [longitude, latitude] of a listing point, or two nulls when it has none.
+function pointOf(geometry) {
+  const [lon, lat] = (geometry && geometry.type === 'Point' && geometry.coordinates) || [];
+  const usable = Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 90 &&
+    !(lon === 0 && lat === 0);
+  return usable ? [lon, lat] : [null, null];
+}
+
+// One listing row, cleaned. `date` is the day of the sync: later location dates are refused.
+function toRow({ properties: p, geometry }, { maskText, date }) {
+  const [lon, lat] = pointOf(geometry);
+  const name = clean(p.Claimant);
+  const isMasked = name === maskText;
+  const located = dateFromMs(p.LocDate);
+  const isFuture = located !== null && located > date;
+  const paymentText = clean(p.Next_Pmt_Due_Date);
+  const payment = parseDateText(paymentText);
+  return {
+    serial_number: clean(p.Serial_Number),
+    name_raw: name,
+    name_norm: name === null ? null : (isMasked ? name : normalizeName(name) || name.toUpperCase()),
+    customer_id: isMasked ? null : cleanCustomerId(p.Customer_Id),
+    is_masked: isMasked,
+    location_date: isFuture ? null : located,
+    next_payment_due: payment,
+    county: clean(p.County),
+    mtrs: clean(p.MTRS),
+    subdivision: clean(p.Subdivision) ?? '',
+    quarters: quartersOf(p.Subdivision),
+    lon,
+    lat,
+    futureDate: isFuture,
+    badPayment: paymentText !== null && payment === null,
+  };
+}
+
+async function createStage(db) {
+  await db.query('DROP TABLE IF EXISTS pg_temp.listing_stage, pg_temp.listing_claim, pg_temp.listing_holder, pg_temp.listing_section');
+  await db.query(
+    `CREATE TEMP TABLE listing_stage (
+       serial_number text NOT NULL, name_raw text, name_norm text, customer_id text, is_masked boolean NOT NULL,
+       location_date date, next_payment_due date, county text, mtrs text, subdivision text NOT NULL,
+       quarters text[] NOT NULL, lon float8, lat float8)`
+  );
+}
+
+async function stageRows(db, rows) {
+  if (rows.length === 0) return;
+  await db.query(
+    `INSERT INTO listing_stage
+     SELECT serial_number, name_raw, name_norm, customer_id, is_masked, location_date, next_payment_due,
+            county, mtrs, subdivision, quarters, lon, lat
+       FROM jsonb_to_recordset($1::jsonb) AS t (
+              serial_number text, name_raw text, name_norm text, customer_id text, is_masked boolean,
+              location_date date, next_payment_due date, county text, mtrs text, subdivision text,
+              quarters text[], lon float8, lat float8)`,
+    [JSON.stringify(rows)]
+  );
+}
+
+// One row per claim, and one per place it is listed in. Rows of one claim in
+// one place carry the same point; were they to differ, the lowest is taken.
+// The dates are the same on every row of a claim; the
+// county is not, so the one on most rows is taken, the first by name on a tie.
+async function summarizeStage(db) {
+  await db.query(
+    `CREATE TEMP TABLE listing_claim AS
+     SELECT s.serial_number, s.location_date, s.next_payment_due, c.county
+       FROM (SELECT serial_number, min(location_date) AS location_date,
+                    max(next_payment_due) AS next_payment_due
+               FROM listing_stage GROUP BY serial_number) s
+       LEFT JOIN (SELECT DISTINCT ON (serial_number) serial_number, county
+                    FROM (SELECT serial_number, county, count(*) AS n
+                            FROM listing_stage WHERE county IS NOT NULL GROUP BY 1, 2) by_county
+                   ORDER BY serial_number, n DESC, county) c USING (serial_number)`
+  );
+  await db.query('CREATE UNIQUE INDEX ON listing_claim (serial_number)');
+  await db.query(
+    `CREATE TEMP TABLE listing_section AS
+     SELECT serial_number, mtrs, subdivision, quarters,
+            ST_SetSRID(ST_MakePoint(p[1], p[2]), 4326)::geometry(Point, 4326) AS geom
+       FROM (SELECT serial_number, mtrs, subdivision, min(quarters) AS quarters,
+                    min(ARRAY[lon, lat]) FILTER (WHERE lon IS NOT NULL) AS p
+               FROM listing_stage WHERE mtrs IS NOT NULL GROUP BY 1, 2, 3) placed`
+  );
+  await db.query('CREATE INDEX ON listing_section (serial_number)');
+  await db.query('ANALYZE listing_claim');
+  await db.query('ANALYZE listing_section');
+}
+
+async function mergeClaimants(db) {
+  const added = await db.query(
+    `INSERT INTO claims.claimant (name_raw, name_norm, customer_id, is_masked)
+     SELECT DISTINCT ON (name_raw, customer_id) name_raw, name_norm, customer_id, is_masked
+       FROM listing_stage WHERE name_raw IS NOT NULL
+      ORDER BY name_raw, customer_id
+     ON CONFLICT DO NOTHING`
+  );
+  // Every masked row belongs to the one masked claimant, whatever its spelling.
+  await db.query(
+    `CREATE TEMP TABLE listing_holder AS
+     SELECT s.serial_number, c.id AS claimant_id
+       FROM (SELECT DISTINCT serial_number, name_raw, customer_id FROM listing_stage
+              WHERE name_raw IS NOT NULL AND NOT is_masked) s
+       JOIN claims.claimant c
+         ON c.name_raw = s.name_raw AND c.customer_id IS NOT DISTINCT FROM s.customer_id AND NOT c.is_masked
+     UNION
+     SELECT s.serial_number, c.id
+       FROM (SELECT DISTINCT serial_number FROM listing_stage WHERE is_masked) s
+       JOIN claims.claimant c ON c.is_masked`
+  );
+  await db.query('CREATE INDEX ON listing_holder (serial_number)');
+  await db.query('ANALYZE listing_holder');
+  return added.rowCount;
+}
+
+// A holder already stored under another source is left to that source while
+// it is current there, so two services can never undo each other's work.
+async function mergeHolders(db, sourceCode, date) {
+  const counts = (
+    await db.query(
+      `SELECT count(*)::int AS listed,
+              count(*) FILTER (WHERE h.serial_number IS NULL)::int AS new,
+              count(*) FILTER (WHERE NOT h.is_current)::int AS returned,
+              count(*) FILTER (WHERE h.is_current AND h.source_code = $1
+                AND (h.location_date, h.next_payment_due, h.county)
+                    IS DISTINCT FROM (c.location_date, c.next_payment_due, c.county))::int AS changed
+         FROM listing_holder l
+         JOIN listing_claim c USING (serial_number)
+         LEFT JOIN claims.claim_holder h
+           ON h.serial_number = l.serial_number AND h.claimant_id = l.claimant_id AND h.basis = 'source'`,
+      [sourceCode]
+    )
+  ).rows[0];
+  await db.query(
+    `INSERT INTO claims.claim_holder AS h (serial_number, claimant_id, basis, source_code, location_date,
+            next_payment_due, county, first_seen, last_seen, is_current)
+     SELECT l.serial_number, l.claimant_id, 'source', $1, c.location_date, c.next_payment_due, c.county,
+            $2, $2, true
+       FROM listing_holder l JOIN listing_claim c USING (serial_number)
+     ON CONFLICT (serial_number, claimant_id, basis) DO UPDATE
+        SET source_code = EXCLUDED.source_code, location_date = EXCLUDED.location_date,
+            next_payment_due = EXCLUDED.next_payment_due, county = EXCLUDED.county,
+            last_seen = EXCLUDED.last_seen, is_current = true
+      WHERE (NOT h.is_current OR h.source_code IS NOT DISTINCT FROM EXCLUDED.source_code)
+        AND (h.is_current, h.source_code, h.location_date, h.next_payment_due, h.county, h.last_seen)
+            IS DISTINCT FROM
+            (true, EXCLUDED.source_code, EXCLUDED.location_date, EXCLUDED.next_payment_due, EXCLUDED.county,
+             EXCLUDED.last_seen)`,
+    [sourceCode, date]
+  );
+  const ended = await db.query(
+    `UPDATE claims.claim_holder h SET is_current = false
+      WHERE h.source_code = $1 AND h.basis = 'source' AND h.is_current
+        AND NOT EXISTS (SELECT 1 FROM listing_holder l
+                         WHERE l.serial_number = h.serial_number AND l.claimant_id = h.claimant_id)`,
+    [sourceCode]
+  );
+  return { ...counts, ended: ended.rowCount };
+}
+
+async function mergeSections(db, sourceCode, date) {
+  const counts = (
+    await db.query(
+      `SELECT count(*)::int AS listed, count(*) FILTER (WHERE c.serial_number IS NULL)::int AS new,
+              count(*) FILTER (WHERE c.serial_number IS NOT NULL
+                AND ST_AsBinary(c.geom) IS DISTINCT FROM ST_AsBinary(l.geom))::int AS moved
+         FROM listing_section l
+         LEFT JOIN claims.claim_section c USING (serial_number, mtrs, subdivision)`
+    )
+  ).rows[0];
+  await db.query(
+    `INSERT INTO claims.claim_section AS c (serial_number, mtrs, subdivision, quarters, source_code,
+            first_seen, last_seen, is_current, geom)
+     SELECT serial_number, mtrs, subdivision, quarters, $1, $2, $2, true, geom FROM listing_section
+     ON CONFLICT (serial_number, mtrs, subdivision) DO UPDATE
+        SET quarters = EXCLUDED.quarters, source_code = EXCLUDED.source_code,
+            last_seen = EXCLUDED.last_seen, is_current = true, geom = EXCLUDED.geom
+      WHERE (NOT c.is_current OR c.source_code = EXCLUDED.source_code)
+        AND (c.is_current, c.source_code, c.quarters, c.last_seen, ST_AsBinary(c.geom))
+            IS DISTINCT FROM
+            (true, EXCLUDED.source_code, EXCLUDED.quarters, EXCLUDED.last_seen, ST_AsBinary(EXCLUDED.geom))`,
+    [sourceCode, date]
+  );
+  const ended = await db.query(
+    `UPDATE claims.claim_section c SET is_current = false
+      WHERE c.source_code = $1 AND c.is_current
+        AND NOT EXISTS (SELECT 1 FROM listing_section l
+                         WHERE l.serial_number = c.serial_number AND l.mtrs = c.mtrs
+                           AND l.subdivision = c.subdivision)`,
+    [sourceCode]
+  );
+  return { ...counts, ended: ended.rowCount };
+}
+
+// A sync of one listing service: syncClaimants('claims_nv')(db, arcgis, options).
+function syncClaimants(sourceCode) {
+  if (!SOURCES.includes(sourceCode)) throw new Error(sourceCode + ' is not a claim listing source');
+  return (db, arcgis, { date = today(), onProgress = () => {} } = {}) =>
+    recordSync(db, sourceCode, async (source, runId, { finish, progress }) => {
+      const maskText = await getSetting(db, 'masked_claimant_text');
+      const maxDropPercent = Number(await getSetting(db, 'sync_drop_stop_percent'));
+      const lastGood = (
+        await db.query(
+          `SELECT rows_read FROM meta.sync_run
+            WHERE source_code = $1 AND status IN ('ok', 'warning') AND rows_read IS NOT NULL
+            ORDER BY id DESC LIMIT 1`,
+          [sourceCode]
+        )
+      ).rows[0];
+      const claimsBefore = (
+        await db.query(
+          `SELECT count(DISTINCT serial_number)::int AS n FROM claims.claim_holder
+            WHERE source_code = $1 AND is_current`,
+          [sourceCode]
+        )
+      ).rows[0].n;
+      const stopIfTooFew = (now, before, what) => {
+        if (now === 0) throw new Error('stopped: the source returned no ' + what + '. Nothing was changed.');
+        if (now < before * (1 - maxDropPercent / 100)) {
+          throw new Error(
+            'stopped: the source has ' + now + ' ' + what + ', more than ' + maxDropPercent +
+            '% fewer than the ' + before + ' at the last good sync. Nothing was changed.'
+          );
+        }
+      };
+
+      const url = HAS_LAYER_ID.test(source.url) ? source.url : await arcgis.findLayer(source.url, LAYER_NAME);
+      await createStage(db);
+      let staged = 0;
+      let listed = 0;
+      let usable = 0;
+      let futureDates = 0;
+      let badPayments = 0;
+      const { expected, read, vanished } = await arcgis.readLayer(url, {
+        fields: FIELDS,
+        returnGeometry: true, // points only, so pages stay small
+        onStart: async (total) => {
+          stopIfTooFew(total, lastGood ? lastGood.rows_read : 0, 'rows');
+          listed = total;
+          onProgress(0, total);
+          await progress(0, total);
+        },
+        onPage: async (features) => {
+          const rows = features
+            .map((f) => toRow(f, { maskText, date }))
+            .filter((r) => r.serial_number && SERIAL.test(r.serial_number));
+          for (const r of rows) {
+            if (r.futureDate) futureDates += 1;
+            if (r.badPayment) badPayments += 1;
+          }
+          await stageRows(db, rows);
+          usable += rows.length;
+          staged += features.length;
+          onProgress(staged, listed);
+          await progress(staged, listed);
+        },
+      });
+      if (vanished.length > expected * MAX_VANISHED_SHARE) {
+        throw new Error(
+          'stopped: ' + vanished.length + ' of ' + expected +
+          ' listed rows could not be read. The source may be updating. Nothing was changed.'
+        );
+      }
+      stopIfTooFew(usable, lastGood ? lastGood.rows_read : 0, 'usable rows');
+      await db.query('CREATE INDEX ON listing_stage (serial_number)');
+      await db.query('ANALYZE listing_stage');
+      await summarizeStage(db);
+      const claims = (await db.query('SELECT count(*)::int AS n FROM listing_claim')).rows[0].n;
+      stopIfTooFew(claims, claimsBefore, 'claims');
+
+      const warnings = [];
+      if (vanished.length > 0) warnings.push(vanished.length + ' of ' + expected + ' rows changed at the source during the read.');
+      if (read > usable) warnings.push((read - usable) + ' rows had no usable serial number and were skipped.');
+
+      const result = await inTransaction(db, async () => {
+        const newClaimants = await mergeClaimants(db);
+        const holders = await mergeHolders(db, sourceCode, date);
+        const sections = await mergeSections(db, sourceCode, date);
+        const gaps = (
+          await db.query(
+            `SELECT count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM listing_holder h
+                                      WHERE h.serial_number = c.serial_number))::int AS no_claimant,
+                    count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM listing_section s
+                                      WHERE s.serial_number = c.serial_number))::int AS no_section,
+                    count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM listing_section s
+                                      WHERE s.serial_number = c.serial_number AND s.geom IS NOT NULL))::int AS no_point,
+                    count(*) FILTER (WHERE c.location_date IS NULL)::int AS no_date
+               FROM listing_claim c`
+          )
+        ).rows[0];
+        const notes = [
+          count(claims) + ' claims, ' + count(holders.listed) + ' holders, ' +
+          count(sections.listed) + ' section rows.',
+        ];
+        if (newClaimants > 0) notes.push(count(newClaimants) + ' new claimants.');
+        if (holders.returned > 0) notes.push(count(holders.returned) + ' holders returned to the listing.');
+        if (sections.new > 0 || sections.ended > 0) {
+          notes.push(count(sections.new) + ' section rows added, ' + count(sections.ended) + ' ended.');
+        }
+        if (gaps.no_claimant > 0) notes.push(count(gaps.no_claimant) + ' claims list no claimant.');
+        if (gaps.no_section > 0) notes.push(count(gaps.no_section) + ' claims list no section.');
+        if (gaps.no_point > 0) notes.push(count(gaps.no_point) + ' claims have no point.');
+        if (sections.moved > 0) notes.push(count(sections.moved) + ' section rows changed their point.');
+        if (gaps.no_date > 0) notes.push(count(gaps.no_date) + ' claims have no location date.');
+        if (futureDates > 0) notes.push(count(futureDates) + ' rows had a location date in the future, which was not stored.');
+        if (badPayments > 0) notes.push(count(badPayments) + ' rows had an unreadable payment date.');
+        const merged = {
+          read,
+          new: holders.new,
+          changed: holders.changed + holders.returned,
+          closed: holders.ended,
+          noShape: null,
+          claims,
+          newClaimants,
+          sections,
+          message: notes.join(' '),
+          warnings,
+        };
+        await finish(merged);
+        return merged;
+      });
+      // Housekeeping only: the sync is already saved.
+      await db.query('DROP TABLE IF EXISTS listing_stage, listing_claim, listing_holder, listing_section').catch(() => {});
+      await db.query('ANALYZE claims.claimant').catch(() => {});
+      await db.query('ANALYZE claims.claim_holder').catch(() => {});
+      await db.query('ANALYZE claims.claim_section').catch(() => {});
+      return result;
+    });
+}
+
+module.exports = { syncClaimants, SOURCES, normalizeName, cleanCustomerId, parseDateText, quartersOf };
