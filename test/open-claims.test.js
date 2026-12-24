@@ -4,14 +4,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { connect } = require('../src/db');
 const { syncOpenClaims, claimType } = require('../src/sync/open-claims');
 const { syncStates } = require('../src/sync/states');
 const { today } = require('../src/sync/run');
-
-const DATABASE = 'nvr_test_' + process.pid;
+const { createScratchDatabase } = require('./helpers/scratch-database');
 
 const box = (x, y, size = 0.01) => ({
   type: 'Polygon',
@@ -43,22 +40,19 @@ const source = (claims, { late = [], vanished = [], dead = false } = {}) => ({
   },
 });
 
+let scratch;
 let admin;
 let db;
 
 test.before(async () => {
-  admin = await connect();
-  await admin.query('CREATE DATABASE ' + DATABASE);
-  execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'migrate.js')], {
-    env: { ...process.env, PGDATABASE: DATABASE },
-  });
-  db = await connect({ database: DATABASE });
+  scratch = await createScratchDatabase('claims');
+  admin = scratch.admin;
+  db = await connect({ database: scratch.name });
 });
 
 test.after(async () => {
   if (db) await db.end();
-  await admin.query('DROP DATABASE IF EXISTS ' + DATABASE);
-  await admin.end();
+  await scratch.drop();
 });
 
 test.beforeEach(async () => {
@@ -116,6 +110,22 @@ test('later syncs record new, changed and closed claims, and nothing else', asyn
     `SELECT is_open, first_seen::text, last_seen::text, closed_seen::text FROM claims.claim WHERE serial_number = 'NV100'`
   );
   assert.deepEqual(gone, { is_open: false, first_seen: '2026-12-24', last_seen: '2026-12-24', closed_seen: '2026-12-31' });
+});
+
+test('progress is recorded while the source is being read', async () => {
+  const s = source(ten());
+  const { readLayer } = s;
+  const seen = [];
+  s.readLayer = (url, options) => readLayer(url, {
+    ...options,
+    onPage: async (page) => {
+      await options.onPage(page);
+      seen.push((await rows('SELECT status, rows_read, rows_expected FROM meta.sync_run'))[0]);
+    },
+  });
+  await syncOpenClaims(db, s, { date: '2026-12-24' });
+  assert.deepEqual(seen.map((r) => r.rows_read), [3, 6, 9, 10]);
+  assert.ok(seen.every((r) => r.status === 'running' && r.rows_expected === 10));
 });
 
 test('running the same data again changes nothing', async () => {
@@ -236,7 +246,7 @@ test('the run record is saved with the data', async () => {
 });
 
 test('a lost connection is reported, not a crash', async () => {
-  const own = await connect({ database: DATABASE });
+  const own = await connect({ database: scratch.name });
   const pid = (await own.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
   const s = source(ten());
   s.readLayer = async (url, { onPage }) => {
@@ -266,8 +276,7 @@ test('odd source rows do not break the load', async () => {
 });
 
 test('refuses to run beside another sync, and clears one that was cut off', async () => {
-  await admin.query('SELECT 1');
-  const other = await connect({ database: DATABASE });
+  const other = await connect({ database: scratch.name });
   await other.query('SELECT pg_advisory_lock(7205001)');
   await assert.rejects(sync(ten()), /already running/);
   await other.end();

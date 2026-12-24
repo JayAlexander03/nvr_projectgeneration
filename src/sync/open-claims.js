@@ -235,7 +235,7 @@ async function mergeStage(db, { runId, date, isBaseline }) {
 }
 
 function syncOpenClaims(db, arcgis, { date = today(), onProgress = () => {} } = {}) {
-  return recordSync(db, SOURCE, async (source, runId, finish) => {
+  return recordSync(db, SOURCE, async (source, runId, { finish, progress }) => {
     const states = (await db.query('SELECT count(*)::int AS n FROM land.state')).rows[0].n;
     if (states === 0) throw new Error('load the state boundaries first: npm run sync -- states');
     const openBefore = (
@@ -255,13 +255,16 @@ function syncOpenClaims(db, arcgis, { date = today(), onProgress = () => {} } = 
 
     await createStage(db);
     let staged = 0;
+    let listed = 0;
     let unusable = 0;
     const { expected, read, vanished } = await arcgis.readLayer(source.url, {
       fields: FIELDS,
       onStart: async (count) => {
         if (count === 0) throw new Error('stopped: the source returned no claims. Nothing was changed.');
         stopIfTooFew(count);
+        listed = count;
         onProgress(0, count);
+        await progress(0, count);
       },
       onPage: async (features) => {
         const rows = features.map(toRow);
@@ -269,7 +272,8 @@ function syncOpenClaims(db, arcgis, { date = today(), onProgress = () => {} } = 
         unusable += rows.length - usable.length;
         await stageRows(db, usable);
         staged += rows.length;
-        onProgress(staged);
+        onProgress(staged, listed);
+        await progress(staged, listed);
       },
     });
     if (vanished.length > expected * MAX_VANISHED_SHARE) {
@@ -305,7 +309,7 @@ function syncOpenClaims(db, arcgis, { date = today(), onProgress = () => {} } = 
       if (counts.reopened > 0) notes.push(counts.reopened + ' claims reopened.');
       if (summary.no_shape > 0) {
         const percent = ((summary.no_shape / summary.total) * 100).toFixed(1);
-        notes.push(summary.no_shape + ' open claims (' + percent + '%) have no shape and cannot be mapped.');
+        notes.push(summary.no_shape.toLocaleString('en-US') + ' open claims (' + percent + '%) have no shape and cannot be mapped.');
       }
       if (keptShapes > 0) notes.push(keptShapes + ' claims lost their shape at the source; the last known one was kept.');
       const merged = {

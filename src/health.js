@@ -1,0 +1,110 @@
+// What the Data health page shows, read from the local database only.
+'use strict';
+
+const { LOCK_KEY, getSetting } = require('./sync/run');
+const { STEPS } = require('./sync/steps');
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// The lock is held for exactly as long as a sync is working. A run still marked
+// as running without it was cut off, for example by the PC shutting down.
+async function isSyncLocked(db) {
+  const { rows } = await db.query(
+    `SELECT EXISTS (
+       SELECT 1 FROM pg_locks
+        WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = $1
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) AS locked`,
+    [LOCK_KEY]
+  );
+  return rows[0].locked;
+}
+
+const RUN_COLUMNS = `id::int, source_code, started_at, finished_at, status, rows_read, rows_expected,
+  rows_new, rows_changed, rows_closed, rows_no_shape, message`;
+
+const markInterrupted = (run, locked) =>
+  run && run.status === 'running' && !locked ? { ...run, status: 'interrupted' } : run;
+
+async function currentRun(db) {
+  const locked = await isSyncLocked(db);
+  if (!locked) return null;
+  const { rows } = await db.query(
+    `SELECT ${RUN_COLUMNS} FROM meta.sync_run WHERE status = 'running' ORDER BY id DESC LIMIT 1`
+  );
+  return rows[0] || null;
+}
+
+async function lastSuccessAt(db) {
+  const { rows } = await db.query(
+    `SELECT max(finished_at) AS at FROM meta.sync_run
+      WHERE status IN ('ok', 'warning') AND source_code = 'blm_claims_open'`
+  );
+  return rows[0].at;
+}
+
+// When each step last succeeded and whether it is due again.
+async function schedule(db, now = new Date()) {
+  const maxAgeDays = Number(await getSetting(db, 'sync_max_age_days'));
+  const { rows } = await db.query(
+    `SELECT source_code, max(finished_at) AS at FROM meta.sync_run
+      WHERE status IN ('ok', 'warning') GROUP BY source_code`
+  );
+  const lastBySource = new Map(rows.map((r) => [r.source_code, r.at]));
+  return Object.entries(STEPS).map(([name, step]) => {
+    const last = lastBySource.get(step.source) || null;
+    const due = last && !step.once ? new Date(last.getTime() + maxAgeDays * DAY_MS) : null;
+    return { name, source: step.source, last, due, isDue: last === null || (due !== null && now > due) };
+  });
+}
+
+async function readHealth(db, now = new Date()) {
+  const locked = await isSyncLocked(db);
+  const steps = await schedule(db, now);
+  const stepBySource = new Map(steps.map((s) => [s.source, s]));
+
+  const sources = await db.query('SELECT code, title, kind FROM meta.source WHERE is_active ORDER BY title');
+  const latest = await db.query(
+    `SELECT DISTINCT ON (source_code) ${RUN_COLUMNS} FROM meta.sync_run ORDER BY source_code, id DESC`
+  );
+  // The figures shown for a source come from its last good run, even when a
+  // later attempt failed: that is the data the app is using.
+  const good = await db.query(
+    `SELECT DISTINCT ON (source_code) ${RUN_COLUMNS} FROM meta.sync_run
+      WHERE status IN ('ok', 'warning') ORDER BY source_code, id DESC`
+  );
+  const runs = await db.query(
+    `SELECT ${RUN_COLUMNS}, (SELECT title FROM meta.source WHERE code = source_code) AS title
+       FROM meta.sync_run ORDER BY id DESC LIMIT 20`
+  );
+  const covered = (await getSetting(db, 'states')).split(',');
+  const states = await db.query(
+    `SELECT c.geo_state AS code, coalesce(s.name, 'State unknown') AS name,
+            c.geo_state = ANY ($1) IS TRUE AS covered, c.open, c.no_shape
+       FROM (SELECT geo_state, count(*)::int AS open, count(*) FILTER (WHERE geom IS NULL)::int AS no_shape
+               FROM claims.claim WHERE is_open GROUP BY geo_state) c
+       LEFT JOIN land.state s ON s.code = c.geo_state
+      ORDER BY c.open DESC`,
+    [covered]
+  );
+
+  const pick = (rows) => new Map(rows.map((r) => [r.source_code, markInterrupted(r, locked)]));
+  const latestBySource = pick(latest.rows);
+  const goodBySource = pick(good.rows);
+  return {
+    sources: sources.rows.map((s) => {
+      const step = stepBySource.get(s.code);
+      return {
+        ...s,
+        built: Boolean(step),
+        due: step ? step.due : null,
+        isDue: step ? step.isDue : false,
+        latest: latestBySource.get(s.code) || null,
+        lastGood: goodBySource.get(s.code) || null,
+      };
+    }),
+    states: states.rows,
+    runs: runs.rows.map((r) => markInterrupted(r, locked)),
+  };
+}
+
+module.exports = { readHealth, currentRun, isSyncLocked, lastSuccessAt, schedule };

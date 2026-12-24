@@ -28,14 +28,19 @@ The command returns once the database is ready.
 
     npm run db:migrate
 
-The first run prints one `applying` line per file, then `applied 3 migration(s)`. Running it again prints `database is up to date`.
+The first run prints one `applying` line per file, then `applied 4 migration(s)`. Running it again prints `database is up to date`.
 
-## 4. Copy the claims
+## 4. Start the app
 
-    npm run sync
+    npm start
 
-Copies BLM's open claims into the database, about three minutes. Run it again at
-any time; it records only what changed.
+Open http://localhost:3210. The first start copies BLM's open claims into the
+database, which takes about three minutes; the page shows the progress. After
+that a sync runs at start when the last one is more than 7 days old, or when you
+press **Run sync**. `npm run sync` does the same without the app.
+
+Press Ctrl+C in the window to stop the app. Stopping it during a sync is safe:
+the data stays as it was before that sync.
 
 ## Checking
 
@@ -55,6 +60,7 @@ Then, at the `nvr=#` prompt:
 | `role "nvr" does not exist` | The command reached a different PostgreSQL, not the app's container | Check that no `.env` file sets `PGPORT=5432`; the app's database is on 5433 |
 | `cannot connect to the database` | The container is not running | Start Docker Desktop, then `npm run db:up` |
 | `port is already allocated` | Something else uses port 5433 | Create `.env` with `PGPORT=5434`, then `npm run db:up` again |
+| `port 3210 is in use` | The app is already running, or another program uses the port | Open http://localhost:3210, or set `APP_PORT` in `.env` |
 
 ## Optional settings
 

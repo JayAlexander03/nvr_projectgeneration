@@ -4,6 +4,7 @@
   "description": "Finds open, prospective ground on BLM and USFS land and tracks claim staking across the western US",
   "private": true,
   "scripts": {
+    "start": "node src/server.js",
     "db:up": "docker compose up -d --wait db",
     "db:psql": "docker exec -it nvr-db psql -U nvr nvr",
     "db:down": "docker compose down",
@@ -13,6 +14,7 @@
   },
   "dependencies": {
     "dotenv": "^17.2.0",
+    "express": "^5.3.0",
     "pg": "^8.13.0"
   },
   "engines": {

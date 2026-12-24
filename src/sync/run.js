@@ -3,11 +3,12 @@
 
 const LOCK_KEY = 7205001; // arbitrary, identifies "a sync is running"
 
-// `work(source, runId, finish)` returns { read, new, changed, closed, noShape,
+// `work(source, runId, { finish, progress })` returns { read, new, changed, closed, noShape,
 // message, warnings }. Anything it throws marks the run as failed.
 //
 // Work that changes data in a transaction calls `await finish(result)` as its
 // last step inside it, so the data and the record of the run are saved together.
+// `progress(read, expected)` updates the record while the source is being read.
 async function recordSync(db, sourceCode, work) {
   const source = (
     await db.query('SELECT code, title, url FROM meta.source WHERE code = $1 AND is_active', [sourceCode])
@@ -35,8 +36,13 @@ async function recordSync(db, sourceCode, work) {
       [runId, statusOf(result), result.read, result.new, result.changed, result.closed,
         result.noShape, messageOf(result)]
     );
+    const progress = (read, expected) => db.query(
+      `UPDATE meta.sync_run SET rows_read = $2, rows_expected = $3
+        WHERE id = $1 AND status = 'running'`,
+      [runId, read, expected]
+    );
     try {
-      const result = await work(source, runId, finish);
+      const result = await work(source, runId, { finish, progress });
       await finish(result);
       return { ...result, runId, status: statusOf(result), message: messageOf(result) };
     } catch (err) {
@@ -69,4 +75,4 @@ function today(now = new Date()) {
   return now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
 }
 
-module.exports = { recordSync, getSetting, today };
+module.exports = { recordSync, getSetting, today, LOCK_KEY };

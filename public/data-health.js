@@ -1,0 +1,228 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const number = new Intl.NumberFormat('en-US');
+const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+const count = (n) => (n === null || n === undefined ? '' : number.format(n));
+const date = (iso) => dateFormat.format(new Date(iso));
+const dateTime = (iso) => date(iso) + ', ' + timeFormat.format(new Date(iso));
+const percent = (part, whole) => {
+  const share = whole === 0 ? 0 : (part / whole) * 100;
+  if (share === 0) return '0%';
+  return share < 0.1 ? 'under 0.1%' : share.toFixed(1) + '%';
+};
+const claims = (n) => count(n) + (n === 1 ? ' open claim' : ' open claims');
+
+// Source text is always set as text, never as markup.
+function el(tag, { className, scope } = {}, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (scope) node.scope = scope;
+  node.append(...children.filter((c) => c !== null && c !== undefined));
+  return node;
+}
+const fillTable = (id, rows) => $(id).tBodies[0].replaceChildren(...rows);
+
+const RESULTS = {
+  ok: 'Complete', warning: 'Complete, with warnings', failed: 'Failed',
+  interrupted: 'Interrupted', running: 'Running',
+};
+const isBad = (status) => status === 'failed' || status === 'interrupted';
+
+function took(run) {
+  if (!run.finished_at || run.message === 'interrupted') return '';
+  const seconds = Math.round((new Date(run.finished_at) - new Date(run.started_at)) / 1000);
+  return seconds < 60 ? seconds + ' s' : Math.floor(seconds / 60) + ' min ' + (seconds % 60) + ' s';
+}
+
+let health = null;
+let sync = null;
+
+function drawStatus() {
+  const running = Boolean(sync && sync.running);
+  $('run-sync').disabled = !sync || running;
+  $('run-sync').textContent = running ? 'Sync running' : 'Run sync';
+  $('progress').hidden = !running;
+  if (running) {
+    const { run } = sync;
+    const bar = $('progress-bar');
+    if (run && run.rows_expected && run.rows_read < run.rows_expected) {
+      bar.max = run.rows_expected;
+      bar.value = run.rows_read;
+      $('progress-text').textContent = count(run.rows_read) + ' of ' + count(run.rows_expected) + ' rows read';
+    } else {
+      bar.removeAttribute('value');
+      $('progress-text').textContent = run && run.rows_expected
+        ? 'All rows read. Comparing them with the last sync and saving.'
+        : 'Asking the source what it holds.';
+    }
+  }
+  if (!health) return;
+
+  const claimsSource = health.sources.find((s) => s.code === 'blm_claims_open');
+  const { latest, lastGood, due, isDue } = claimsSource;
+  const failed = Boolean((latest && isBad(latest.status)) || (sync && sync.lastError));
+  $('headline').textContent = running ? 'Sync running'
+    : failed ? 'The last sync did not finish'
+    : !lastGood ? 'No claims loaded yet'
+    : isDue ? 'A sync is overdue'
+    : 'Data is up to date';
+  $('summary').textContent = !lastGood && running
+    ? 'Copying the open claims from BLM for the first time. It takes a few minutes.'
+    : !lastGood
+    ? 'Run a sync to copy the open claims from BLM. It takes a few minutes.'
+    : claims(health.states.reduce((sum, s) => sum + s.open, 0)) + ', copied from BLM on ' +
+      dateTime(lastGood.finished_at) + '. ' +
+      (isDue ? 'The next sync was due ' : 'The next sync is due ') + date(due) + ' and runs when the app starts.';
+}
+
+function drawAttention() {
+  const items = [];
+  const add = (title, text) => items.push(el('li', {}, el('strong', {}, title), ' ' + text));
+  if (sync && sync.lastError && !sync.running) add('The last sync stopped.', sync.lastError);
+  for (const s of health.sources.filter((x) => x.built && x.latest)) {
+    const { status, message } = s.latest;
+    if (isBad(status) && !(sync && sync.lastError === message)) {
+      add(s.title + ': ' + RESULTS[status].toLowerCase() + '.',
+        (message && message !== 'interrupted' ? message + ' ' : '') +
+        (s.lastGood ? 'The app is still using the data from ' + date(s.lastGood.finished_at) + '.' : 'There is no earlier data.'));
+    } else if (status === 'warning') {
+      add(s.title + ': warnings.', message || '');
+    }
+  }
+  const covered = health.states.filter((s) => s.covered);
+  const missing = covered.reduce((sum, s) => sum + s.no_shape, 0);
+  if (missing > 0) {
+    const worst = [...covered].filter((s) => s.no_shape > 0)
+      .sort((a, b) => b.no_shape / b.open - a.no_shape / a.open).slice(0, 2);
+    add(claims(missing) + (missing === 1 ? ' has' : ' have') + ' no shape.',
+      'This counts the ' + covered.length + ' states below. Ground they cover can look open. The largest shares are in ' +
+      worst.map((s) => s.name + ' (' + percent(s.no_shape, s.open) + ')').join(' and ') + '.');
+  }
+  $('attention').hidden = items.length === 0;
+  $('attention-list').replaceChildren(...items);
+}
+
+function drawStates() {
+  const covered = health.states.filter((s) => s.covered);
+  const most = Math.max(1, ...covered.map((s) => s.open));
+  fillTable('states', covered.map((s) => {
+    const fill = el('span', { className: 'fill' });
+    fill.style.width = (s.open / most) * 100 + '%';
+    const high = s.no_shape / s.open >= 0.05 ? ' bad' : '';
+    return el('tr', {},
+      el('td', {}, s.name),
+      el('td', {}, el('div', { className: 'count' }, el('span', {}, count(s.open)), el('span', {}, fill))),
+      el('td', { className: 'n' }, count(s.no_shape)),
+      el('td', { className: 'n' + high }, percent(s.no_shape, s.open)));
+  }));
+  const outside = health.states.filter((s) => !s.covered);
+  $('outside').textContent = outside.length === 0 ? ''
+    : 'Also stored, outside the states the app covers: ' +
+      outside.map((s) => s.name + ' ' + count(s.open)).join(', ') + '.';
+}
+
+function drawSources() {
+  fillTable('sources', health.sources.filter((s) => s.built).map((s) => {
+    const good = s.lastGood;
+    const status = s.latest ? RESULTS[s.latest.status] : 'Not loaded yet';
+    const overdue = s.isDue && good && !isBad(s.latest.status) && s.latest.status !== 'running';
+    return el('tr', {},
+      el('td', {}, s.title),
+      el('td', { className: overdue || (s.latest && isBad(s.latest.status)) ? 'bad' : '' }, overdue ? 'Overdue' : status),
+      el('td', { className: 'when' }, good ? dateTime(good.finished_at) : ''),
+      ...['rows_read', 'rows_new', 'rows_changed', 'rows_closed'].map((k) => el('td', { className: 'n' }, count(good && good[k]))));
+  }));
+  const planned = health.sources.filter((s) => !s.built);
+  $('planned').hidden = planned.length === 0;
+  $('planned').querySelector('summary').textContent = planned.length + ' more sources are listed but not copied yet';
+  $('planned').querySelector('ul').replaceChildren(...planned.map((s) => el('li', {}, s.title)));
+}
+
+function drawRuns() {
+  fillTable('runs', health.runs.map((r) => el('tr', {},
+    el('td', { className: 'when' }, dateTime(r.started_at)),
+    el('td', {}, r.title),
+    el('td', { className: isBad(r.status) ? 'bad' : '' }, RESULTS[r.status]),
+    el('td', { className: 'n' }, took(r)),
+    el('td', {}, r.message === 'interrupted' ? 'Cut off before it finished: the app, the PC or the database stopped.' : r.message))));
+}
+
+function draw() {
+  drawStatus();
+  if (!health) return;
+  drawAttention();
+  drawStates();
+  drawSources();
+  drawRuns();
+  $('content').hidden = false;
+}
+
+async function ask(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error('The app is not answering. Start it with: npm start');
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || 'The app answered with an error (' + response.status + ').');
+  return body;
+}
+
+// While a sync runs, only its progress is asked for every 2 seconds. Otherwise
+// everything is read again every 15, so a page left open notices a sync that
+// has become due or was run from the command line.
+let timer = null;
+let latestRefresh = 0;
+async function refresh({ reload = false } = {}) {
+  clearTimeout(timer);
+  latestRefresh += 1;
+  const mine = latestRefresh;
+  let answer;
+  let problem = null;
+  try {
+    const nextSync = await ask('/api/sync');
+    const stepChanged = !sync || sync.running !== nextSync.running ||
+      (sync.run && sync.run.id) !== (nextSync.run && nextSync.run.id);
+    const full = reload || !health || !nextSync.running || stepChanged;
+    answer = { sync: nextSync, health: full ? await ask('/api/health') : health };
+  } catch (err) {
+    problem = err.message;
+  }
+  if (mine !== latestRefresh) return; // a newer refresh has taken over
+  if (problem) {
+    // Say nothing about the data that can no longer be checked.
+    sync = null;
+    $('headline').textContent = 'Data is not available';
+    $('summary').textContent = '';
+    $('progress').hidden = true;
+    $('content').hidden = true;
+    $('run-sync').textContent = 'Run sync';
+    $('run-sync').disabled = true;
+    $('notice').textContent = problem;
+  } else {
+    ({ sync, health } = answer);
+    $('notice').textContent = '';
+    draw();
+  }
+  timer = setTimeout(refresh, sync && sync.running ? 2000 : 15000);
+}
+
+$('run-sync').addEventListener('click', async () => {
+  $('run-sync').disabled = true;
+  let problem = '';
+  try {
+    await ask('/api/sync', { method: 'POST', headers: { 'x-nvr-app': '1' } });
+  } catch (err) {
+    problem = err.message;
+  }
+  await refresh({ reload: true });
+  if (problem) $('notice').textContent = problem;
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refresh({ reload: true });
+});
+refresh();

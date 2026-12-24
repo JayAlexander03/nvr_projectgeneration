@@ -1,0 +1,45 @@
+// Runs scripts/sync.js as a separate process, so a long sync neither blocks
+// the pages nor takes the app down if it fails.
+'use strict';
+
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const SCRIPT = path.join(__dirname, '..', 'scripts', 'sync.js');
+
+function createSyncProcess({ script = SCRIPT, env = process.env, log = console.log } = {}) {
+  let child = null;
+  let lastError = null;
+  let lastErrorAt = null;
+
+  // Returns false when a sync started here is still running.
+  function start() {
+    if (child) return false;
+    lastError = null;
+    let errorText = '';
+    const started = spawn(process.execPath, [script], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    child = started;
+    started.stdout.on('data', (chunk) => log(String(chunk).trimEnd()));
+    started.stderr.on('data', (chunk) => { errorText = (errorText + chunk).slice(-4000); });
+    // 'error' (could not start) may come without 'close', and either may come first.
+    const end = (message) => {
+      if (child !== started) return;
+      child = null;
+      lastError = message;
+      lastErrorAt = message ? new Date() : null;
+      if (message) log('sync failed: ' + message);
+    };
+    started.on('error', (err) => end(err.message));
+    started.on('close', (code) => end(code === 0 ? null : errorText.trim() || 'the sync stopped unexpectedly'));
+    return true;
+  }
+
+  return {
+    start,
+    get running() { return child !== null; },
+    get lastError() { return lastError; },
+    get lastErrorAt() { return lastErrorAt; },
+  };
+}
+
+module.exports = { createSyncProcess };

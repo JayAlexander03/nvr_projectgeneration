@@ -29,7 +29,8 @@ exploration and land status reports), vrify.com (prospectivity).
 | Database schema and reference data (`db/migrations/001`, `002`) | Written; applied cleanly on a scratch PostgreSQL 16 **without PostGIS** (geometry columns swapped out for that test) |
 | Schema on the owner's PC with PostGIS | Applied and verified 24 December 2026 (PostgreSQL 16.4, PostGIS 3.4.3). See section 3 |
 | State boundaries and open claims sync | Built, reviewed and run: 605,411 open claims loaded on 24 December 2026 |
-| Other syncs, server, front end | Not started |
+| Server and Data health page | Built, reviewed and checked in the browser on 24 December 2026 |
+| Other syncs, other pages | Not started |
 | git | The folder is not yet a git repository. Nothing has been pushed |
 
 ### Files
@@ -42,7 +43,12 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/arcgis.js` | Read-only ArcGIS client: paging checked against the id list, retries |
 | `src/sync/run.js` | One sync at a time, recorded in `meta.sync_run` |
 | `src/sync/states.js`, `src/sync/open-claims.js` | The two syncs built so far |
+| `src/sync/steps.js` | List of syncs built so far; add new ones here |
 | `scripts/sync.js` | `npm run sync` |
+| `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
+| `src/health.js` | What the Data health page shows |
+| `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
+| `public/` | Pages, plain HTML, CSS and JavaScript |
 | `test/` | `npm test`; the claims tests use a scratch database in the container |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
@@ -64,8 +70,12 @@ index; 27 sources, 5 commodities, 13 settings.
 - Docker names the volume `nvr_projectgeneration_nvr-pgdata`. Removing it
   (`docker compose down -v`) deletes the database; ask the owner first.
 
-Items 1 to 3 of the Phase 1 order in section 8 are done. The next step is
-item 4, the Data health page.
+Items 1 to 4 of the Phase 1 order in section 8 are done. The next step is
+item 5: townships and sections, surface management, designations, withdrawals
+and the draft withdrawal rules.
+
+Left out of the Data health page: importing a manual report export. It feeds
+claimant names, so it belongs with Phase 2.
 
 ## 4. How the owner wants to work
 
@@ -303,9 +313,9 @@ wilderness areas on ArcGIS Online (a dated snapshot):
 ### First claims load, 24 December 2026
 
 - 605,411 claims stored, equal to BLM's total. Counts by serial prefix equal BLM's for every state.
-- By assigned state: NV 288,270; AZ 65,652; WY 49,398; UT 45,840; ID 42,345; CA 29,274; MT 21,012; NM 14,851; CO 14,292; OR 11,554; WA 2,638. The rest (20,285) are in AK, SD, AR and NE.
+- By assigned state: NV 288,270; AZ 65,652; WY 49,398; UT 45,840; ID 42,345; CA 29,274; MT 21,010; NM 14,851; CO 14,292; OR 11,554; WA 2,638. The rest (20,287) are in AK, SD, AR and NE.
 - Washington claims carry the prefix OR and South Dakota ones MT, so always use `geo_state`, not the serial number.
-- **15,129 open claims (2.5%) have no shape**: WY 8,550 (17% of the state), MT 2,455 (12%), CA 1,256, NV 1,066, others fewer. A map or overlap test cannot see them, so their ground would look open. About 4,400 have a land description with township and section and can be placed once PLSS sections are loaded; about 10,700 cannot be placed from BLM's layer.
+- **15,129 open claims (2.5%) have no shape**: WY 8,550 (17% of the state), MT 2,453 (12%), CA 1,256, NV 1,066, others fewer. A map or overlap test cannot see them, so their ground would look open. About 4,400 have a land description with township and section and can be placed once PLSS sections are loaded; about 10,700 cannot be placed from BLM's layer.
 
 How the sync protects the history:
 
@@ -313,6 +323,10 @@ How the sync protects the history:
 - It stops, changing nothing, if the source lists over 10% fewer claims than stored, or if over 0.5% of listed records cannot be read.
 - A claim is closed only after BLM is asked for it by serial number and does not return it.
 - A claim that loses its shape at the source keeps the last known one.
+
+The server listens on 127.0.0.1 only, refuses other host names, and starts a
+sync only for requests from its own pages. Port 3210 is used because another
+program on the owner's PC uses 3000.
 
 ### Not verified
 

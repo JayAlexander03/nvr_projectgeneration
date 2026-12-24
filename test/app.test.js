@@ -1,0 +1,208 @@
+// The server and what the Data health page is told, against a scratch database.
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { connect, createPool } = require('../src/db');
+const { createApp } = require('../src/app');
+const { readHealth, schedule } = require('../src/health');
+const { createSyncProcess } = require('../src/sync-process');
+const { startWhenDue } = require('../src/weekly-start');
+const { stepsToRun } = require('../src/sync/steps');
+const { LOCK_KEY } = require('../src/sync/run');
+const { createScratchDatabase } = require('./helpers/scratch-database');
+
+let scratch;
+let pool;
+let server;
+let base;
+const sync = { running: false, lastError: null, lastErrorAt: null, started: 0, start() { this.started += 1; this.running = true; return true; } };
+
+test.before(async () => {
+  scratch = await createScratchDatabase('app');
+  pool = createPool({ database: scratch.name });
+  server = createApp({ db: pool, sync }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  base = 'http://127.0.0.1:' + server.address().port;
+});
+
+test.after(async () => {
+  if (server) { server.closeAllConnections(); server.close(); }
+  if (pool) await pool.end();
+  await scratch.drop();
+});
+
+test.beforeEach(async () => {
+  await pool.query('TRUNCATE claims.claim, meta.sync_run, land.state CASCADE');
+  Object.assign(sync, { running: false, lastError: null, started: 0 });
+});
+
+const addRun = (source, status, startedAgo, over = {}) => pool.query(
+  `INSERT INTO meta.sync_run (source_code, status, started_at, finished_at, rows_read, message)
+   VALUES ($1, $2, now() - $3::interval, CASE WHEN $2 <> 'running' THEN now() - $3::interval END, $4, $5)`,
+  [source, status, startedAgo, over.rows ?? 5, over.message ?? null]
+);
+const find = (health, code) => health.sources.find((s) => s.code === code);
+
+test('an empty database reports nothing loaded and everything due', async () => {
+  const health = await readHealth(pool);
+  const claims = find(health, 'blm_claims_open');
+  assert.deepEqual([claims.built, claims.latest, claims.lastGood, claims.isDue], [true, null, null, true]);
+  assert.equal(find(health, 'usfs_ownership'), undefined);
+  assert.equal(find(health, 'blm_plss').built, false);
+  assert.deepEqual((await schedule(pool)).filter((s) => s.isDue).map((s) => s.name), ['states', 'claims']);
+});
+
+test('weekly sources fall due after 7 days, state boundaries never do', async () => {
+  await addRun('blm_states', 'ok', '400 days');
+  await addRun('blm_claims_open', 'warning', '6 days 23 hours');
+  assert.deepEqual((await schedule(pool)).map((s) => s.isDue), [false, false]);
+  const later = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  assert.deepEqual((await schedule(pool, later)).map((s) => s.isDue), [false, true]);
+});
+
+test('a failed attempt does not hide the data in use or reset the schedule', async () => {
+  await addRun('blm_claims_open', 'ok', '8 days', { rows: 100 });
+  await addRun('blm_claims_open', 'failed', '1 hour', { rows: 3, message: 'stopped: too few' });
+  const claims = find(await readHealth(pool), 'blm_claims_open');
+  assert.equal(claims.latest.status, 'failed');
+  assert.equal(claims.lastGood.rows_read, 100);
+  assert.equal(claims.isDue, true);
+});
+
+test('a run counts as running only while a sync holds the lock', async () => {
+  await addRun('blm_claims_open', 'running', '1 minute');
+  assert.equal(find(await readHealth(pool), 'blm_claims_open').latest.status, 'interrupted');
+  assert.equal((await (await fetch(base + '/api/sync')).json()).running, false);
+
+  const worker = await connect({ database: scratch.name });
+  await worker.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);
+  assert.equal(find(await readHealth(pool), 'blm_claims_open').latest.status, 'running');
+  const state = await (await fetch(base + '/api/sync')).json();
+  assert.equal(state.running, true);
+  assert.equal(state.run.source_code, 'blm_claims_open');
+  const refused = await fetch(base + '/api/sync', { method: 'POST', headers: { 'x-nvr-app': '1' } });
+  assert.equal(refused.status, 409);
+  assert.equal(sync.started, 0);
+  await worker.end();
+});
+
+test('counts open claims by state, with and without a shape', async () => {
+  await pool.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ST_Multi(ST_MakeEnvelope(-120, 35, -114, 42, 4326))),
+                                                  ('AK', 'Alaska', ST_Multi(ST_MakeEnvelope(-160, 60, -150, 65, 4326)))`);
+  await pool.query(`INSERT INTO claims.claim (serial_number, disposition, is_open, geo_state, first_seen, last_seen, geom) VALUES
+    ('A', 'Active', true, 'NV', now(), now(), ST_Multi(ST_MakeEnvelope(-117, 39, -116, 40, 4326))),
+    ('B', 'Active', true, 'NV', now(), now(), NULL),
+    ('C', 'Closed', false, 'NV', now(), now(), NULL),
+    ('D', 'Active', true, 'AK', now(), now(), NULL),
+    ('E', 'Active', true, NULL, now(), now(), NULL)`);
+  const { states } = await readHealth(pool);
+  assert.deepEqual(states[0], { code: 'NV', name: 'Nevada', covered: true, open: 2, no_shape: 1 });
+  assert.deepEqual(states.slice(1).map((s) => [s.name, s.covered]).sort(), [['Alaska', false], ['State unknown', false]]);
+});
+
+test('starts one sync at a time', async () => {
+  const post = () => fetch(base + '/api/sync', { method: 'POST', headers: { 'x-nvr-app': '1' } });
+  assert.equal((await post()).status, 202);
+  assert.equal((await post()).status, 409);
+  assert.equal(sync.started, 1);
+});
+
+test('other websites cannot start a sync or read the data', async () => {
+  assert.equal((await fetch(base + '/api/sync', { method: 'POST' })).status, 403);
+  assert.equal(sync.started, 0);
+  const status = await new Promise((resolve, reject) => {
+    http.get(base + '/api/health', { headers: { host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); })
+      .on('error', reject);
+  });
+  assert.equal(status, 403);
+});
+
+test('serves the page, and says what to do when the database is down', async () => {
+  const page = await fetch(base + '/');
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<title>Data health<\/title>/);
+  assert.equal((await fetch(base + '/api/nothing')).status, 404);
+
+  const down = createPool({ port: 1 });
+  const other = createApp({ db: down, sync }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => other.once('listening', resolve));
+  const reply = await fetch('http://127.0.0.1:' + other.address().port + '/api/health');
+  assert.equal(reply.status, 503);
+  assert.match((await reply.json()).error, /npm run db:up/);
+  other.closeAllConnections();
+  other.close();
+  await down.end();
+});
+
+test('the sync process reports failure and can be started again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nvr-'));
+  const script = path.join(dir, 'fake.js');
+  const until = async (done) => { while (!done()) await new Promise((resolve) => setTimeout(resolve, 20)); };
+  try {
+    fs.writeFileSync(script, 'console.error("no database"); process.exit(1)');
+    const runner = createSyncProcess({ script, log: () => {} });
+    assert.equal(runner.start(), true);
+    assert.equal(runner.start(), false);
+    await until(() => !runner.running);
+    assert.equal(runner.lastError, 'no database');
+    assert.ok(runner.lastErrorAt instanceof Date);
+    fs.writeFileSync(script, '');
+    assert.equal(runner.start(), true);
+    await until(() => !runner.running);
+    assert.equal(runner.lastError, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test('a failure is dropped once a later sync succeeds', async () => {
+  const lastError = async () => (await (await fetch(base + '/api/sync')).json()).lastError;
+  Object.assign(sync, { lastError: 'source down', lastErrorAt: new Date(Date.now() - 60 * 60 * 1000) });
+  await addRun('blm_claims_open', 'ok', '2 hours');
+  assert.equal(await lastError(), 'source down');
+  await addRun('blm_claims_open', 'ok', '1 minute');
+  assert.equal(await lastError(), null);
+});
+
+test('state boundaries are loaded once, and again after a failed attempt', async () => {
+  assert.deepEqual(await stepsToRun(pool), ['states', 'claims']);
+  await addRun('blm_states', 'ok', '3 days');
+  assert.deepEqual(await stepsToRun(pool), ['claims']);
+  await addRun('blm_states', 'failed', '1 day');
+  assert.deepEqual(await stepsToRun(pool), ['states', 'claims']);
+});
+
+test('the weekly sync starts only when due and not beside another', async () => {
+  const quiet = { db: pool, sync, log: () => {} };
+  await addRun('blm_states', 'ok', '30 days');
+  await addRun('blm_claims_open', 'ok', '1 day');
+  assert.equal(await startWhenDue(quiet), false);
+  await pool.query("UPDATE meta.sync_run SET finished_at = now() - interval '8 days'");
+  const worker = await connect({ database: scratch.name });
+  await worker.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);
+  assert.equal(await startWhenDue(quiet), false);
+  assert.equal(sync.started, 0);
+  await worker.query('SELECT pg_advisory_unlock($1)', [LOCK_KEY]);
+  await worker.end();
+  assert.equal(await startWhenDue(quiet), true);
+  assert.equal(sync.started, 1);
+});
+
+test('the weekly sync waits for a database that is not up yet', async () => {
+  let calls = 0;
+  const late = {
+    query: (...args) => {
+      calls += 1;
+      return calls <= 2 ? Promise.reject(Object.assign(new Error(''), { code: 'ECONNREFUSED' })) : pool.query(...args);
+    },
+  };
+  const said = [];
+  assert.equal(await startWhenDue({ db: late, sync, log: (line) => said.push(line), retryMs: 1 }), true);
+  assert.match(said[0], /db:up/);
+  assert.equal(said.length, 2); // told once, then "starting it"
+});

@@ -7,7 +7,7 @@ const { recordSync, getSetting } = require('./run');
 const SOURCE = 'blm_states';
 
 function syncStates(db, arcgis) {
-  return recordSync(db, SOURCE, async (source) => {
+  return recordSync(db, SOURCE, async (source, runId, { finish }) => {
     const rows = [];
     const { expected, read } = await arcgis.readLayer(source.url, {
       fields: ['STUSPS', 'NAME'],
@@ -35,6 +35,7 @@ function syncStates(db, arcgis) {
            FROM jsonb_to_recordset($1::jsonb) AS t (code text, name text, geometry jsonb)`,
         [JSON.stringify(rows)]
       );
+      await finish({ read });
     });
     return { read };
   });

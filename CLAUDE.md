@@ -20,6 +20,7 @@ agreed decision, the data audit, the current state and the next steps.
     npm run db:up        # start PostGIS in Docker (host port 5433, no password)
     npm run db:migrate   # apply db/migrations
     npm run db:psql      # open a SQL prompt in the container
+    npm start            # the app, http://localhost:3210 (runs a sync if one is due)
     npm run sync         # copy remote sources into the database (states, claims)
     npm test             # needs the database container running
     npm run db:down      # stop the database, keeping data

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data health</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <span class="brand">NV Resources</span>
+  <nav aria-label="Pages"><a href="/data-health.html" aria-current="page">Data health</a></nav>
+</header>
+
+<main>
+  <section class="status" aria-labelledby="headline">
+    <div>
+      <h1 id="headline">Checking the data</h1>
+      <p id="summary"></p>
+    </div>
+    <button id="run-sync" type="button" disabled>Run sync</button>
+    <div id="progress" hidden>
+      <progress id="progress-bar" aria-labelledby="progress-text"></progress>
+      <p id="progress-text"></p>
+    </div>
+    <p id="notice" role="status"></p>
+  </section>
+
+  <div id="content" hidden>
+    <section id="attention" aria-labelledby="attention-title" hidden>
+      <h2 id="attention-title">Needs attention</h2>
+      <ul id="attention-list"></ul>
+    </section>
+
+    <section aria-labelledby="states-title">
+      <h2 id="states-title">Open claims by state</h2>
+      <p class="note">Claims without a shape cannot be drawn on the map, so the ground they cover can look open.</p>
+      <div class="scroll"><table id="states" class="states">
+        <thead><tr><th scope="col">State</th><th scope="col">Open claims</th><th class="n" scope="col">Without a shape</th><th class="n" scope="col">Share</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <p id="outside" class="note"></p>
+    </section>
+
+    <section aria-labelledby="sources-title">
+      <h2 id="sources-title">Sources</h2>
+      <div class="scroll"><table id="sources">
+        <thead><tr><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Data as of</th><th class="n" scope="col">Rows</th><th class="n" scope="col">New</th><th class="n" scope="col">Changed</th><th class="n" scope="col">Closed</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <details id="planned"><summary></summary><ul></ul></details>
+    </section>
+
+    <section aria-labelledby="runs-title">
+      <h2 id="runs-title">Recent syncs</h2>
+      <div class="scroll"><table id="runs">
+        <thead><tr><th scope="col">Started</th><th scope="col">Source</th><th scope="col">Result</th><th class="n" scope="col">Took</th><th scope="col">Details</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+  </div>
+</main>
+<script src="/data-health.js"></script>
+</body>
+</html>

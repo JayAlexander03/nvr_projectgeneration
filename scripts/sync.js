@@ -3,28 +3,20 @@
 //        npm run sync -- claims    one step (states, claims)
 'use strict';
 
-const { connect } = require('../src/db');
+const { connect, explain } = require('../src/db');
 const { createArcgisClient } = require('../src/arcgis');
-const { syncStates } = require('../src/sync/states');
-const { syncOpenClaims } = require('../src/sync/open-claims');
+const { STEPS, stepsToRun } = require('../src/sync/steps');
 
 function progress() {
-  let total = 0;
   let shown = -1;
-  return (done, ofTotal) => {
-    if (ofTotal) total = ofTotal;
+  return (done, total) => {
     const percent = Math.floor((done / total) * 10) * 10;
     if (percent > shown) {
       shown = percent;
-      console.log('  ' + done + ' of ' + total + ' claims read');
+      console.log('  ' + done + ' of ' + total + ' read');
     }
   };
 }
-
-const STEPS = {
-  states: (db, arcgis) => syncStates(db, arcgis),
-  claims: (db, arcgis) => syncOpenClaims(db, arcgis, { onProgress: progress() }),
-};
 
 async function main() {
   const asked = process.argv.slice(2);
@@ -34,17 +26,12 @@ async function main() {
   }
   const db = await connect();
   try {
-    let steps = asked;
-    if (steps.length === 0) {
-      // Boundaries do not change from week to week; load them once.
-      const loaded = (await db.query('SELECT EXISTS (SELECT 1 FROM land.state) AS yes')).rows[0].yes;
-      steps = loaded ? ['claims'] : ['states', 'claims'];
-    }
+    const steps = asked.length > 0 ? asked : await stepsToRun(db);
     const arcgis = createArcgisClient();
     for (const name of steps) {
       console.log('sync ' + name);
       const started = Date.now();
-      const r = await STEPS[name](db, arcgis);
+      const r = await STEPS[name].run(db, arcgis, { onProgress: progress() });
       const seconds = Math.round((Date.now() - started) / 1000);
       const parts = [['read', r.read], ['new', r.new], ['changed', r.changed], ['closed', r.closed],
         ['without a shape', r.noShape]].filter(([, n]) => n !== undefined);
@@ -57,6 +44,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(err.message);
+  console.error(explain(err) || err.message || err.code);
   process.exit(1);
 });
