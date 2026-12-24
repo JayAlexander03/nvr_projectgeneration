@@ -10,7 +10,10 @@
 <body>
 <header class="bar">
   <span class="brand">NV Resources</span>
-  <nav aria-label="Pages"><a href="/data-health.html" aria-current="page">Data health</a></nav>
+  <nav aria-label="Pages">
+    <a href="/explorer.html">Explorer</a>
+    <a href="/data-health.html" aria-current="page">Data health</a>
+  </nav>
 </header>
 
 <main>
@@ -35,9 +38,9 @@
 
     <section aria-labelledby="states-title">
       <h2 id="states-title">Open claims by state</h2>
-      <p class="note">Claims without a shape cannot be drawn on the map, so the ground they cover can look open.</p>
+      <p class="note">BLM publishes some claims without a shape. Those whose listing or land description names a section are placed on it. The rest cannot be drawn on the map, so the ground they cover can look open.</p>
       <div class="scroll"><table id="states" class="states">
-        <thead><tr><th scope="col">State</th><th scope="col">Open claims</th><th class="n" scope="col">Without a shape</th><th class="n" scope="col">Share</th></tr></thead>
+        <thead><tr><th scope="col">State</th><th scope="col">Open claims</th><th class="n" scope="col">Without a shape</th><th class="n" scope="col">Placed on a section</th><th class="n" scope="col">Not on the map</th><th class="n" scope="col">Share</th></tr></thead>
         <tbody></tbody>
       </table></div>
       <p id="outside" class="note"></p>

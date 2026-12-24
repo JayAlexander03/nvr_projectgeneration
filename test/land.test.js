@@ -300,3 +300,27 @@ test('a hole on the edge of an area stays a hole', async () => {
 test('a failed sync is marked as recorded on its source', async () => {
   await assert.rejects(syncWild([]), (err) => err.recorded === true);
 });
+
+test('a land sync does not make a reader wait, and the reader keeps the old rows until it is saved', async () => {
+  const blm = (n) => Array.from({ length: n }, (_, i) => ({ ADMIN_ST: 'NV', ADMIN_AGENCY_CODE: 'BLM', geometry: box(-117 + i * 0.1, 39) }));
+  await syncSurface(db, source({ '/1': blm(2) }));
+  await syncGrid(db, source({ '/1': townships, '/2': [section()] }));
+
+  // A reader in the middle of its own work, as the map is while it draws.
+  // Emptying the tables with TRUNCATE would wait for it, and it for the sync.
+  const reader = await connect({ database: scratch.name });
+  try {
+    await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    const seen = async () => (await reader.query(
+      'SELECT (SELECT count(*)::int FROM land.surface) AS surface, (SELECT count(*)::int FROM land.section) AS sections'
+    )).rows[0];
+    assert.deepEqual(await seen(), { surface: 2, sections: 1 });
+    await syncSurface(db, source({ '/1': blm(3) }));
+    await syncGrid(db, source({ '/1': townships, '/2': [section(), section({ FRSTDIVID: 'NV1SN020', FRSTDIVLAB: '2' })] }));
+    assert.deepEqual(await seen(), { surface: 2, sections: 1 });
+    await reader.query('COMMIT');
+    assert.deepEqual(await seen(), { surface: 3, sections: 2 });
+  } finally {
+    await reader.end();
+  }
+});

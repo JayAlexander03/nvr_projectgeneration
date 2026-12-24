@@ -43,7 +43,9 @@ function syncGrid(db, arcgis, { onProgress = () => {} } = {}) {
     const noShape = t.noShape + s.noShape;
     await stopIfShapesLost(db, SOURCE, noShape);
     const result = await inTransaction(db, async () => {
-      await db.query('TRUNCATE land.township, land.section');
+      // Deleted, not truncated, so the map can go on reading the old grid.
+      await db.query('DELETE FROM land.section');
+      await db.query('DELETE FROM land.township');
       // BLM stores some townships and sections in several pieces, up to 256 for
       // one id. They become one cell.
       const township = await db.query(
@@ -75,7 +77,7 @@ function syncGrid(db, arcgis, { onProgress = () => {} } = {}) {
       return merged;
     });
     await db.query('DROP TABLE stage_township, stage_section').catch(() => {});
-    await db.query('ANALYZE land.township, land.section').catch(() => {});
+    await db.query('VACUUM (ANALYZE) land.township, land.section').catch(() => {}); // frees the rows just replaced
     return result;
   });
 }

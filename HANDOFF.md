@@ -2,8 +2,8 @@
 
 Written 24 December 2026, at the end of the planning session, for whoever
 continues the build in Claude Code, and kept current after each build session.
-Last checked against the code and the database on 24 December 2026, after the
-land and claimant syncs. This file is self-contained: the planning
+Last checked against the code and the database on 25 December 2026, after the
+Explorer map was built. This file is self-contained: the planning
 conversation and the online spec are not needed to carry on.
 
 - Repository: https://github.com/JayAlexander03/nvr_projectgeneration
@@ -36,10 +36,11 @@ exploration and land status reports), vrify.com (prospectivity).
 | Withdrawal rules | Drafted in migration 007; the geologist's five decisions are in 008 and 010. The size of a forest case is the smaller of its outline and BLM's recorded acreage, ignoring acreages under 10; the geologist confirmed on 24 December 2026 that the six small sites this affects stay closed (one of them open to gold, silver and copper only). See [docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md) |
 | Claimant names sync | Built in a parallel session, joined and loaded on 24 December 2026: 3,403 claimants, 597,032 holders. The five review findings are fixed, and the listings were loaded again with the fixes |
 | Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
-| Explorer map (item 6 of the Phase 1 order) | Not started: no tile route, no map library, no page. See section 3 for what comes before it |
-| Availability and prospectivity | Not computed anywhere; `app.cell_score` is empty |
+| Claims without a shape | Placed on sections on 25 December 2026 (migration 011, step `claims-on-grid`, source `claims_on_grid`): 7,568 of the 15,129, on 10,136 sections. 6,879 in the 11 states cannot be placed. See section 10 |
+| Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
+| Availability and prospectivity | Left to Phase 3 by the owner's decision of 25 December 2026; `app.cell_score` is empty. The section report gives the facts and no score |
 | Other pages | Not started |
-| git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 24 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner and land commits were local |
+| git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
 | Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
 
 ### Files
@@ -53,6 +54,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/005_land_sync.sql` | Withdrawal effects, section type, wilderness sources |
 | `db/migrations/006_claimants.sql`, `009_inferred_owners.sql` | Claimant tables, listed sections, inferred owners |
 | `db/migrations/007_withdrawal_rules.sql`, `008_reviewed_withdrawal_rules.sql`, `010_small_site_size.sql` | How rules are applied, the draft rules, and the geologist's decisions |
+| `db/migrations/011_claims_on_grid.sql` | `claims.claim_placement` (claims without a shape, on their section) and `claims.township_claims` (open claims per township) |
 | `src/db.js` | Database connection pool (5 connections) and transactions |
 | `src/arcgis.js` | Read-only ArcGIS client: paging checked against the id list, retries |
 | `src/sync/run.js` | One sync at a time, recorded in `meta.sync_run` |
@@ -60,13 +62,16 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/grid.js`, `land-status.js`, `withdrawals.js` | Land syncs; `stage.js` holds what they share, `shape.js` repairs polygons part by part |
 | `src/sync/claimants.js` | Claimant names and listed sections, one step per listing service (`names-nv` ... `names-wy`) |
 | `src/sync/inferred-owners.js` | A probable owner for open claims no listing names, from claims with the same name stem in the same township. Reads only the local database |
-| `src/sync/steps.js` | The 21 sync steps in running order; add new ones here |
+| `src/sync/claims-on-grid.js` | Places open claims without a shape on the section their listing or land description names, and counts open claims per township. Reads only the local database; runs last |
+| `src/sync/steps.js` | The 22 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
+| `src/tiles.js` | Vector tiles for the map, one layer per address (`/tiles/<layer>/z/x/y.pbf`), built with `ST_AsMVT` and kept in memory until a later sync finishes. The layers and their zoom levels are listed at the top |
+| `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
-| `public/` | Pages, plain HTML, CSS and JavaScript |
-| `test/` | `npm test`, 105 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
+| `test/` | `npm test`, 121 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -82,8 +87,9 @@ spatial index; 27 sources, 5 commodities, 13 settings.
 
 After migrations 003 to 010, the same day: 12 geometry columns, still all
 EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
-16 settings. This database applied 007 and 008 before 006, and 010 before 009,
-because 006 and 009 arrived from the parallel session. The tests apply all ten
+16 settings. Migration 011, applied 25 December 2026, makes it 13 geometry
+columns, 31 sources and 28 active. This database applied 007 and 008 before 006, and 010 before 009,
+because 006 and 009 arrived from the parallel session. The tests apply all eleven
 in name order on an empty database, and pass.
 
 - No passwords for now. The container uses trust authentication and is bound
@@ -103,21 +109,26 @@ in name order on an empty database, and pass.
   (Phase 2). Merge it before removing the worktree or the branch.
 - The weekly steps fall due one after another on the evening of 31 December
   2026 (20:33 to 22:50 on this PC). The app checks only when it starts and runs
-  the steps due at that moment: from 22:50 on, that is all 19 weekly steps, some
-  20 minutes against the remote services. To start the app without a sync, put
+  the steps due at that moment: from 22:50 on, that is all 19 weekly steps that
+  read a remote service, some 20 minutes, and then `claims-on-grid`. To start the app without a sync, put
   the line `NVR_AUTO_SYNC=off` in a `.env` file in the project folder.
+- On 25 December 2026 another session's copy of the app was running on port
+  3210 from this folder, started before the Explorer existed, so it shows the
+  old pages until it is restarted. The browser checks of that day used a second
+  copy on port 3211, which starts no sync (`app-check` in `.claude/launch.json`).
 
-Items 1 to 5 of the Phase 1 order in section 8 are built. Left in Phase 1:
+All six items of the Phase 1 order in section 8 are built. Left in Phase 1,
+both for the geologist:
 
-1. Three decisions from the owner before any map code (section 11): the base
-   map, how MapLibre is supplied, and whether availability is computed in
-   Phase 1 or Phase 3.
-2. Place claims without a shape on their sections (section 11).
-3. Stop the surface and grid syncs emptying their tables inside one
-   transaction, which makes readers wait (section 10, Land layers).
-4. The Explorer map, item 6, one layer at a time.
-5. The geologist's review of the withdrawal rules still marked as drafts.
-6. The geologist's own hand check of sample sections, once the Explorer can show them.
+1. Review the withdrawal rules still marked as drafts (section 11). The
+   section report marks every withdrawal rated by one as "draft rule".
+2. Hand check 20 sample sections against the Master Title Plat or BLM's own
+   viewer: click each in the Explorer (zoom 11 or closer) and compare the
+   surface manager, designations, withdrawals and claims the report lists.
+   This is the Phase 1 acceptance check (section 8).
+
+Then Phase 2 (section 8). Its sync side is partly done already: claimant
+names and inferred owners are loaded.
 
 Left out of the Data health page: importing a manual report export. It feeds
 claimant names, so it belongs with Phase 2.
@@ -147,6 +158,10 @@ claimant names, so it belongs with Phase 2.
 | Large company | Market capitalization above US$100 million |
 | Availability | Share of the cell that is open land and not covered by an active claim |
 | Active claims | Never available; candidates must not overlap them. A quarter-quarter touched by any active claim footprint counts as claimed |
+| Base map | OpenStreetMap only. The owner decided on 25 December 2026 that "never query a government server at map time" covers background tiles too, so no USGS topographic tiles |
+| Map library | MapLibre GL JS as an npm dependency, served by the app from `node_modules`; nothing is fetched from a CDN |
+| Availability | Computed in Phase 3 with prospectivity, not in Phase 1 (owner, 25 December 2026). The Explorer reports facts per section and no score until then |
+| Claims without a shape | Placed on the section their listing or land description names: on the quarters named, else the whole section. Drawn dashed and labelled approximate. Those that cannot be placed are counted per state on Data health |
 | Open land | BLM surface, USFS surface, Wilderness Study Areas (a note is shown on candidates inside one) |
 | Private land | Shown by default, flagged "possible, not recommended" |
 | Excluded land | Designated wilderness, national monuments, national conservation areas and similar units, Areas of Critical Environmental Concern, other designations that bar mining, withdrawals, undetermined surface manager, every other surface manager |
@@ -190,7 +205,7 @@ A local web application, all open source, on one PC.
 | Sync | Node.js scripts | Page through each remote service, load, compare with the last sync, recompute township and section scores |
 | Server | Node.js with Express | Pages, data API, vector tiles straight from PostGIS (`ST_AsMVT`) |
 | Front end | MapLibre GL JS | Map and pages (Leaflet struggled at this volume) |
-| Base maps | OpenStreetMap, USGS topographic tiles | Background |
+| Base maps | OpenStreetMap raster tiles | Background; the only thing the map fetches from outside |
 | Market data | A free quote source, refreshed during sync | Market capitalization; best effort, shown with its date |
 
 The central design rule: **never query a government server at map time.**
@@ -201,9 +216,9 @@ Everything is copied into the local database first.
 | Phase | Delivers | Acceptance check |
 | --- | --- | --- |
 | 0. Foundations | Spec, data audit, repository layout | Done |
-| 1. Land and claims base | Claims, land status and grid for 11 states in the database; Explorer map; Data health page | Claim counts per state match BLM's service; availability agrees with hand checks on 20 sample sections |
+| 1. Land and claims base | Claims, land status and grid for 11 states in the database; Explorer map; Data health page | Claim counts per state match BLM's service (done); the land status and claims the Explorer reports agree with hand checks on 20 sample sections |
 | 2. Claim monitoring | Claimant enrichment, inferred owners, Activity, Companies and Falling open pages | A week's new claims match BLM's service; top 20 stakers match a manual tally |
-| 3. Prospectivity | MRDS load, aliases, both scores at township and section level, Commodities page | Known districts for each commodity rank in the top tier |
+| 3. Prospectivity | MRDS load, aliases, both scores at township and section level, Commodities page | Known districts for each commodity rank in the top tier; availability agrees with the hand-checked sections of Phase 1 |
 | 4. Candidates | Quarter-quarter outlining, on-demand scoring, Candidates page with report and export | A candidate can be outlined, saved, reopened and exported without overlapping an active claim |
 | 5. Later | USMIN, geochemistry, mineral estate, cloud | Scoped when Phase 4 is in use |
 
@@ -403,7 +418,7 @@ program on the owner's PC uses 3000.
 - Two surface areas, Wyoming private land among them, are too large for BLM's server to send in full. They are read simplified by about 1 metre.
 - Surface polygons are repaired part by part. Repairing a statewide area whole took minutes.
 - Land syncs stop, changing nothing, when the source lists fewer records than it counts, when a record loses its shape, or when a covered state is missing.
-- `land.surface` and the grid are emptied and refilled in one transaction, which makes readers wait. Change that before the Explorer reads them. Still so on 24 December 2026 (`TRUNCATE` in `src/sync/land-status.js` and `src/sync/grid.js`); the surface step runs weekly and took about 10 minutes, download included.
+- `land.surface` and the grid were emptied with `TRUNCATE` inside the saving transaction, which made readers wait. Since 25 December 2026 they are emptied with `DELETE`, so the map goes on reading the old rows until the new ones are saved, and the tables are vacuumed afterwards. A test holds a reader open across both syncs.
 - The surface sync selects areas by BLM office (`ADMIN_ST`), not by geometry as the audit advised, because Oregon's office covers Washington. The 602 areas are stored as 377,174 pieces, and `land.surface` is not cut at the state lines.
 - The land tables keep no dated history: each sync replaces `land.surface`, `land.designation`, `land.township` and `land.section`. Claims, holders, listed sections and withdrawals do keep it.
 
@@ -424,6 +439,30 @@ program on the owner's PC uses 3000.
 - A second method, by adjoining claims, is built but off: it was right 79% of the time.
 - Loading the listings again corrected the quarters on 1,679 section rows and five normalised names. No holder changed.
 
+### Claims placed on the grid, 25 December 2026
+
+- Step `claims-on-grid` runs last and takes about 40 seconds. It rebuilds `claims.claim_placement` and `claims.township_claims` on every run.
+- A claim's section comes from its listing (`claims.claim_section`), else from BLM's land description, else from the listing's point. Of the 7,568 claims placed, 7,356 have a section from their listing, 88 from the land description and 148 from a point; a few have both a listed section and a point.
+- **Township and range are written two ways.** The standard form is three digits and a fraction digit: `0140W` is range 14 West, `0472E` range 47 1/2 East (half ranges are real, in Nevada). Some are plain numbers: `0101W` is range 101 West in Wyoming, `0034N` township 34 North in California. The standard reading is tried first, and every reading must land in the claim's own state (Washington counts for Oregon's office).
+- **The listings' points cannot check a reading.** For ranges of 100 and over they lie in Nebraska, about 840 km from the Wyoming claims they belong to: the listing service read `0100W` as range 10. A point is used only when the text finds no section, and only inside the claim's state.
+- A placement covers the quarters named (NE, NW, SW, SE), cut from the section by halving its extent, or the whole section when no quarter is named. Measured: one quarter is 25.1% of its section on average.
+- By state, placed of those without a shape: WY 3,722 of 8,550; MT 2,078 of 2,453; NV 596 of 1,066; CA 383 of 1,256; ID 238 of 300; AZ 197 of 239; CO 136 of 340; UT 88 of 90; OR 80 of 95; WA 40 of 41; NM 6 of 13.
+- Not placed in the 11 states: 6,879. Most have no listing and an empty land description (10,553 of the 15,129 have none). Others name ground with no loaded section: Death Valley (`27 0250N 0030E`), for one, has no sections in BLM's grid.
+
+### Explorer, 25 December 2026
+
+- Layers and the zoom they start at: state lines 0; claims per township 3 to 9; single claims and placed claims 10; surface manager 7; designations 5; withdrawals that close land 7; townships 8; sections 11. The map asks for tiles up to zoom 14 and stretches them beyond.
+- Tile times on the owner's PC, from the local database: most under 100 ms, the slowest 210 ms (designations at zoom 5). Largest tiles: 370 KB (designations, zoom 5), 245 KB (claims at zoom 10 on the Carlin trend). So no precomputed tiles are needed.
+- Below a layer's detail zoom, shapes are simplified to half a pixel before they are cut to the tile.
+- Tiles are kept in memory, up to 96 MB, and dropped once a later sync has finished. At most four are built at a time, on their own database connections, so a map full of tiles cannot hold up the pages.
+- Surface and designations are stored cut into pieces, so they are drawn without outlines: an outline would show every cut.
+- Only withdrawals that close land, or are undecided, are in the tiles. The 40,934 that do not close land (mostly Status Records) are counted in the section report and the first 30 listed.
+- "Closed except to metals" withdrawals follow the commodity picked: drawn faint for gold, silver and copper, full for rare earths and fluorite.
+- The section report lists surface managers, designations, withdrawals and claims with the share of the section each covers. It leaves out a manager or designation covering under 0.1% (a neighbour that only shares a boundary), and a withdrawal or claim overlapping by under 25 square metres. Where no section is loaded it reports on the point clicked.
+- Labels use the browser's own fonts: MapLibre 6 draws text without a font server when the style names none. A township or section label repeats once per tile it crosses.
+- MapLibre 6 ships as ES modules only, with its worker in a second file beside it; both are served from `node_modules/maplibre-gl/dist` under `/vendor/maplibre-gl`.
+- Find accepts a serial number, the start of a claim name, or `lat, lon`.
+
 ### Not verified
 
 - `mrdata.usgs.gov` accepts a connection but sends nothing. No longer needed for MRDS (see above); USMIN in Phase 5 may still need it.
@@ -442,20 +481,22 @@ the Oregon service lie in Washington.
 - [x] Draft `land.withdrawal_rule` from the product codes in the withdrawals layer.
 - [x] The geologist answered the five questions on the draft rules ([docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md)).
 - [ ] The geologist's review of the rules those answers do not cover, due before Phase 1 ends (section 5): 92 of the 94 type rules and all 16 segregation wordings are still `reviewed = false`.
-- [ ] Owner decisions before the Explorer is built:
-  - Base map. Section 7 names OpenStreetMap and USGS topographic tiles, but the browser would fetch USGS tiles from a government server every time the map moves. Does the "never at map time" rule cover background tiles, or data only?
-  - MapLibre GL JS is not installed. An npm dependency, or a file kept in `public/` so the app works offline?
-  - Availability. The Phase 1 acceptance check needs it, yet section 8 lists "both scores" under Phase 3. `app.cell_score` cannot hold it alone: prospectivity is required on every row and the table is keyed by commodity. Availability also differs between metals and non-metals.
+- [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).
+- [ ] The geologist's hand check of 20 sample sections in the Explorer: the Phase 1 acceptance check (section 3).
+- [ ] Availability (Phase 3): `app.cell_score` cannot hold it alone. Prospectivity is required on every row and the table is keyed by commodity, while availability differs only between metals and non-metals. It needs its own table or a change to that one. Count placed claims (`claims.claim_placement`) as claimed ground.
+- [ ] Explorer, later: colour claims by claimant tier (Phase 2); colour the grid by score (Phase 3); quarter-quarters and candidate outlining (Phase 4); an optional layer for the withdrawals that do not close land.
 - [ ] In-app alerts are agreed (section 5) but belong to no page and no phase. Phase 2 is the natural place.
 - [ ] Withdrawal cases that close land but have no shape (105): place them from their land description, or show them as a count.
 - [x] Areas of Critical Environmental Concern: the owner confirmed on 24 December 2026 that all stay excluded. Excluding all is the cautious default; many remain legally open, and 5,749 claims have been made in them since 2024.
 - [ ] Wilderness Study Areas are open by the owner's decision although their surface limits are stricter than most ACECs. Flagged to the owner; no change requested.
 - [x] Migration 003: `usgs_mrds` points at the ArcGIS Online service; the four `usfs_*` sources are retired. Migration 005 brought `usfs_wilderness` back, so three stay retired.
-- [ ] Claims without a shape: place those with a usable land description on PLSS sections before any availability score is computed, and show the rest as a count per state. About 7,000 of the 14,443 in the 11 states match a loaded section by listed text or point (section 10, Claimant names); California, Colorado and New Mexico match poorly and need a closer look. Some 5,400 have neither a listing nor a land description.
+- [x] Claims without a shape: 7,568 are placed on PLSS sections, and the rest are counted per state on the Data health page (section 10, Claims placed on the grid).
+- [ ] Doubtful placements, found by the review of 25 December 2026: 19 placed claims have a listing point more than 20 km from their section, at ten times the distance, such as AZ101422873 (`14 0010N 0140E`: township 1 or 10?). The standard reading wins whenever it lands in the claim's state. BLM's own description gives the same text, so which side is wrong is not known. Also, a section number can match a protracted block (PB) with the same number: 1,549 placements sit on unsurveyed or protracted cells.
+- [ ] The 6,879 claims that cannot be placed, 4,828 of them in Wyoming: nothing in BLM's layer or the listings says where they are. BLM's Serial Number Index report (the manual import planned for Phase 2) may. California and Colorado also place poorly, partly on ground with no loaded sections.
 - [ ] Cross-check BLM's 232107 wilderness outlines against the Forest Service wilderness areas. Both are now in the local database, so this is a local query.
 - [ ] MRDS (Phase 3): `geo.mrds` still has the columns designed for the bulk file (`commod1` to `commod3`). The service now used keeps commodities in a separate table, so the load needs a migration first.
 - [ ] With the owner's agreement, merge commit `757a18f` from branch `claimants`, then remove that worktree and branch and drop the database `nvr_claimants` (section 3).
-- [ ] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) have only the last quarter in `claims.claim_section.quarters`: CA105277546, CA106753869, OR105259217, OR105283663, OR106352048, OR106358923. Check them when claims are placed on sections.
+- [ ] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) have only the last quarter in `claims.claim_section.quarters`: CA105277546, CA106753869, OR105259217, OR105283663, OR106352048, OR106358923. Five of them have a shape, so only a placement of the sixth could be affected; not checked.
 - [ ] Re-check the rest of "Not verified".
 - [ ] Choose a free market-capitalization source; many juniors list in Toronto or Sydney, so coverage will be partial.
 - [ ] A scheduled database backup to a second drive; the PC is the only copy.

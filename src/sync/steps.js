@@ -8,6 +8,7 @@ const { syncInferredOwners } = require('./inferred-owners');
 const { syncGrid } = require('./grid');
 const { syncSurface, syncDesignation } = require('./land-status');
 const { syncWithdrawals } = require('./withdrawals');
+const { syncClaimsOnGrid } = require('./claims-on-grid');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue.
@@ -29,6 +30,8 @@ const STEPS = {
   'usfs-wilderness': { source: 'usfs_wilderness', run: syncDesignation('usfs_wilderness') },
   surface: { source: 'blm_sma', run: syncSurface },
   grid: { source: 'blm_plss', once: true, run: syncGrid },
+  // Reads only what the claims, names and grid steps stored, so it comes last.
+  'claims-on-grid': { source: 'claims_on_grid', run: syncClaimsOnGrid },
 };
 
 // The steps a plain sync runs. Data loaded once is skipped, unless it is

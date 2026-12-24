@@ -9,9 +9,11 @@ const { startWhenDue } = require('./weekly-start');
 const PORT = Number(process.env.APP_PORT || 3210);
 
 const db = createPool();
+// Tiles get their own connections, and time to wait for one.
+const tileDb = createPool({ max: 4, connectionTimeoutMillis: 30000, statement_timeout: 30000 });
 const sync = createSyncProcess();
 
-createApp({ db, sync }).listen(PORT, '127.0.0.1', (err) => {
+createApp({ db, sync, tileDb }).listen(PORT, '127.0.0.1', (err) => {
   if (err) {
     console.error(
       err.code === 'EADDRINUSE'

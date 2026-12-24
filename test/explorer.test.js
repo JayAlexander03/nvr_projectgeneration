@@ -1,0 +1,218 @@
+// Map tiles and what the Explorer page is told, against a scratch database.
+// Needs the container: npm run db:up
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createPool } = require('../src/db');
+const { createApp } = require('../src/app');
+const { createTiles, LAYERS } = require('../src/tiles');
+const { readPlace, readClaim, findClaims, readSetup } = require('../src/explorer');
+const { createScratchDatabase } = require('./helpers/scratch-database');
+
+let scratch;
+let pool;
+let server;
+let base;
+const sync = { running: false, lastError: null, start: () => true };
+
+test.before(async () => {
+  scratch = await createScratchDatabase('explorer');
+  pool = createPool({ database: scratch.name });
+  server = createApp({ db: pool, sync }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  base = 'http://127.0.0.1:' + server.address().port;
+});
+test.after(async () => {
+  if (server) { server.closeAllConnections(); server.close(); }
+  if (pool) await pool.end();
+  await scratch.drop();
+});
+
+const box = (x, y, w, h = w) => `ST_Multi(ST_MakeEnvelope(${x}, ${y}, ${x + w}, ${y + h}, 4326))`;
+// The tile holding a point.
+const tileAt = (lon, lat, z) => {
+  const n = 2 ** z;
+  const r = (lat * Math.PI) / 180;
+  return [z, Math.floor(((lon + 180) / 360) * n), Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n)];
+};
+const finishSync = () => pool.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('blm_claims_open', 'ok', now())");
+
+// One section of 0.01 degrees at (-117, 39): its west half BLM, its east half
+// private, a wilderness over its south half, three withdrawals and four claims.
+test.beforeEach(async () => {
+  await pool.query(`TRUNCATE claims.claim, claims.claim_holder, claims.claimant, claims.claim_placement, claims.township_claims,
+                    land.state, land.township, land.section, land.surface, land.designation, land.withdrawal, meta.sync_run CASCADE`);
+  await pool.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)})`);
+  await pool.query(`INSERT INTO land.township VALUES ('NV210260N0480E0', 'NV', '26N 48E', ${box(-117, 39, 0.1)})`);
+  await pool.query(`INSERT INTO land.section (section_id, plss_id, state, label, division_type, is_surveyed, geom) VALUES
+    ('NV210260N0480E0SN010', 'NV210260N0480E0', 'NV', '01', 'SN', true, ${box(-117, 39, 0.01)}),
+    ('NV210260N0480E0SN020', 'NV210260N0480E0', 'NV', '02', 'SN', true, ${box(-116.99, 39, 0.01)})`);
+  await pool.query(`INSERT INTO land.surface (agency_code, admin_state, land_class, geom) VALUES
+    ('BLM', 'NV', 'open', ${box(-117, 39, 0.005, 0.01)}), ('PVT', 'NV', 'private', ${box(-116.995, 39, 0.005, 0.01)}),
+    ('NPS', 'NV', 'excluded', ${box(-116.99, 39, 0.01)})`);
+  await pool.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, geom) VALUES
+    ('wilderness', 'Quiet Wilderness', 'BLM', 'blm_wilderness_wsa', true, ${box(-117, 39, 0.01, 0.005)}),
+    ('wilderness_study_area', 'Maybe', 'BLM', 'blm_wsa', false, ${box(-117, 39.005, 0.01, 0.005)})`);
+  await pool.query(`INSERT INTO land.withdrawal (agency, case_number, case_name, product_code, disposition, mineral_segregation,
+                                                 first_seen, last_seen, geom) VALUES
+    ('BLM', 'W1', 'Reservoir', '231201', 'Authorized', NULL, now(), now(), ${box(-117, 39, 0.0025, 0.01)}),
+    ('BLM', 'W2', 'Spring', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), ${box(-117, 39, 0.01)}),
+    ('BLM', 'W3', NULL, '231201', 'Status Record', NULL, now(), now(), ${box(-117, 39, 0.01)}),
+    ('BLM', 'W4', 'No shape', '231201', 'Authorized', NULL, now(), now(), NULL)`);
+  await pool.query('SELECT land.apply_withdrawal_rules()');
+  await pool.query(`INSERT INTO claims.claim (serial_number, claim_name, claim_type, disposition, is_open, geo_state, first_seen, last_seen, geom) VALUES
+    ('NV1', 'GOLD BAR 1', 'lode', 'Active', true, 'NV', now(), now(), ${box(-117, 39, 0.005)}),
+    ('NV2', 'GOLD BAR 2', 'lode', 'Active', true, 'NV', now(), now(), ${box(-116.995, 39.005, 0.005)}),
+    ('NV3', 'GOLD_BAR 3', 'lode', 'Active', true, 'NV', now(), now(), NULL),
+    ('NV4', 'SHUT', 'placer', 'Closed', false, 'NV', now(), now(), ${box(-117, 39, 0.005)}),
+    ('NV5', 'NEXT DOOR', 'lode', 'Active', true, 'NV', now(), now(), ${box(-116.99, 39, 0.005)}),
+    ('NV6', 'NOWHERE', 'lode', 'Active', true, 'NV', now(), now(), NULL)`);
+  await pool.query(`INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, geom)
+                    VALUES ('NV3', 'NV210260N0480E0SN010', '{NE}', 'listed_section', ${box(-116.995, 39.005, 0.005)})`);
+  await pool.query(`INSERT INTO claims.township_claims VALUES ('NV210260N0480E0', 4, 1)`);
+  await pool.query(`INSERT INTO claims.claimant (id, name_raw, name_norm, customer_id, is_masked) VALUES
+    (1, 'BAR MINING LLC', 'BAR MINING', '7', false), (2, 'XXXXXXXXXX', 'XXXXXXXXXX', NULL, true)`);
+  await pool.query(`INSERT INTO claims.claim_holder (serial_number, claimant_id, basis, source_code, location_date, first_seen, last_seen,
+                                                     inferred_method, inferred_support, inferred_compared) VALUES
+    ('NV1', 1, 'source', 'claims_nv', '2020-03-01', now(), now(), NULL, NULL, NULL),
+    ('NV1', 2, 'source', 'claims_nv', '2020-03-01', now(), now(), NULL, NULL, NULL),
+    ('NV3', 1, 'inferred', 'claims_inferred', NULL, now(), now(), 'name_stem', 2, 2)`);
+  await finishSync();
+});
+
+test('serves a tile for every layer, cut from the stored shapes', async () => {
+  for (const [name, layer] of Object.entries(LAYERS)) {
+    const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));
+    const [, x, y] = tileAt(-116.997, 39.003, z);
+    const reply = await fetch(`${base}/tiles/${name}/${z}/${x}/${y}.pbf`);
+    assert.equal(reply.status, 200, name);
+    assert.equal(reply.headers.get('content-type'), 'application/vnd.mapbox-vector-tile', name);
+    const tile = Buffer.from(await reply.arrayBuffer());
+    assert.ok(tile.includes(Buffer.from(name)), name + ' names its layer');
+  }
+  const [z, x, y] = tileAt(-116.997, 39.003, 12);
+  const claims = Buffer.from(await (await fetch(`${base}/tiles/claims/${z}/${x}/${y}.pbf`)).arrayBuffer());
+  assert.ok(claims.includes(Buffer.from('GOLD BAR 1')));
+  assert.ok(!claims.includes(Buffer.from('SHUT')), 'closed claims are left out');
+  const withdrawals = Buffer.from(await (await fetch(`${base}/tiles/withdrawals/${z}/${x}/${y}.pbf`)).arrayBuffer());
+  assert.ok(withdrawals.includes(Buffer.from('W1')) && withdrawals.includes(Buffer.from('W2')));
+  assert.ok(!withdrawals.includes(Buffer.from('W3')), 'a Status Record does not close land');
+});
+
+test('answers with nothing where a layer has nothing, and refuses what is not a tile', async () => {
+  const status = async (path) => (await fetch(base + '/tiles/' + path)).status;
+  const [z, x, y] = tileAt(-100, 45, 12);
+  assert.equal(await status(`claims/${z}/${x}/${y}.pbf`), 204);
+  assert.equal(await status('claims/9/0/0.pbf'), 204, 'below the zoom the layer starts at');
+  assert.equal(await status('claim-density/10/0/0.pbf'), 204, 'above the zoom the layer ends at');
+  assert.equal(await status('nothing/5/1/1.pbf'), 404);
+  assert.equal(await status('claims/5/32/1.pbf'), 404);
+  assert.equal(await status('claims/5/1/-1.pbf'), 404);
+  assert.equal(await status('claims/x/1/1.pbf'), 404);
+  assert.equal(await status("claims/5/1/1'--.pbf"), 404);
+});
+
+test('keeps a tile until a later sync has finished', async () => {
+  const tiles = createTiles(pool, { checkMs: 0 });
+  const at = tileAt(-116.997, 39.003, 12);
+  const first = await tiles.get('claims', ...at);
+  await pool.query("UPDATE claims.claim SET claim_name = 'RENAMED' WHERE serial_number = 'NV1'");
+  assert.equal(await tiles.get('claims', ...at), first, 'the kept tile is served');
+  await finishSync();
+  const next = await tiles.get('claims', ...at);
+  assert.ok(next.includes(Buffer.from('RENAMED')));
+  assert.equal((await tiles.get('claims', ...at, () => false)), next, 'a kept tile needs no turn');
+
+  // A reader who has gone by the time its turn comes costs no query.
+  // One who joins the same tile and is still there gets it.
+  const shared = createTiles(pool, { checkMs: 60000, concurrent: 1 });
+  const other = tileAt(-100, 45, 12);
+  await shared.get('states', 0, 0, 0); // reads the data version, so the next calls keep their order
+  const [, gone, stayed] = await Promise.all([
+    shared.get('townships', ...other), // holds the only turn
+    shared.get('sections', ...at, () => false),
+    shared.get('sections', ...at, () => true),
+  ]);
+  assert.ok(stayed.length > 0 && gone === stayed);
+
+  const idle = createTiles(pool, { checkMs: 0 });
+  assert.equal((await idle.get('sections', ...at, () => false)).length, 0);
+  assert.equal(idle.cachedBytes, 0);
+});
+
+test('reports what lies on the section clicked', async () => {
+  const place = await (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
+  assert.equal(place.section.section_id, 'NV210260N0480E0SN010');
+  assert.equal(place.section.township, 'T26N R48E');
+  assert.equal(place.state.code, 'NV');
+  const shares = (list, key) => list.map((r) => [r[key], Math.round(r.share * 100)]);
+  // The neighbouring section's park and claim only touch this one.
+  assert.deepEqual(shares(place.surface, 'agency_code').sort(), [['BLM', 50], ['PVT', 50]]);
+  assert.deepEqual(place.designations.map((d) => [d.name, d.closes_land, Math.round(d.share * 100)]),
+    [['Quiet Wilderness', true, 50], ['Maybe', false, 50]]);
+  assert.deepEqual(place.withdrawals.map((w) => [w.case_number, w.effect, w.effect_basis, w.reviewed, Math.round(w.share * 100)]), [
+    ['W1', 'closes', 'type', false, 25],
+    ['W2', 'closes_nonmetallic', 'segregation', false, 100],
+  ]);
+  assert.equal(place.withdrawals[0].type_name, 'Reclamation');
+  assert.deepEqual([place.openWithdrawals.count, place.openWithdrawals.statusRecords, place.openWithdrawals.first[0].reviewed], [1, 1, true]);
+  assert.deepEqual(place.claims.map((c) => [c.serial_number, c.at_point, Math.round(c.share * 100)]), [['NV1', true, 25], ['NV2', false, 25]]);
+  assert.deepEqual(place.claims[0].holders, [
+    { name: 'BAR MINING LLC', masked: false, inferred: false },
+    { name: 'Private Individuals', masked: true, inferred: false },
+  ]);
+  assert.equal(place.claims[0].location_date, '2020-03-01');
+  assert.deepEqual(place.placedClaims.map((c) => [c.serial_number, c.quarters, c.basis, c.holders[0].inferred]),
+    [['NV3', ['NE'], 'listed_section', true]]);
+});
+
+test('where no section is loaded, reports what lies at the point', async () => {
+  await pool.query('DELETE FROM land.section');
+  const place = await readPlace(pool, -116.997, 39.003);
+  assert.equal(place.section, null);
+  assert.deepEqual(place.surface.map((s) => [s.agency_code, s.share]), [['BLM', 1]]);
+  assert.deepEqual(place.designations.map((d) => d.name), ['Quiet Wilderness']);
+  assert.deepEqual(place.withdrawals.map((w) => w.case_number), ['W2']);
+  assert.deepEqual(place.claims.map((c) => c.serial_number), ['NV1']);
+  const sea = await readPlace(pool, -140, 30);
+  assert.deepEqual([sea.state, sea.section, sea.surface, sea.claims], [null, null, [], []]);
+
+  assert.equal((await fetch(base + '/api/explorer/place?lon=abc&lat=39')).status, 400);
+  assert.equal((await fetch(base + '/api/explorer/place?lat=39')).status, 400);
+  assert.equal((await fetch(base + '/api/explorer/place?lon=-117&lat=91')).status, 400);
+});
+
+test('finds claims by serial number or the start of a name, and says where they are', async () => {
+  const names = async (q) => (await findClaims(pool, q)).map((c) => c.serial_number);
+  assert.deepEqual(await names('gold bar'), ['NV1', 'NV2']);
+  assert.deepEqual(await names('gold_'), ['NV3'], 'an underscore is not a wildcard');
+  assert.deepEqual(await names('nv4'), ['NV4']);
+  assert.deepEqual(await names('%'), []);
+  assert.deepEqual(await names('g'), []);
+  const found = await (await fetch(base + '/api/explorer/claims?q=nowhere')).json();
+  assert.deepEqual(found.map((c) => [c.serial_number, c.on_map]), [['NV6', false]]);
+
+  const shaped = await readClaim(pool, 'NV1');
+  assert.deepEqual([shaped.has_shape, shaped.placed, shaped.west, shaped.north], [true, false, -117, 39.005]);
+  const placed = await (await fetch(base + '/api/explorer/claims/nv3')).json();
+  assert.deepEqual([placed.has_shape, placed.placed, placed.west, placed.south], [false, true, -116.995, 39.005]);
+  const lost = await readClaim(pool, 'NV6');
+  assert.deepEqual([lost.has_shape, lost.placed, lost.west], [false, false, null]);
+  assert.equal((await fetch(base + '/api/explorer/claims/NV99')).status, 404);
+});
+
+test('tells the page what the map can show', async () => {
+  const setup = await readSetup(pool);
+  assert.deepEqual(setup.commodities.map((c) => [c.code, c.is_metal]), [['au', true], ['ag', true], ['cu', true], ['ree', false], ['f', false]]);
+  assert.deepEqual(setup.extent, [-120, 35, -114, 42]);
+  assert.deepEqual({ ...setup.claims, asOf: null }, { open: 5, no_shape: 2, placed: 1, asOf: null });
+  assert.equal(setup.withdrawalsWithoutShape, 1);
+  assert.ok(setup.layers.some((l) => l.name === 'claims' && l.minzoom === 10));
+
+  const page = await fetch(base + '/explorer.html');
+  assert.match(await page.text(), /<title>Explorer<\/title>/);
+  const library = await fetch(base + '/vendor/maplibre-gl/maplibre-gl.mjs');
+  assert.equal(library.status, 200);
+  assert.match(library.headers.get('content-type'), /javascript/);
+});

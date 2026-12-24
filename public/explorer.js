@@ -1,0 +1,536 @@
+// The Explorer map. Every data layer comes from this PC's database through
+// /tiles; only the background is fetched from OpenStreetMap.
+import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
+
+const $ = (id) => document.getElementById(id);
+const number = new Intl.NumberFormat('en-US');
+const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const count = (n) => number.format(n);
+const date = (iso) => dateFormat.format(new Date(iso));
+const plural = (n, one, many = one + 's') => count(n) + ' ' + (n === 1 ? one : many);
+const share = (part) => {
+  const percent = part * 100;
+  if (percent >= 99.5) return '100%';
+  if (percent < 1) return 'under 1%';
+  return Math.round(percent) + '%';
+};
+
+// Source text is always set as text, never as markup.
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name === 'className') node.className = value;
+    else node.setAttribute(name, value === true ? '' : value);
+  }
+  node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+async function ask(url) {
+  let response;
+  try {
+    response = await fetch(url);
+  } catch {
+    throw new Error('The app is not answering. Start it with: npm start');
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || 'The app answered with an error (' + response.status + ').');
+  return body;
+}
+
+const AGENCIES = {
+  BLM: 'Bureau of Land Management', USFS: 'Forest Service', PVT: 'Private', UND: 'Undetermined', ST: 'State',
+  NPS: 'National Park Service', FWS: 'Fish and Wildlife Service', BIA: 'Bureau of Indian Affairs',
+  DOD: 'Department of Defense', LG: 'Local government', USBR: 'Bureau of Reclamation',
+  USACE: 'Army Corps of Engineers', DOE: 'Department of Energy', OTHFE: 'Other federal',
+};
+const LAND_CLASSES = { open: 'open land', private: 'possible, not recommended', excluded: 'excluded' };
+const KINDS = {
+  wilderness: 'Wilderness', wilderness_study_area: 'Wilderness Study Area', national_monument: 'National monument',
+  conservation_area: 'National conservation area', acec: 'Area of Critical Environmental Concern',
+  wild_scenic_river: 'Wild and scenic river', recreation_area: 'Recreation area', other: 'Other designation',
+};
+const BASES = {
+  listed_section: 'the section its claim listing names',
+  land_description: "the section BLM's land description names",
+  listed_point: "the section its claim listing's point falls in",
+};
+
+// Map colours. The interface colours are in app.css.
+const COLOR = {
+  blm: '#f2d76b', usfs: '#8fc47f', private: '#c4c4c4', excluded: '#8a7a99',
+  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', grid: '#b0281a', ink: '#1c2018',
+};
+const DENSITY = ['step', ['get', 'open_claims'], '#c6dbef', 10, '#6baed6', 50, '#3182bd', 200, '#08519c', 500, '#08306b'];
+
+// Each tick box shows or hides these map layers.
+const GROUPS = {
+  claims: ['density-fill', 'claims-fill', 'claims-line'],
+  placed: ['placed-fill', 'placed-line'],
+  surface: ['surface-fill'],
+  // Surface and designations are stored cut into pieces, so they are drawn
+  // without outlines: an outline would show every cut.
+  designations: ['designations-fill', 'wsa-fill'],
+  withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
+  grid: ['townships-line', 'sections-line', 'township-labels', 'section-labels'],
+  background: ['osm'],
+};
+
+const saved = (() => {
+  try { return JSON.parse(localStorage.getItem('nvr.explorer')) || {}; } catch { return {}; }
+})();
+const state = { layers: { ...saved.layers }, commodity: saved.commodity || null };
+const remember = () => {
+  try { localStorage.setItem('nvr.explorer', JSON.stringify(state)); } catch { /* private window */ }
+};
+
+let setup = null;
+let map = null;
+let lastPlace = null;
+
+const commodity = () => setup.commodities.find((c) => c.code === state.commodity) || setup.commodities[0];
+
+function buildStyle() {
+  const tiles = (name) => [location.origin + '/tiles/' + name + '/{z}/{x}/{y}.pbf'];
+  const sources = {
+    osm: {
+      type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    },
+    selected: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+  };
+  for (const layer of setup.layers) {
+    // Past zoom 14 the same tiles are stretched: shapes are exact enough there.
+    sources[layer.name] = { type: 'vector', tiles: tiles(layer.name), minzoom: layer.minzoom, maxzoom: Math.min(layer.maxzoom ?? 14, 14) };
+  }
+  const from = (name) => ({ source: name, 'source-layer': name });
+  const closing = ['==', ['get', 'closes_land'], true];
+  const layers = [
+    { id: 'paper', type: 'background', paint: { 'background-color': '#f3f1e9' } },
+    { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.45, 'raster-opacity': 0.9 } },
+
+    { id: 'surface-fill', type: 'fill', ...from('surface'), paint: {
+      'fill-color': ['match', ['get', 'agency_code'], 'BLM', COLOR.blm, 'USFS', COLOR.usfs, 'PVT', COLOR.private, COLOR.excluded],
+      'fill-opacity': ['match', ['get', 'agency_code'], 'PVT', 0.4, 0.5], 'fill-antialias': false } },
+
+    { id: 'designations-fill', type: 'fill', ...from('designations'), filter: closing,
+      paint: { 'fill-color': COLOR.closed, 'fill-opacity': 0.3, 'fill-antialias': false } },
+    { id: 'wsa-fill', type: 'fill', ...from('designations'), filter: ['!', closing],
+      paint: { 'fill-color': COLOR.wsa, 'fill-opacity': 0.28, 'fill-antialias': false } },
+    { id: 'withdrawals-fill', type: 'fill', ...from('withdrawals'), paint: { 'fill-color': COLOR.withdrawn, 'fill-opacity': 0.3 } },
+    { id: 'withdrawals-line', type: 'line', ...from('withdrawals'), filter: ['==', ['get', 'effect'], 'closes'],
+      paint: { 'line-color': COLOR.withdrawn, 'line-width': 1.2 } },
+    { id: 'withdrawals-part-line', type: 'line', ...from('withdrawals'), filter: ['!=', ['get', 'effect'], 'closes'],
+      paint: { 'line-color': COLOR.withdrawn, 'line-width': 1.2, 'line-dasharray': [3, 2] } },
+
+    { id: 'density-fill', type: 'fill', ...from('claim-density'), maxzoom: 10,
+      paint: { 'fill-color': DENSITY, 'fill-opacity': 0.7, 'fill-outline-color': 'rgba(255,255,255,0.5)' } },
+    { id: 'claims-fill', type: 'fill', ...from('claims'), minzoom: 10, paint: { 'fill-color': COLOR.claim, 'fill-opacity': 0.14 } },
+    { id: 'claims-line', type: 'line', ...from('claims'), minzoom: 10,
+      paint: { 'line-color': COLOR.claim, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 1.4] } },
+    { id: 'placed-fill', type: 'fill', ...from('placed-claims'), minzoom: 10, paint: { 'fill-color': COLOR.claim, 'fill-opacity': 0.1 } },
+    { id: 'placed-line', type: 'line', ...from('placed-claims'), minzoom: 10,
+      paint: { 'line-color': COLOR.claim, 'line-width': 1.4, 'line-dasharray': [2, 2] } },
+
+    { id: 'sections-line', type: 'line', ...from('sections'), minzoom: 11,
+      paint: { 'line-color': COLOR.grid, 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.3, 14, 0.9] } },
+    { id: 'townships-line', type: 'line', ...from('townships'), minzoom: 8,
+      paint: { 'line-color': COLOR.grid, 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.4, 12, 1.6] } },
+    { id: 'states-line', type: 'line', ...from('states'),
+      paint: { 'line-color': COLOR.ink, 'line-opacity': ['case', ['get', 'covered'], 0.9, 0.3], 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 0.8, 10, 2] } },
+
+    { id: 'selected-casing', type: 'line', source: 'selected', paint: { 'line-color': '#ffffff', 'line-width': 5 } },
+    { id: 'selected-line', type: 'line', source: 'selected', paint: { 'line-color': COLOR.ink, 'line-width': 2.5 } },
+    // Where no section is loaded, the point clicked.
+    { id: 'selected-point', type: 'circle', source: 'selected', filter: ['==', ['geometry-type'], 'Point'],
+      paint: { 'circle-radius': 6, 'circle-color': COLOR.ink, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } },
+  ];
+  return { version: 8, sources, layers };
+}
+
+// Labels need the browser's own fonts; MapLibre draws them without fetching
+// any when the style names no font server. Left out if this version cannot.
+function addLabels() {
+  const label = (id, source, minzoom, text, size) => ({
+    id, type: 'symbol', source, 'source-layer': source, minzoom,
+    layout: { 'text-field': text, 'text-size': size, 'text-font': ['sans-serif'], 'symbol-placement': 'point', 'text-allow-overlap': false },
+    paint: { 'text-color': COLOR.grid, 'text-halo-color': 'rgba(255,255,255,0.9)', 'text-halo-width': 1.5 },
+  });
+  try {
+    map.addLayer(label('township-labels', 'townships', 10, ['get', 'label'], 13), 'selected-casing');
+    map.addLayer(label('section-labels', 'sections', 12.5, ['get', 'label'], 11), 'selected-casing');
+    for (const id of ['township-labels', 'section-labels']) applyVisibility('grid', id);
+  } catch {
+    // The map works without labels; the report names the section.
+  }
+}
+
+const isOn = (group) => state.layers[group] !== false;
+function applyVisibility(group, only) {
+  for (const id of only ? [only] : GROUPS[group]) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) ? 'visible' : 'none');
+  }
+}
+
+// "Closed except to metals" closes ground for some commodities only.
+function applyCommodity() {
+  const c = commodity();
+  map.setPaintProperty('withdrawals-fill', 'fill-opacity',
+    ['match', ['get', 'effect'], 'closes', 0.3, 'closes_nonmetallic', c.is_metal ? 0.05 : 0.3, 0.15]);
+  $('metals-key').textContent = c.is_metal
+    ? 'Closed except to metals: open to ' + c.name.toLowerCase()
+    : 'Closed except to metals: closed to ' + c.name.toLowerCase();
+  document.querySelector('.swatch.metals').classList.toggle('open', c.is_metal);
+  if (lastPlace) drawReport(lastPlace);
+}
+
+function drawZoomNote() {
+  const zoom = map.getZoom();
+  const notes = [];
+  if (zoom < 10 && isOn('claims')) notes.push('Zoom in to see single claims.');
+  if (zoom < 7 && (isOn('surface') || isOn('withdrawals'))) notes.push('Surface managers and withdrawals appear from zoom 7.');
+  if (zoom < 11) notes.push('Click the map at zoom 11 or closer for a report on one section.');
+  $('zoom-note').textContent = notes.join(' ');
+  $('density-key').hidden = zoom >= 10;
+}
+
+// ------------------------------------------------------------------ report
+
+const row = (...cells) => el('tr', {}, ...cells.map((c) => (c instanceof HTMLTableCellElement ? c : el('td', {}, c))));
+const num = (text) => el('td', { className: 'n' }, text);
+const table = (head, rows) => el('div', { className: 'scroll' }, el('table', {},
+  el('thead', {}, el('tr', {}, ...head.map((h) => el('th', { scope: 'col', className: h.n ? 'n' : null }, h.text ?? h)))),
+  el('tbody', {}, ...rows)));
+const tag = (text, title) => el('span', { className: 'tag', title }, text);
+const block = (title, ...children) => el('section', {}, el('h3', {}, title), ...children);
+
+function effectText(w) {
+  const c = commodity();
+  if (w.effect === 'closes') return 'Closed to claims';
+  if (w.effect === 'closes_nonmetallic') {
+    return (c.is_metal ? 'Open to ' : 'Closed to ') + c.name.toLowerCase() + ' (closed except to metals)';
+  }
+  if (w.effect === 'open') return 'Does not close land';
+  return 'Not decided: no rule yet';
+}
+const closesFor = (w) => w.effect === 'closes' || w.effect === 'undecided' || (w.effect === 'closes_nonmetallic' && !commodity().is_metal);
+const basisText = (w) => (w.effect_basis === 'case' ? 'decided for this case'
+  : w.effect_basis === 'segregation' ? 'by its segregation, ' + (w.mineral_segregation || '')
+  : w.effect_basis === 'type' ? 'by its type' : '');
+
+function holderCell(claim) {
+  if (claim.holders.length === 0) return el('td', { className: 'note' }, 'Not known');
+  const names = claim.holders.map((h) => h.name).join(', ');
+  return el('td', {}, names, claim.holders.some((h) => h.inferred) ? tag('inferred', 'Probable owner, from claims with the same name nearby. No listing names the holder yet.') : null);
+}
+
+function claimRows(claims, extra = () => null) {
+  return claims.map((c) => row(
+    el('td', {}, c.claim_name || '(no name)', c.at_point ? tag('here', 'Covers the point you clicked') : null, extra(c)),
+    c.serial_number,
+    c.claim_type || '',
+    holderCell(c),
+    el('td', { className: 'when' }, c.location_date ? date(c.location_date) : ''),
+  ));
+}
+const CLAIM_HEAD = ['Claim', 'Serial number', 'Type', 'Holder', 'Located'];
+
+function drawReport(place) {
+  lastPlace = place;
+  const { section } = place;
+  const c = commodity();
+  const where = place.state ? place.state.name : 'Outside the United States';
+  if (section) {
+    $('report-title').textContent = (/^\d+$/.test(section.label || '') ? 'Section ' + Number(section.label) : section.label || 'Section') +
+      (section.township ? ', ' + section.township : '');
+    $('report-sub').textContent = where + ' · about ' + count(Math.round(section.acres)) + ' acres' +
+      (section.is_surveyed === false ? ' · not surveyed: the outline is protracted' : '');
+  } else {
+    $('report-title').textContent = 'No section here';
+    $('report-sub').textContent = where + ' · ' + place.point.lat.toFixed(5) + ', ' + place.point.lon.toFixed(5) +
+      ' · the report covers the point clicked only';
+  }
+  const scope = section ? 'this section' : 'this point';
+  const body = [];
+
+  // In short: the facts, without a verdict. Availability is scored in a later phase.
+  const closed = place.designations.filter((d) => d.closes_land);
+  const study = place.designations.filter((d) => !d.closes_land);
+  const closing = place.withdrawals.filter(closesFor);
+  const claimCount = place.claims.length + place.placedClaims.length;
+  const lines = [];
+  if (place.surface.length === 0) lines.push(el('li', { className: 'bad' }, 'No surface manager is on record here.'));
+  else {
+    const notOpen = place.surface.filter((s) => s.land_class !== 'open').reduce((sum, s) => sum + s.share, 0);
+    lines.push(el('li', { className: notOpen >= 0.005 ? 'bad' : null }, 'Surface: ' +
+      place.surface.map((s) => (section ? share(s.share) + ' ' : '') + (AGENCIES[s.agency_code] || s.agency_code)).join(', ') + '.'));
+  }
+  // A designation may cover only a corner of the section.
+  const inside = (d) => (d.share >= 0.995 ? 'Inside ' : share(d.share) + ' inside ');
+  for (const d of closed) lines.push(el('li', { className: 'bad' }, inside(d) + (d.name || 'an unnamed area') + ' (' + KINDS[d.kind].toLowerCase() + '): ' + (d.share >= 0.995 ? 'excluded.' : 'that part is excluded.')));
+  for (const d of study) lines.push(el('li', {}, inside(d) + (d.name || 'an unnamed') + ' Wilderness Study Area: open, with stricter surface rules.'));
+  lines.push(closing.length === 0
+    ? el('li', {}, 'No mapped withdrawal closes ' + scope + ' to ' + c.name.toLowerCase() + '.')
+    : el('li', { className: 'bad' }, plural(closing.length, 'withdrawal closes', 'withdrawals close') + ' land here to ' + c.name.toLowerCase() + '.'));
+  lines.push(claimCount === 0
+    ? el('li', {}, 'No open claim is on record on ' + scope + '.')
+    : el('li', { className: 'bad' }, plural(claimCount, 'open claim covers', 'open claims cover') + ' part of ' + scope + '.'));
+  body.push(el('ul', { className: 'facts' }, ...lines));
+
+  body.push(block('Surface manager', place.surface.length === 0 ? el('p', { className: 'note' }, 'None on record.')
+    : table(['Manager', 'Counts as', { text: 'Share', n: true }], place.surface.map((s) => row(
+      AGENCIES[s.agency_code] || s.agency_code, LAND_CLASSES[s.land_class], num(section ? share(s.share) : ''))))));
+
+  if (place.designations.length > 0) {
+    body.push(block('Designations', table(['Name', 'Kind', 'Effect', { text: 'Share', n: true }], place.designations.map((d) => row(
+      d.name || '(no name)', KINDS[d.kind], d.closes_land ? 'Excluded' : 'Open, with a note', num(section ? share(d.share) : ''))))));
+  }
+
+  if (place.withdrawals.length > 0) {
+    body.push(block('Withdrawals that close or may close land', table(['Case', 'Type and status', 'Effect', { text: 'Share', n: true }],
+      place.withdrawals.map((w) => row(
+        el('td', {}, w.case_name || '(no name)', el('br'), el('span', { className: 'note' }, w.case_number)),
+        el('td', {}, w.type_name || w.product_name || w.product_code || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
+        el('td', { className: closesFor(w) ? 'bad' : null }, effectText(w), el('br'),
+          el('span', { className: 'note' }, basisText(w)),
+          w.reviewed ? null : tag('draft rule', 'The rule behind this has not been reviewed by the geologist yet.')),
+        num(section ? share(w.share) : ''))))));
+  }
+  const open = place.openWithdrawals;
+  if (open.count > 0) {
+    body.push(el('details', {},
+      el('summary', {}, plural(open.count, 'withdrawal case') + ' here ' + (open.count === 1 ? 'does' : 'do') + ' not close land' +
+        (open.statusRecords > 0 ? ', ' + count(open.statusRecords) + ' of them historic Status Records' : '') + '.'),
+      el('p', { className: 'note' }, 'Status Records are old entries with no date or name. Some may still be in force: check the Master Title Plat.'),
+      table(['Case', 'Type and status', 'Why open'], open.first.map((w) => row(
+        el('td', {}, w.case_name || '(no name)', el('br'), el('span', { className: 'note' }, w.case_number)),
+        el('td', {}, w.type_name || w.product_name || w.product_code || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
+        el('td', {}, basisText(w), w.reviewed ? null : tag('draft rule', 'The rule behind this has not been reviewed by the geologist yet.'))))),
+      open.count > open.first.length ? el('p', { className: 'note' }, 'The first ' + open.first.length + ' are listed.') : null));
+  }
+
+  body.push(block('Open claims', place.claims.length === 0
+    ? el('p', { className: 'note' }, 'No open claim with a shape touches ' + scope + '.')
+    : el('div', {},
+      el('p', { className: 'note' }, plural(place.claims.length, 'claim') + '. BLM maps most claims to the quarter section, so a footprint is not the true outline of the claim.'),
+      table(CLAIM_HEAD, claimRows(place.claims)))));
+
+  if (place.placedClaims.length > 0) {
+    body.push(block('Claims without a shape, placed here',
+      el('p', { className: 'note' }, 'BLM publishes no shape for these. The app places them on the section named for them; the position inside it is approximate.'),
+      table(CLAIM_HEAD, claimRows(place.placedClaims, (p) => el('span', { className: 'note' },
+        ' · ' + (p.quarters.length > 0 ? p.quarters.join(', ') + ' quarter' + (p.quarters.length > 1 ? 's' : '') : 'whole section') + ', from ' + BASES[p.basis])))));
+  }
+
+  body.push(el('p', { className: 'note foot' },
+    (setup.claims.asOf ? 'Claims copied from BLM on ' + date(setup.claims.asOf) + '. ' : '') +
+    'Likely, never confirmed: mineral estate is not checked, and claims or withdrawals without a shape may be missing. Check the Master Title Plat before staking.'));
+
+  $('report-body').replaceChildren(...body);
+  $('report').scrollTop = 0;
+  map.getSource('selected').setData(section
+    ? { type: 'Feature', geometry: section.outline, properties: {} }
+    : { type: 'Feature', geometry: { type: 'Point', coordinates: [place.point.lon, place.point.lat] }, properties: {} });
+}
+
+// The report takes the right side of the map. What stays in view keeps its
+// place, and a point of interest that the report would cover is brought back.
+function setReportOpen(open, lon, lat) {
+  if ($('report').hidden === !open) return;
+  const before = map.getContainer().clientWidth;
+  $('report').hidden = !open;
+  map.resize();
+  const after = map.getContainer().clientWidth;
+  map.panBy([-(before - after) / 2, 0], { animate: false });
+  if (open && lon !== undefined && !map.getBounds().contains([lon, lat])) map.panTo([lon, lat], { animate: false });
+}
+
+let latestAsk = 0;
+async function showPlace(lon, lat) {
+  latestAsk += 1;
+  const mine = latestAsk;
+  setReportOpen(true, lon, lat);
+  $('report-title').textContent = 'Reading the section';
+  $('report-sub').textContent = '';
+  $('report-body').replaceChildren();
+  try {
+    const place = await ask('/api/explorer/place?lon=' + lon.toFixed(6) + '&lat=' + lat.toFixed(6));
+    if (mine === latestAsk) drawReport(place);
+  } catch (err) {
+    if (mine !== latestAsk) return;
+    $('report-title').textContent = 'The report could not be read';
+    $('report-sub').textContent = err.message;
+  }
+}
+
+function closeReport() {
+  latestAsk += 1;
+  lastPlace = null;
+  setReportOpen(false);
+  map.getSource('selected').setData({ type: 'FeatureCollection', features: [] });
+}
+
+// -------------------------------------------------------------------- find
+
+const COORDINATES = /^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/;
+let findTimer = null;
+let latestFind = 0;
+
+function goTo(lon, lat) {
+  map.jumpTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 13) });
+  showPlace(lon, lat);
+}
+
+async function openClaim(serial) {
+  $('find-results').hidden = true;
+  try {
+    const claim = await ask('/api/explorer/claims/' + encodeURIComponent(serial));
+    if (claim.west === null) {
+      $('find-note').textContent = claim.serial_number + ' has no shape and names no section the app could find, so it cannot be shown on the map.';
+      return;
+    }
+    $('find-note').textContent = claim.placed
+      ? claim.serial_number + ' has no shape of its own. It is shown on the section named for it.'
+      : !claim.is_open ? claim.serial_number + ' is closed. This is where it was.' : '';
+    map.fitBounds([[claim.west, claim.south], [claim.east, claim.north]], { padding: 80, maxZoom: 14, animate: false });
+    showPlace((claim.west + claim.east) / 2, (claim.south + claim.north) / 2);
+  } catch (err) {
+    $('find-note').textContent = err.message;
+  }
+}
+
+async function find() {
+  const text = $('find-text').value.trim();
+  latestFind += 1;
+  const mine = latestFind;
+  $('find-note').textContent = '';
+  const list = $('find-results');
+  if (text.length < 2 || COORDINATES.test(text)) { list.hidden = true; return; }
+  try {
+    const found = await ask('/api/explorer/claims?q=' + encodeURIComponent(text));
+    if (mine !== latestFind) return;
+    list.replaceChildren(...found.map((c) => el('li', {}, el('button', { type: 'button', className: 'plain', 'data-serial': c.serial_number },
+      el('strong', {}, c.claim_name || '(no name)'), ' ' + c.serial_number + ' · ' + (c.geo_state || '') +
+      (c.is_open ? '' : ' · closed') + (c.on_map ? '' : ' · not on the map')))));
+    list.hidden = found.length === 0;
+    if (found.length === 0) $('find-note').textContent = 'No claim has that serial number or a name starting that way.';
+  } catch (err) {
+    if (mine === latestFind) $('find-note').textContent = err.message;
+  }
+}
+
+function submitFind(event) {
+  event.preventDefault();
+  clearTimeout(findTimer);
+  const m = COORDINATES.exec($('find-text').value);
+  if (m) {
+    // Latitude first, as usually written; a first number beyond 90 can only be a longitude.
+    let [lat, lon] = [Number(m[1]), Number(m[2])];
+    if (Math.abs(lat) > 90) [lat, lon] = [lon, lat];
+    // In this part of the world a longitude written without its minus sign is west.
+    if (lon > 0) lon = -lon;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) { $('find-note').textContent = 'Those are not coordinates.'; return; }
+    $('find-results').hidden = true;
+    goTo(lon, lat);
+    return;
+  }
+  const first = $('find-results').querySelector('button');
+  if (first && !$('find-results').hidden) openClaim(first.dataset.serial); else find();
+}
+
+// ------------------------------------------------------------------- start
+
+function drawDataNote() {
+  const { claims, withdrawalsWithoutShape } = setup;
+  const missing = claims.no_shape - claims.placed;
+  const parts = [];
+  if (claims.open === 0) parts.push('No claims are loaded yet.');
+  if (missing > 0) {
+    parts.push(plural(missing, 'open claim has', 'open claims have') + ' no shape and no section the app could find, so ' +
+      (missing === 1 ? 'it is' : 'they are') + ' not on the map. Ground they cover can look open.');
+  }
+  if (withdrawalsWithoutShape > 0) {
+    parts.push(plural(withdrawalsWithoutShape, 'withdrawal that closes land has', 'withdrawals that close land have') + ' no shape either.');
+  }
+  $('data-note').replaceChildren(parts.join(' ') + (parts.length > 0 ? ' ' : ''),
+    el('a', { href: '/data-health.html' }, 'Data health'), ' has the counts by state.');
+}
+
+function problem(message) {
+  $('map-problem').textContent = message;
+  $('map-problem').hidden = false;
+}
+
+async function start() {
+  try {
+    setup = await ask('/api/explorer');
+  } catch (err) {
+    problem(err.message);
+    return;
+  }
+  if (!setup.commodities.some((c) => c.code === state.commodity)) state.commodity = setup.commodities[0]?.code ?? null;
+  $('commodity').replaceChildren(...setup.commodities.map((c) => el('option', { value: c.code, selected: c.code === state.commodity }, c.name)));
+  for (const box of document.querySelectorAll('#layers input[data-group]')) box.checked = isOn(box.dataset.group);
+  drawDataNote();
+
+  try {
+    map = new maplibregl.Map({
+      container: 'map', style: buildStyle(), hash: true, minZoom: 3, maxZoom: 18,
+      bounds: setup.extent ?? [-125, 31, -102, 49], fitBoundsOptions: { padding: 20 },
+      dragRotate: false, pitchWithRotate: false, attributionControl: { compact: true },
+    });
+  } catch (err) {
+    problem('The map could not start: ' + err.message);
+    return;
+  }
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
+  let tileProblems = 0;
+  map.on('error', (event) => {
+    // A background tile that fails leaves the data layers standing.
+    if (event.sourceId === 'osm') return;
+    tileProblems += 1;
+    if (tileProblems === 3) problem('Some map data could not be read. Is the database running? See Data health.');
+  });
+  // Once the map has drawn a view without a failure, the warning goes.
+  map.on('idle', () => {
+    if (tileProblems === 0) $('map-problem').hidden = true;
+    tileProblems = 0;
+  });
+  map.on('load', () => {
+    addLabels();
+    for (const group of Object.keys(GROUPS)) applyVisibility(group);
+    applyCommodity();
+    drawZoomNote();
+  });
+  map.on('zoomend', drawZoomNote);
+  map.on('click', (event) => showPlace(event.lngLat.lng, event.lngLat.lat));
+
+  $('layers').addEventListener('change', (event) => {
+    const group = event.target.dataset.group;
+    if (!group) return;
+    state.layers[group] = event.target.checked;
+    remember();
+    applyVisibility(group);
+    drawZoomNote();
+  });
+  $('commodity').addEventListener('change', (event) => {
+    state.commodity = event.target.value;
+    remember();
+    applyCommodity();
+  });
+  $('report-close').addEventListener('click', closeReport);
+  $('find').addEventListener('submit', submitFind);
+  $('find-text').addEventListener('input', () => {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(find, 250);
+  });
+  $('find-results').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-serial]');
+    if (button) openClaim(button.dataset.serial);
+  });
+}
+
+start();

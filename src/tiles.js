@@ -1,0 +1,176 @@
+// Vector tiles for the Explorer map, built from the local database only.
+'use strict';
+
+const EXTENT = 4096;
+const BUFFER = 64;
+
+// BLM labels a township '35N 50E'; shown as 'T35N R50E'.
+const townshipName = (column) => `'T' || replace(${column}, ' ', ' R')`;
+
+// Each layer: the zoom levels it is served at, and SQL giving its rows for one
+// tile. In the SQL, `box` is the tile's area in the stored coordinates, and
+// `shape(x)` cuts the stored shape `x` to the tile. Below `detailFrom`, shapes
+// are simplified to about half a pixel first.
+const LAYERS = {
+  states: {
+    minzoom: 0, detailFrom: 10,
+    sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.code, s.name,
+                            s.code = ANY (string_to_array((SELECT value FROM meta.setting WHERE key = 'states'), ',')) AS covered
+                       FROM land.state s, tile WHERE s.geom && tile.box`,
+  },
+  // Open claims per township, for zoom levels where single claims are too many.
+  'claim-density': {
+    minzoom: 3, maxzoom: 9, detailFrom: 10,
+    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${townshipName('t.label')} AS label, n.open_claims, n.placed_claims
+                       FROM claims.township_claims n JOIN land.township t USING (plss_id), tile
+                      WHERE t.geom && tile.box`,
+  },
+  claims: {
+    minzoom: 10, detailFrom: 10,
+    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.serial_number, c.claim_name, c.claim_type
+                       FROM claims.claim c, tile WHERE c.is_open AND c.geom && tile.box`,
+  },
+  // Claims without a shape of their own, on the section their description names.
+  'placed-claims': {
+    minzoom: 10, detailFrom: 10,
+    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.serial_number, p.section_id, p.basis, c.claim_name, c.claim_type
+                       FROM claims.claim_placement p JOIN claims.claim c USING (serial_number), tile
+                      WHERE c.is_open AND p.geom && tile.box`,
+  },
+  surface: {
+    minzoom: 7, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.agency_code, s.land_class
+                       FROM land.surface s, tile WHERE s.geom && tile.box`,
+  },
+  designations: {
+    minzoom: 5, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('d.geom')} AS geom, d.kind, d.name, d.agency, d.closes_land
+                       FROM land.designation d, tile WHERE d.geom && tile.box`,
+  },
+  // Only the cases that close land, or whose effect is not decided.
+  withdrawals: {
+    minzoom: 7, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('w.geom')} AS geom, w.case_number, w.case_name, w.product_code, w.disposition,
+                            coalesce(w.effect::text, 'undecided') AS effect
+                       FROM land.withdrawal w, tile
+                      WHERE w.is_current AND w.effect IS DISTINCT FROM 'open' AND w.geom && tile.box`,
+  },
+  townships: {
+    minzoom: 8, detailFrom: 11,
+    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${townshipName('t.label')} AS label
+                       FROM land.township t, tile WHERE t.geom && tile.box`,
+  },
+  sections: {
+    minzoom: 11, detailFrom: 11,
+    sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.section_id, s.plss_id, s.label, s.is_surveyed
+                       FROM land.section s, tile WHERE s.geom && tile.box`,
+  },
+};
+
+const isTileNumber = (n, z) => Number.isInteger(n) && n >= 0 && n < 2 ** z;
+
+function tileQuery(name, z) {
+  const layer = LAYERS[name];
+  // Half a pixel of a 256-pixel tile at this zoom, in degrees.
+  const tolerance = 360 / (256 * 2 ** z) / 2;
+  const simplified = (geom) => (z < layer.detailFrom ? `ST_Simplify(${geom}, ${tolerance}, true)` : geom);
+  const shape = (geom) => `ST_AsMVTGeom(ST_Transform(${simplified(geom)}, 3857), tile.edge, ${EXTENT}, ${BUFFER}, true)`;
+  return `WITH tile AS (
+            SELECT ST_TileEnvelope($1, $2, $3) AS edge,
+                   ST_Transform(ST_TileEnvelope($1, $2, $3, margin => ${BUFFER / EXTENT}), 4326) AS box)
+          SELECT ST_AsMVT(row, '${name}', ${EXTENT}, 'geom') AS tile
+            FROM (${layer.sql(shape)}) AS row WHERE row.geom IS NOT NULL`;
+}
+
+// Builds tiles and keeps the latest ones in memory. `db` should allow as many
+// connections as `concurrent`. A cached tile is dropped once a later sync has
+// finished, checked at most every `checkMs`.
+function createTiles(db, { maxBytes = 96 * 1024 * 1024, concurrent = 4, checkMs = 10000 } = {}) {
+  const cache = new Map(); // key -> Buffer, oldest first
+  const pending = new Map(); // key -> { build: Promise, readers: [wanted] }
+  let bytes = 0;
+  let version = null;
+  let checkedAt = 0;
+  let running = 0;
+  const waiting = [];
+
+  async function refreshVersion() {
+    if (Date.now() - checkedAt < checkMs) return;
+    checkedAt = Date.now();
+    const { rows } = await db.query("SELECT coalesce(max(id), 0)::text AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')");
+    if (rows[0].v !== version) {
+      version = rows[0].v;
+      cache.clear();
+      bytes = 0;
+    }
+  }
+
+  // At most `concurrent` tile queries at a time, so a map full of tiles does
+  // not hold every connection while other requests wait for one.
+  const turn = () => new Promise((resolve) => {
+    if (running < concurrent) { running += 1; resolve(); } else waiting.push(resolve);
+  });
+  const done = () => {
+    const next = waiting.shift();
+    if (next) next(); else running -= 1;
+  };
+
+  function remember(key, tile, builtFor) {
+    if (builtFor !== version || tile.length > maxBytes / 8) return;
+    cache.set(key, tile);
+    bytes += tile.length;
+    for (const [oldKey, old] of cache) {
+      if (bytes <= maxBytes) break;
+      cache.delete(oldKey);
+      bytes -= old.length;
+    }
+  }
+
+  // The tile as a Buffer; empty when the layer has nothing there or is not
+  // served at this zoom. Null when there is no such layer or tile. `wanted()`
+  // says whether the reader is still waiting when the tile's turn comes.
+  async function get(name, z, x, y, wanted = () => true) {
+    if (!Object.hasOwn(LAYERS, name)) return null;
+    if (!Number.isInteger(z) || z < 0 || z > 22 || !isTileNumber(x, z) || !isTileNumber(y, z)) return null;
+    const layer = LAYERS[name];
+    if (z < layer.minzoom || z > (layer.maxzoom ?? 22)) return Buffer.alloc(0);
+    await refreshVersion();
+    const key = name + '/' + z + '/' + x + '/' + y;
+    const kept = cache.get(key);
+    if (kept) {
+      cache.delete(key); // moves it to the newest end
+      cache.set(key, kept);
+      return kept;
+    }
+    // Readers of one tile share its build. It is skipped only when every one
+    // of them has gone: a reader who came back must not get an empty tile.
+    if (pending.has(key)) {
+      pending.get(key).readers.push(wanted);
+      return pending.get(key).build;
+    }
+    const readers = [wanted];
+    const build = (async () => {
+      await turn();
+      try {
+        if (!readers.some((stillWanted) => stillWanted())) return Buffer.alloc(0);
+        const builtFor = version;
+        const { rows } = await db.query(tileQuery(name, z), [z, x, y]);
+        const tile = rows[0].tile ?? Buffer.alloc(0);
+        remember(key, tile, builtFor);
+        return tile;
+      } finally {
+        done();
+        pending.delete(key);
+      }
+    })();
+    pending.set(key, { build, readers });
+    return build;
+  }
+
+  return { get, get cachedBytes() { return bytes; }, get version() { return version; } };
+}
+
+// What the map needs to know about each layer.
+const layerList = () => Object.entries(LAYERS).map(([name, l]) => ({ name, minzoom: l.minzoom, maxzoom: l.maxzoom ?? null }));
+
+module.exports = { createTiles, layerList, townshipName, LAYERS };

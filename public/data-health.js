@@ -101,13 +101,15 @@ function drawAttention() {
     if (s.lastGood && s.lastGood.status === 'warning') add(s.title + ': warnings.', s.lastGood.message || '');
   }
   const covered = health.states.filter((s) => s.covered);
-  const missing = covered.reduce((sum, s) => sum + s.no_shape, 0);
+  const hidden = (s) => s.no_shape - s.placed;
+  const missing = covered.reduce((sum, s) => sum + hidden(s), 0);
   if (missing > 0) {
-    const worst = [...covered].filter((s) => s.no_shape > 0)
-      .sort((a, b) => b.no_shape / b.open - a.no_shape / a.open).slice(0, 2);
-    add(claims(missing) + (missing === 1 ? ' has' : ' have') + ' no shape.',
-      'This counts the ' + covered.length + ' states below. Ground they cover can look open. The largest shares are in ' +
-      worst.map((s) => s.name + ' (' + percent(s.no_shape, s.open) + ')').join(' and ') + '.');
+    const worst = [...covered].filter((s) => hidden(s) > 0)
+      .sort((a, b) => hidden(b) / b.open - hidden(a) / a.open).slice(0, 2);
+    add(claims(missing) + (missing === 1 ? ' is' : ' are') + ' not on the map.',
+      'BLM publishes no shape for them and the app found no section to place them on. This counts the ' + covered.length +
+      ' states below. Ground they cover can look open. The largest shares are in ' +
+      worst.map((s) => s.name + ' (' + percent(hidden(s), s.open) + ')').join(' and ') + '.');
   }
   $('attention').hidden = items.length === 0;
   $('attention-list').replaceChildren(...items);
@@ -119,12 +121,15 @@ function drawStates() {
   fillTable('states', covered.map((s) => {
     const fill = el('span', { className: 'fill' });
     fill.style.width = (s.open / most) * 100 + '%';
-    const high = s.no_shape / s.open >= 0.05 ? ' bad' : '';
+    const hidden = s.no_shape - s.placed;
+    const high = hidden / s.open >= 0.05 ? ' bad' : '';
     return el('tr', {},
       el('td', {}, s.name),
       el('td', {}, el('div', { className: 'count' }, el('span', {}, count(s.open)), el('span', {}, fill))),
       el('td', { className: 'n' }, count(s.no_shape)),
-      el('td', { className: 'n' + high }, percent(s.no_shape, s.open)));
+      el('td', { className: 'n' }, count(s.placed)),
+      el('td', { className: 'n' }, count(hidden)),
+      el('td', { className: 'n' + high }, percent(hidden, s.open)));
   }));
   const outside = health.states.filter((s) => !s.covered);
   $('outside').textContent = outside.length === 0 ? ''

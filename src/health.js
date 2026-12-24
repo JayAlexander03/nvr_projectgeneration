@@ -75,9 +75,12 @@ async function readHealth(db, now = new Date()) {
   const covered = (await getSetting(db, 'states')).split(',');
   const states = await db.query(
     `SELECT c.geo_state AS code, coalesce(s.name, 'State unknown') AS name,
-            c.geo_state = ANY ($1) IS TRUE AS covered, c.open, c.no_shape
-       FROM (SELECT geo_state, count(*)::int AS open, count(*) FILTER (WHERE geom IS NULL)::int AS no_shape
-               FROM claims.claim WHERE is_open GROUP BY geo_state) c
+            c.geo_state = ANY ($1) IS TRUE AS covered, c.open, c.no_shape, c.placed
+       FROM (SELECT geo_state, count(*)::int AS open, count(*) FILTER (WHERE geom IS NULL)::int AS no_shape,
+                    -- Without a shape, but placed on the section named for them.
+                    count(*) FILTER (WHERE geom IS NULL AND EXISTS (
+                      SELECT 1 FROM claims.claim_placement p WHERE p.serial_number = k.serial_number))::int AS placed
+               FROM claims.claim k WHERE is_open GROUP BY geo_state) c
        LEFT JOIN land.state s ON s.code = c.geo_state
       ORDER BY c.open DESC`,
     [covered]

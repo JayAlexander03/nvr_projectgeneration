@@ -12,6 +12,7 @@ agreed decision, the data audit, the current state and the next steps.
 - Remote data services are read-only. Never call an edit operation on them.
 - Do not scrape `reports.blm.gov`.
 - The app never queries a government server at map time; sync into PostGIS first.
+  This covers background tiles too: OpenStreetMap is the only background.
 - `legacy/v0.2` is reference only. Do not reuse its data access code.
 
 ## Commands
@@ -31,3 +32,5 @@ agreed decision, the data audit, the current state and the next steps.
 - Node.js 22, CommonJS, no build step so far.
 - Geometry is stored in EPSG:4326; cast to geography for areas and distances.
 - Schema changes go in a new numbered file in `db/migrations`; never edit an applied one.
+- Map layers are defined in `src/tiles.js` (what a tile holds) and `public/explorer.js` (how it is drawn).
+- The interface says "likely open", never "confirmed open".

@@ -37,7 +37,7 @@ test.after(async () => {
 });
 
 test.beforeEach(async () => {
-  await pool.query('TRUNCATE claims.claim, meta.sync_run, land.state CASCADE');
+  await pool.query('TRUNCATE claims.claim, claims.claim_placement, meta.sync_run, land.state CASCADE');
   Object.assign(sync, { running: false, lastError: null, started: 0 });
 });
 
@@ -59,6 +59,12 @@ test('an empty database reports nothing loaded and everything due', async () => 
   assert.equal(find(health, 'usfs_ownership'), undefined);
   assert.equal(find(health, 'usgs_mrds').built, false);
   assert.ok((await schedule(pool)).every((s) => s.isDue));
+});
+
+test('claims are placed on the grid after everything they are placed from', async () => {
+  const order = await stepsToRun(pool);
+  assert.equal(order.at(-1), 'claims-on-grid');
+  assert.ok(order.includes('grid'));
 });
 
 test('inferred owners run after the claims and every listing', async () => {
@@ -114,7 +120,12 @@ test('counts open claims by state, with and without a shape', async () => {
     ('D', 'Active', true, 'AK', now(), now(), NULL),
     ('E', 'Active', true, NULL, now(), now(), NULL)`);
   const { states } = await readHealth(pool);
-  assert.deepEqual(states[0], { code: 'NV', name: 'Nevada', covered: true, open: 2, no_shape: 1 });
+  assert.deepEqual(states[0], { code: 'NV', name: 'Nevada', covered: true, open: 2, no_shape: 1, placed: 0 });
+
+  await pool.query(`INSERT INTO claims.claim_placement (serial_number, section_id, basis, geom) VALUES
+    ('B', 'S1', 'listed_section', ST_Multi(ST_MakeEnvelope(-117, 39, -116.99, 39.01, 4326))),
+    ('B', 'S2', 'listed_section', ST_Multi(ST_MakeEnvelope(-117, 39, -116.99, 39.01, 4326)))`);
+  assert.equal((await readHealth(pool)).states[0].placed, 1);
   assert.deepEqual(states.slice(1).map((s) => [s.name, s.covered]).sort(), [['Alaska', false], ['State unknown', false]]);
 });
 
@@ -138,7 +149,8 @@ test('other websites cannot start a sync or read the data', async () => {
 test('serves the page, and says what to do when the database is down', async () => {
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /<title>Data health<\/title>/);
+  assert.match(await page.text(), /<title>Explorer<\/title>/);
+  assert.match(await (await fetch(base + '/data-health.html')).text(), /<title>Data health<\/title>/);
   assert.equal((await fetch(base + '/api/nothing')).status, 404);
 
   const down = createPool({ port: 1 });

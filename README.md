@@ -10,11 +10,11 @@ Commodities at launch: gold, silver, copper, rare earth elements, fluorite.
 
 ## Status
 
-Version 0.3.0, Phase 1 in progress.
+Version 0.4.0, Phase 1 built; the geologist's checks remain.
 
 | Done | Next |
 | --- | --- |
-| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; Data health page | Claims without a shape placed on sections; Explorer map |
+| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; claims without a shape placed on sections; Explorer map; Data health page | The geologist's review of the draft withdrawal rules and hand check of 20 sections; then Phase 2, claim monitoring |
 
 ## Layout
 
@@ -50,6 +50,7 @@ notes, is in the `meta.source` table (see `db/migrations`).
 - Claimant names and location dates: Nevada Division of Minerals claim listings.
 - Land status: BLM surface management, withdrawals and designations, which include USFS land.
 - Grid: BLM PLSS townships, sections and quarter-quarters.
+- Map background: OpenStreetMap tiles, the only thing fetched while the map is in use.
 - Geology: USGS MRDS.
 
 The app reports ground as likely open, never as confirmed open. County

@@ -1,0 +1,231 @@
+// What the Explorer page asks for besides tiles, read from the local database only.
+'use strict';
+
+const { getSetting } = require('./sync/run');
+const { layerList, townshipName } = require('./tiles');
+
+// A surface manager or designation next door that only shares a boundary
+// covers next to nothing of a section.
+const MIN_SHARE = 0.001;
+// Withdrawals and claims are left out only when they merely touch: a spring
+// withdrawn on a quarter acre still closes that ground. Square metres.
+const MIN_OVERLAP = 25;
+
+async function readSetup(db) {
+  const covered = (await getSetting(db, 'states')).split(',').map((s) => s.trim());
+  const commodities = await db.query('SELECT code, name, is_metal, is_critical FROM app.commodity ORDER BY priority');
+  const extent = (
+    await db.query(
+      `SELECT ST_XMin(e) AS west, ST_YMin(e) AS south, ST_XMax(e) AS east, ST_YMax(e) AS north
+         FROM (SELECT ST_Extent(geom) AS e FROM land.state WHERE code = ANY ($1)) AS x`,
+      [covered]
+    )
+  ).rows[0];
+  const claims = (
+    await db.query(
+      `SELECT count(*)::int AS open,
+              count(*) FILTER (WHERE c.geom IS NULL)::int AS no_shape,
+              count(*) FILTER (WHERE c.geom IS NULL AND EXISTS (
+                SELECT 1 FROM claims.claim_placement p WHERE p.serial_number = c.serial_number))::int AS placed
+         FROM claims.claim c WHERE c.is_open AND c.geo_state = ANY ($1)`,
+      [covered]
+    )
+  ).rows[0];
+  const hidden = (
+    await db.query(
+      `SELECT count(*)::int AS n FROM land.withdrawal
+        WHERE is_current AND effect IS DISTINCT FROM 'open' AND geom IS NULL`
+    )
+  ).rows[0].n;
+  const asOf = (
+    await db.query(
+      `SELECT max(finished_at) AS at FROM meta.sync_run
+        WHERE source_code = 'blm_claims_open' AND status IN ('ok', 'warning')`
+    )
+  ).rows[0].at;
+  return {
+    commodities: commodities.rows,
+    states: covered,
+    extent: extent.west === null ? null : [extent.west, extent.south, extent.east, extent.north],
+    layers: layerList(),
+    claims: { ...claims, asOf },
+    withdrawalsWithoutShape: hidden,
+  };
+}
+
+// Who holds each of the given claims: listed holders, or the inferred owner.
+const HOLDERS = `
+  SELECT h.serial_number,
+         jsonb_agg(jsonb_build_object(
+           'name', CASE WHEN a.is_masked THEN (SELECT value FROM meta.setting WHERE key = 'masked_claimant_label') ELSE a.name_raw END,
+           'masked', a.is_masked, 'inferred', h.basis = 'inferred')
+           ORDER BY a.is_masked, a.name_raw) AS holders,
+         min(h.location_date)::text AS location_date
+    FROM claims.claim_holder h JOIN claims.claimant a ON a.id = h.claimant_id
+   WHERE h.is_current AND h.basis IN ('source', 'inferred') AND h.serial_number = ANY ($1)
+   GROUP BY h.serial_number`;
+
+async function withHolders(db, claims) {
+  if (claims.length === 0) return claims;
+  const { rows } = await db.query(HOLDERS, [claims.map((c) => c.serial_number)]);
+  const bySerial = new Map(rows.map((r) => [r.serial_number, r]));
+  return claims.map((c) => ({
+    ...c,
+    holders: bySerial.get(c.serial_number)?.holders ?? [],
+    location_date: bySerial.get(c.serial_number)?.location_date ?? null,
+  }));
+}
+
+// The rule that rated a withdrawal, and whether the geologist has reviewed it.
+const WITHDRAWAL_COLUMNS = `
+  w.case_number, w.case_name, w.product_code, w.disposition, w.mineral_segregation,
+  coalesce(w.effect::text, 'undecided') AS effect, w.effect_basis,
+  r.product_name,
+  CASE w.effect_basis
+    WHEN 'case' THEN (SELECT c.reviewed FROM land.withdrawal_case_rule c
+                       WHERE c.agency = w.agency AND c.case_number = w.case_number)
+    WHEN 'segregation' THEN (SELECT bool_and(s.reviewed)
+                               FROM regexp_split_to_table(w.mineral_segregation, ',(?!\\s)') AS part
+                               JOIN land.segregation_rule s ON s.term = upper(trim(part)))
+    ELSE r.reviewed END IS TRUE AS reviewed`;
+const WITHDRAWAL_RULE = `
+  LEFT JOIN LATERAL (
+    SELECT x.product_name, x.reviewed FROM land.withdrawal_rule x
+     WHERE x.agency = w.agency AND x.product_code IN (w.product_code, '*') AND x.disposition IN (w.disposition, '*')
+     ORDER BY x.disposition = '*', x.product_code = '*' LIMIT 1) r ON true`;
+// The type's own name, also when a rule for any type decided.
+const TYPE_NAME = `
+  (SELECT x.product_name FROM land.withdrawal_rule x
+    WHERE x.agency = w.agency AND x.product_code = w.product_code AND x.product_code <> '*' LIMIT 1) AS type_name`;
+
+// What lies on the section at a point: its surface managers, designations,
+// withdrawals and claims, each with the share of the section it covers. Where
+// no section is loaded, what lies at the point itself.
+async function readPlace(db, lon, lat) {
+  const pointAt = (i) => 'ST_SetSRID(ST_MakePoint($' + i + '::float8, $' + (i + 1) + '::float8), 4326)';
+  const point = pointAt(1);
+  const section = (
+    await db.query(
+      `SELECT s.section_id, s.plss_id, s.label, s.state, s.is_surveyed, s.division_type, ${townshipName('t.label')} AS township,
+              ST_Area(s.geom::geography) / 4046.8564224 AS acres,
+              ST_XMin(s.geom) AS west, ST_YMin(s.geom) AS south, ST_XMax(s.geom) AS east, ST_YMax(s.geom) AS north,
+              ST_AsGeoJSON(s.geom, 6)::jsonb AS outline
+         FROM land.section s LEFT JOIN land.township t USING (plss_id)
+        WHERE ST_Intersects(s.geom, ${point})
+        ORDER BY ST_Area(s.geom) LIMIT 1`,
+      [lon, lat]
+    )
+  ).rows[0] ?? null;
+  const state = (await db.query(`SELECT code, name FROM land.state WHERE ST_Intersects(geom, ${point}) LIMIT 1`, [lon, lat])).rows[0] ?? null;
+
+  // `area` is the section, or the point where there is none.
+  const area = section ? '(SELECT geom FROM land.section WHERE section_id = $1)' : point;
+  const args = section ? [section.section_id] : [lon, lat];
+  // Queries that also need the point clicked.
+  const clicked = section ? pointAt(2) : point;
+  const argsWithPoint = section ? [section.section_id, lon, lat] : [lon, lat];
+  // The share of the section a shape covers; 1 for a point.
+  const share = (geom) => (section
+    ? `ST_Area(ST_Intersection(${geom}, a.geom)::geography) / nullif(ST_Area(a.geom::geography), 0)`
+    : '1::float8');
+  const from = (table) => `FROM ${table}, (SELECT ${area} AS geom) a`;
+  const kept = section ? `WHERE share >= ${MIN_SHARE}` : '';
+  const keptIfOverlaps = section ? `WHERE share >= ${MIN_OVERLAP / (section.acres * 4046.8564224)}` : '';
+
+  const surface = await db.query(
+    `SELECT agency_code, land_class, share FROM (
+       SELECT s.agency_code, s.land_class, sum(${share('s.geom')}) AS share
+         ${from('land.surface s')} WHERE ST_Intersects(s.geom, a.geom) GROUP BY 1, 2) x
+     ${kept} ORDER BY share DESC`,
+    args
+  );
+  const designations = await db.query(
+    `SELECT kind, name, agency, closes_land, share FROM (
+       SELECT d.kind, d.name, d.agency, d.closes_land, sum(${share('d.geom')}) AS share
+         ${from('land.designation d')} WHERE ST_Intersects(d.geom, a.geom) GROUP BY 1, 2, 3, 4) x
+     ${kept} ORDER BY closes_land DESC, share DESC`,
+    args
+  );
+  const withdrawals = await db.query(
+    `SELECT * FROM (
+       SELECT ${WITHDRAWAL_COLUMNS}, ${TYPE_NAME}, ${share('w.geom')} AS share
+         ${from('land.withdrawal w')} ${WITHDRAWAL_RULE}
+        WHERE w.is_current AND ST_Intersects(w.geom, a.geom)) x
+     ${keptIfOverlaps}
+     ORDER BY array_position(ARRAY['closes', 'closes_nonmetallic', 'undecided', 'open'], effect), share DESC`,
+    args
+  );
+  const claims = await db.query(
+    `SELECT * FROM (
+       SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created,
+              ST_Intersects(c.geom, ${clicked}) AS at_point, ${share('c.geom')} AS share
+         ${from('claims.claim c')} WHERE c.is_open AND ST_Intersects(c.geom, a.geom)) x
+     ${keptIfOverlaps} ORDER BY at_point DESC, claim_name, serial_number`,
+    argsWithPoint
+  );
+  const placed = await db.query(
+    `SELECT * FROM (
+       SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created, p.quarters, p.basis,
+              ST_Intersects(p.geom, ${clicked}) AS at_point, ${share('p.geom')} AS share
+         ${from('claims.claim_placement p JOIN claims.claim c USING (serial_number)')}
+        WHERE c.is_open AND ${section ? 'p.section_id = $1' : 'ST_Intersects(p.geom, a.geom)'}) x
+     ORDER BY claim_name, serial_number`,
+    argsWithPoint
+  );
+  // The open ones are mostly Status Records, dozens to a section: counted, with the first few named.
+  const closing = withdrawals.rows.filter((w) => w.effect !== 'open');
+  const open = withdrawals.rows.filter((w) => w.effect === 'open');
+  return {
+    point: { lon, lat },
+    state,
+    section,
+    surface: surface.rows,
+    designations: designations.rows,
+    withdrawals: closing,
+    openWithdrawals: {
+      count: open.length,
+      statusRecords: open.filter((w) => w.disposition === 'Status Record').length,
+      first: open.slice(0, 30),
+    },
+    claims: await withHolders(db, claims.rows),
+    placedClaims: await withHolders(db, placed.rows),
+  };
+}
+
+// One claim by serial number, with where to show it.
+async function readClaim(db, serial) {
+  const claim = (
+    await db.query(
+      `SELECT c.serial_number, c.legacy_serial, c.claim_name, c.claim_type, c.disposition, c.is_open, c.acres,
+              c.geo_state, c.blm_created, c.blm_modified, c.land_description, c.geom IS NOT NULL AS has_shape,
+              b.west, b.south, b.east, b.north, b.placed
+         FROM claims.claim c
+         LEFT JOIN LATERAL (
+           SELECT ST_XMin(e) AS west, ST_YMin(e) AS south, ST_XMax(e) AS east, ST_YMax(e) AS north, placed
+             FROM (SELECT coalesce(c.geom, ST_Collect(p.geom)) AS e, c.geom IS NULL AND count(p.*) > 0 AS placed
+                     FROM claims.claim_placement p WHERE p.serial_number = c.serial_number) AS found) b ON true
+        WHERE c.serial_number = $1`,
+      [serial]
+    )
+  ).rows[0];
+  if (!claim) return null;
+  return (await withHolders(db, [claim]))[0];
+}
+
+// Claims by serial number, or by the start of their name. Open claims first.
+async function findClaims(db, text) {
+  const q = String(text ?? '').trim();
+  if (q.length < 2) return [];
+  const { rows } = await db.query(
+    `SELECT c.serial_number, c.claim_name, c.claim_type, c.geo_state, c.is_open,
+            c.geom IS NOT NULL OR EXISTS (SELECT 1 FROM claims.claim_placement p WHERE p.serial_number = c.serial_number) AS on_map
+       FROM claims.claim c
+      WHERE c.serial_number = upper($1) OR c.legacy_serial = upper($1) OR upper(c.claim_name) LIKE upper($2) ESCAPE '\\'
+      ORDER BY c.serial_number = upper($1) DESC, c.is_open DESC, c.claim_name, c.serial_number
+      LIMIT 20`,
+    [q, q.replace(/[\\%_]/g, '\\$&') + '%']
+  );
+  return rows;
+}
+
+module.exports = { readSetup, readPlace, readClaim, findClaims };

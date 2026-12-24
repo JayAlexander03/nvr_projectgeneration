@@ -31,7 +31,9 @@ function syncSurface(db, arcgis, { onProgress = () => {} } = {}) {
     const absent = offices.filter((s) => !found.has(s));
     if (absent.length > 0) throw new Error('stopped: the source has nothing for ' + absent.join(', ') + '. Nothing was changed.');
     const result = await inTransaction(db, async () => {
-      await db.query('TRUNCATE land.surface');
+      // Deleted, not truncated: the map goes on reading the old rows until the
+      // new ones are saved. Truncating would make it wait for the whole load.
+      await db.query('DELETE FROM land.surface');
       const pieces = await db.query(
         `INSERT INTO land.surface (agency_code, admin_state, land_class, geom)
          SELECT agency, admin, CASE WHEN agency IN ('BLM', 'USFS') THEN 'open'
@@ -52,7 +54,7 @@ function syncSurface(db, arcgis, { onProgress = () => {} } = {}) {
       return merged;
     });
     await db.query('DROP TABLE stage_surface').catch(() => {});
-    await db.query('ANALYZE land.surface').catch(() => {});
+    await db.query('VACUUM (ANALYZE) land.surface').catch(() => {}); // frees the rows just replaced
     return result;
   });
 }
@@ -137,7 +139,7 @@ function syncDesignation(code) {
       return merged;
     });
     await db.query('DROP TABLE stage_designation').catch(() => {});
-    await db.query('ANALYZE land.designation').catch(() => {});
+    await db.query('VACUUM (ANALYZE) land.designation').catch(() => {});
     return result;
   });
 }
