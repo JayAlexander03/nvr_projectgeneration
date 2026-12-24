@@ -4,7 +4,7 @@ Written 24 December 2026, at the end of the planning session, for whoever
 continues the build in Claude Code. This file is self-contained: the planning
 conversation and the online spec are not needed to carry on.
 
-- Repository: https://github.com/JayAlexander03/nvresources_projectgeneration
+- Repository: https://github.com/JayAlexander03/nvr_projectgeneration
 - Online spec (same content, owner's Claude account): https://claude.ai/artifact/6EmHp9oGq5o9nRYwCJTciS
 - Glossary: [CONTEXT.md](CONTEXT.md). Setup: [docs/setup.md](docs/setup.md).
 
@@ -31,7 +31,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | State boundaries and open claims sync | Built, reviewed and run: 605,411 open claims loaded on 24 December 2026 |
 | Server and Data health page | Built, reviewed and checked in the browser on 24 December 2026 |
 | Other syncs, other pages | Not started |
-| git | The folder is not yet a git repository. Nothing has been pushed |
+| git | Local branch `master` tracks `main` on GitHub. First pushed 24 December 2026 |
 
 ### Files
 
@@ -340,7 +340,7 @@ program on the owner's PC uses 3000.
 ## 11. Open items
 
 - [x] Database up on the owner's PC with PostGIS; migrations applied (section 3).
-- [ ] `git init` and first commit by the owner, now that the migration has succeeded. The current tree is fit to push.
+- [x] `git init`, first commit and push to GitHub.
 - [ ] Draft `land.withdrawal_rule` from the product codes in the withdrawals layer; geologist reviews it.
 - [ ] Confirm which Areas of Critical Environmental Concern actually bar mining. Excluding all is the cautious default; many remain legally open. The owner was told and has not changed the decision.
 - [ ] Wilderness Study Areas are open by the owner's decision although their surface limits are stricter than most ACECs. Flagged to the owner; no change requested.
