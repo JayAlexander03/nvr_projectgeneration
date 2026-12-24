@@ -21,23 +21,27 @@ The command returns once the database is ready.
 - The database listens on port **5433** of this PC only. Port 5433 is used on
   purpose: another PostgreSQL may already be using the default port 5432.
 - No password is needed. Nothing outside this PC can reach the database.
-- The data lives in a Docker volume named `nvr-pgdata` and survives restarts.
+- The data lives in a Docker volume that Docker names
+  `nvr_projectgeneration_nvr-pgdata`, and survives restarts.
 - `npm run db:down` stops the database without deleting data.
 
 ## 3. Create the tables
 
     npm run db:migrate
 
-The first run prints one `applying` line per file, then `applied 4 migration(s)`. Running it again prints `database is up to date`.
+The first run prints one `applying` line per file, then `applied 10 migration(s)`. Running it again prints `database is up to date`.
 
 ## 4. Start the app
 
     npm start
 
-Open http://localhost:3210. The first start copies BLM's open claims into the
-database, which takes about three minutes; the page shows the progress. After
-that a sync runs at start when the last one is more than 7 days old, or when you
-press **Run sync**. `npm run sync` does the same without the app.
+Open http://localhost:3210. The first start copies every source into the
+database: open claims, claimant names, the grid, land status and withdrawals.
+That takes about half an hour; the page shows the progress. After that a sync
+runs at start when the last one is more than 7 days old, or when you press
+**Run sync**. `npm run sync` copies every source again without the app, whether
+it is due or not. To start the app without a sync, put the line
+`NVR_AUTO_SYNC=off` in a file named `.env` in the project folder.
 
 Press Ctrl+C in the window to stop the app. Stopping it during a sync is safe:
 the data stays as it was before that sync.
@@ -49,7 +53,7 @@ the data stays as it was before that sync.
 Then, at the `nvr=#` prompt:
 
     SELECT postgis_version();
-    SELECT count(*) FROM meta.source;     -- 28
+    SELECT count(*) FROM meta.source;     -- 30
     SELECT code, name FROM app.commodity ORDER BY priority;
     \q
 

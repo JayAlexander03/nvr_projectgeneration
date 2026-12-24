@@ -14,7 +14,7 @@ Version 0.3.0, Phase 1 in progress.
 
 | Done | Next |
 | --- | --- |
-| Database, sync of open BLM claims, Data health page | Land status, grid and withdrawal rules; Explorer map |
+| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; Data health page | Claims without a shape placed on sections; Explorer map |
 
 ## Layout
 
@@ -25,7 +25,7 @@ Version 0.3.0, Phase 1 in progress.
 | `public/` | Pages |
 | `scripts/` | Command-line tools (`migrate.js`, `sync.js`) |
 | `test/` | Tests (`npm test`) |
-| `docs/` | Setup guide and the original list of services |
+| `docs/` | Setup guide, the withdrawal rules review, the brief given to the parallel claimant session (a record) and the original list of services |
 | `legacy/v0.2/` | The first prototype, kept for reference; not used by the app |
 | `CONTEXT.md` | Glossary of the terms the app uses |
 

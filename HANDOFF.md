@@ -1,7 +1,9 @@
 # Handoff: NV Resources project generation app
 
 Written 24 December 2026, at the end of the planning session, for whoever
-continues the build in Claude Code. This file is self-contained: the planning
+continues the build in Claude Code, and kept current after each build session.
+Last checked against the code and the database on 24 December 2026, after the
+land and claimant syncs. This file is self-contained: the planning
 conversation and the online spec are not needed to carry on.
 
 - Repository: https://github.com/JayAlexander03/nvr_projectgeneration
@@ -30,8 +32,15 @@ exploration and land status reports), vrify.com (prospectivity).
 | Schema on the owner's PC with PostGIS | Applied and verified 24 December 2026 (PostgreSQL 16.4, PostGIS 3.4.3). See section 3 |
 | State boundaries and open claims sync | Built, reviewed and run: 605,411 open claims loaded on 24 December 2026 |
 | Server and Data health page | Built, reviewed and checked in the browser on 24 December 2026 |
-| Other syncs, other pages | Not started |
-| git | Local branch `master` tracks `main` on GitHub. First pushed 24 December 2026 |
+| Grid, surface management, designations and withdrawals | Built, reviewed and loaded on 24 December 2026: 34,966 townships, 1,171,897 sections, 602 surface areas, 46,984 withdrawal cases |
+| Withdrawal rules | Drafted in migration 007; the geologist's five decisions are in 008 and 010. The size of a forest case is the smaller of its outline and BLM's recorded acreage, ignoring acreages under 10; the geologist confirmed on 24 December 2026 that the six small sites this affects stay closed (one of them open to gold, silver and copper only). See [docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md) |
+| Claimant names sync | Built in a parallel session, joined and loaded on 24 December 2026: 3,403 claimants, 597,032 holders. The five review findings are fixed, and the listings were loaded again with the fixes |
+| Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
+| Explorer map (item 6 of the Phase 1 order) | Not started: no tile route, no map library, no page. See section 3 for what comes before it |
+| Availability and prospectivity | Not computed anywhere; `app.cell_score` is empty |
+| Other pages | Not started |
+| git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 24 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner and land commits were local |
+| Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
 
 ### Files
 
@@ -40,16 +49,24 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/001_init.sql` | 22 tables in schemas `meta`, `claims`, `land`, `geo`, `app` |
 | `db/migrations/002_reference_data.sql` | Settings, five commodities, 27 audited data sources |
 | `db/migrations/003_sources_and_states.sql` | MRDS address, retired USFS sources, `land.state`, claim state basis |
+| `db/migrations/004_sync_progress.sql` | Expected row count of a sync run, for the progress bar |
+| `db/migrations/005_land_sync.sql` | Withdrawal effects, section type, wilderness sources |
+| `db/migrations/006_claimants.sql`, `009_inferred_owners.sql` | Claimant tables, listed sections, inferred owners |
+| `db/migrations/007_withdrawal_rules.sql`, `008_reviewed_withdrawal_rules.sql`, `010_small_site_size.sql` | How rules are applied, the draft rules, and the geologist's decisions |
+| `src/db.js` | Database connection pool (5 connections) and transactions |
 | `src/arcgis.js` | Read-only ArcGIS client: paging checked against the id list, retries |
 | `src/sync/run.js` | One sync at a time, recorded in `meta.sync_run` |
-| `src/sync/states.js`, `src/sync/open-claims.js` | The two syncs built so far |
-| `src/sync/steps.js` | List of syncs built so far; add new ones here |
-| `scripts/sync.js` | `npm run sync` |
+| `src/sync/states.js`, `src/sync/open-claims.js` | State boundaries and open claims |
+| `src/sync/grid.js`, `land-status.js`, `withdrawals.js` | Land syncs; `stage.js` holds what they share, `shape.js` repairs polygons part by part |
+| `src/sync/claimants.js` | Claimant names and listed sections, one step per listing service (`names-nv` ... `names-wy`) |
+| `src/sync/inferred-owners.js` | A probable owner for open claims no listing names, from claims with the same name stem in the same township. Reads only the local database |
+| `src/sync/steps.js` | The 21 sync steps in running order; add new ones here |
+| `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript |
-| `test/` | `npm test`; the claims tests use a scratch database in the container |
+| `test/` | `npm test`, 105 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -59,9 +76,15 @@ exploration and land status reports), vrify.com (prospectivity).
 ## 3. Database: running
 
 Done on the owner's PC on 24 December 2026: container `nvr-db` healthy on
-127.0.0.1:5433, both migrations applied, a second run reports "database is up
-to date". Verified: 10 geometry columns, all EPSG:4326, each with a spatial
-index; 27 sources, 5 commodities, 13 settings.
+127.0.0.1:5433, migrations 001 and 002 applied, a second run reports "database
+is up to date". Verified then: 10 geometry columns, all EPSG:4326, each with a
+spatial index; 27 sources, 5 commodities, 13 settings.
+
+After migrations 003 to 010, the same day: 12 geometry columns, still all
+EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
+16 settings. This database applied 007 and 008 before 006, and 010 before 009,
+because 006 and 009 arrived from the parallel session. The tests apply all ten
+in name order on an empty database, and pass.
 
 - No passwords for now. The container uses trust authentication and is bound
   to 127.0.0.1 only. No `.env` file is needed.
@@ -70,9 +93,31 @@ index; 27 sources, 5 commodities, 13 settings.
 - Docker names the volume `nvr_projectgeneration_nvr-pgdata`. Removing it
   (`docker compose down -v`) deletes the database; ask the owner first.
 
-Items 1 to 4 of the Phase 1 order in section 8 are done. The next step is
-item 5: townships and sections, surface management, designations, withdrawals
-and the draft withdrawal rules.
+- The parallel claimant session's database `nvr_claimants` (822 MB) is still in
+  the container. Ask the owner before dropping it.
+- That session's worktree, `D:\Projects\nvr_projectgeneration-claimants` on
+  branch `claimants`, is one commit ahead of `master`: `757a18f` adds
+  `docs/claimant-company-review.csv`, a list of the 275 largest claimants with a
+  proposed parent company, ticker and market capitalization, and empty columns
+  for the owner's answers. It is the starting data for the company table
+  (Phase 2). Merge it before removing the worktree or the branch.
+- The weekly steps fall due one after another on the evening of 31 December
+  2026 (20:33 to 22:50 on this PC). The app checks only when it starts and runs
+  the steps due at that moment: from 22:50 on, that is all 19 weekly steps, some
+  20 minutes against the remote services. To start the app without a sync, put
+  the line `NVR_AUTO_SYNC=off` in a `.env` file in the project folder.
+
+Items 1 to 5 of the Phase 1 order in section 8 are built. Left in Phase 1:
+
+1. Three decisions from the owner before any map code (section 11): the base
+   map, how MapLibre is supplied, and whether availability is computed in
+   Phase 1 or Phase 3.
+2. Place claims without a shape on their sections (section 11).
+3. Stop the surface and grid syncs emptying their tables inside one
+   transaction, which makes readers wait (section 10, Land layers).
+4. The Explorer map, item 6, one layer at a time.
+5. The geologist's review of the withdrawal rules still marked as drafts.
+6. The geologist's own hand check of sample sections, once the Explorer can show them.
 
 Left out of the Data health page: importing a manual report export. It feeds
 claimant names, so it belongs with Phase 2.
@@ -106,13 +151,15 @@ claimant names, so it belongs with Phase 2.
 | Private land | Shown by default, flagged "possible, not recommended" |
 | Excluded land | Designated wilderness, national monuments, national conservation areas and similar units, Areas of Critical Environmental Concern, other designations that bar mining, withdrawals, undetermined surface manager, every other surface manager |
 | Withdrawals | Closed by a rule table of withdrawal type and status (`land.withdrawal_rule`), drafted by the app and reviewed by the geologist before Phase 1 ends; pending applications count as closed |
+| Status Records | Do not close land |
+| Closed except to metals | Open for gold, silver and copper; closed for fluorite and rare earths (`app.commodity.is_metal`) |
 | Mineral estate | **Left out.** Surface management only. State mineral-estate layers exist (WY, NM, UT, USFS) and are parked for a later phase |
 | Grid by zoom | Township, then section, then quarter-quarter. Townships and sections are scored during sync; quarter-quarters on demand |
 | Candidate unit | Quarter-quarter section (40 acres), shown only when outlining candidates |
 | Unsurveyed townships | The app builds an approximate 40-acre grid, labelled approximate |
 | Candidate statuses | Candidate, Reviewing, then Project or Rejected; changed manually; comments on each candidate |
 | Claimant names | Company names shown; masked claimants shown as "Private Individuals" |
-| New claims without a name | Show an inferred owner (from claim-name stem and adjacent claims), labelled inferred, until a source confirms |
+| Claims no listing names | Show an inferred owner (from claims with the same name stem in the same township; a second method, by adjoining claims, is built but off), labelled inferred, until a source confirms |
 | Company ranking | By activity and by market capitalization; the geologist maintains the company and ticker table, prompted by the app |
 | Activity window | Last 90 days by default, 12 months as a toggle |
 | Activity history | From each claim's location date, so past years show from day one |
@@ -181,8 +228,13 @@ Do not reuse its data access code.
 
 ## 10. Data sources and audit findings
 
-All 27 sources, with addresses, are in `meta.source`
+The 27 sources audited, with addresses, are in `meta.source`
 (`db/migrations/002_reference_data.sql`). Audited 24 December 2026, read-only.
+Later migrations added `blm_states`, `blm_wsa` and `claims_inferred` and retired
+three Forest Service sources, so the table holds 30 rows, 27 of them active.
+Six active sources have no sync yet: closed claims, Notices, Plans of
+Operations, the historic claimant layer, the manual Serial Number Index report
+and MRDS.
 
 ### Rules for every remote service
 
@@ -297,9 +349,14 @@ in use. Authorized records: 232107 wilderness (199), 232109 national monument (5
 232110 wild and scenic river (104), 232111 watershed (14), 232112 national
 recreation area (38), 232170 miscellaneous (1,341). Product 232113 (759) is the
 forest reservation itself and must not close land. How complete these outlines
-are has not been checked. For a cross-check, the Forest Service publishes 451
-wilderness areas on ArcGIS Online (a dated snapshot):
+are has not been checked. The Forest Service publishes 451 wilderness areas on
+ArcGIS Online (a dated snapshot):
 `https://services1.arcgis.com/gGHDlz6USftL5Pau/arcgis/rest/services/RoadlessDEIS_WildernessAreas_20260123/FeatureServer/0`
+
+That snapshot is more than a cross-check. Migration 005 made it the source
+`usfs_wilderness` again, step `usfs-wilderness` loads it, and its areas are
+stored in `land.designation` as wilderness that closes land. It has no state
+filter, so it also holds areas outside the 11 states.
 
 **MRDS** comes from the USGS's own ArcGIS Online service, "Compact Version":
 `https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Mineral_Resources_Data_System_MRDS_Compact_Version/FeatureServer`
@@ -328,25 +385,77 @@ The server listens on 127.0.0.1 only, refuses other host names, and starts a
 sync only for requests from its own pages. Port 3210 is used because another
 program on the owner's PC uses 3000.
 
+### Withdrawals layer, 24 December 2026
+
+- `CSE_DISP`: Status Record 41,325; Authorized 6,908; Interim 910; Pending 483. In the 11 states (or with no state): 46,984 cases, 827 without a shape.
+- **105 cases that close land have no shape**, one of them closed except to metals. No map or overlap test can see them, so their ground looks open, as with claims without a shape. The Data health page still says 100: it shows the message of the last withdrawals sync, and migrations 008 and 010 changed the rules after it.
+- **Status Records carry no name, date, acreage or segregation**, only a type and land description. BLM says its old Status module held mainly pre-1984 withdrawals. Whether they are still in force is not established. The geologist decided on 24 December 2026 that they do not close land (section 5).
+- For authorized cases `SEG_MIN` is mostly filled (885 of 6,908 empty), so the case's own field can decide and the rule for its type covers the rest.
+- `CLSD-EXCP METALIFRUS MNG` (648 authorized, mostly public water reserves) means closed except to metals: open for gold, silver and copper, closed for fluorite and rare earths.
+- Power site withdrawals were opened to mining claims by the Mining Claims Rights Restoration Act of 1955 (43 CFR 3730), unless another withdrawal applies.
+
+### Land layers, 24 December 2026
+
+- **Check against BLM**: on 20 sample sections across the 11 states, all 160 comparisons (surface manager, withdrawals, wilderness, study areas, monuments, ACECs, forest wilderness, claims) matched BLM's live services. This proves the copy, not the withdrawal rules.
+- **New claims show whether ground is really closed.** Open claims BLM recorded since 2024 whose centre lies inside, per 1,000 square kilometres: wilderness 1.4, monuments 3.1, conservation areas 3.9, study areas 10, **ACECs 81**. The monument and conservation figures were 1.5 and 0.7 before several units were given their right kind by name; recomputed on 25 December 2026.
+- Status Records outline over 8 million square kilometres in total, more than twice the area of the 11 states.
+- Of the BLM and Forest Service land the drafts leave open, about 23% lies under a Status Record of a type that would otherwise close it (sample of 3,295 sections).
+- Two surface areas, Wyoming private land among them, are too large for BLM's server to send in full. They are read simplified by about 1 metre.
+- Surface polygons are repaired part by part. Repairing a statewide area whole took minutes.
+- Land syncs stop, changing nothing, when the source lists fewer records than it counts, when a record loses its shape, or when a covered state is missing.
+- `land.surface` and the grid are emptied and refilled in one transaction, which makes readers wait. Change that before the Explorer reads them. Still so on 24 December 2026 (`TRUNCATE` in `src/sync/land-status.js` and `src/sync/grid.js`); the surface step runs weekly and took about 10 minutes, download included.
+- The surface sync selects areas by BLM office (`ADMIN_ST`), not by geometry as the audit advised, because Oregon's office covers Washington. The 602 areas are stored as 377,174 pieces, and `land.surface` is not cut at the state lines.
+- The land tables keep no dated history: each sync replaces `land.surface`, `land.designation`, `land.township` and `land.section`. Claims, holders, listed sections and withdrawals do keep it.
+
+### Claimant names, 24 December 2026
+
+- 1,370,319 listing rows from ten services, the same totals in both databases.
+- 94.8% of the 585,124 open claims in the 11 states have a listed holder, counting masked ones.
+- `claims.claim_section` holds the listed section of every listed claim and a point for all but 3,356 of them. Of the 14,443 open claims without a shape, 8,710 have a listed section and 5,956 of those a point.
+- The point is the centre of a quarter section, or of the section: never finer.
+- Only 4,897 of those 5,956 points fall inside a loaded section. The listed township, range and section text finds a loaded section for 6,877 of the 14,443, and text or point together for 7,033, but only when ranges of 100 and over are read correctly: the listings and BLM's land description write range 109 West as `0109W`, the grid as `1090W`. Without that, Wyoming mostly fails to match.
+- A claim can have several holders. The owner decided: a co-held claim counts once, at the highest tier, and a named holder beside a masked one is shown with "and Private Individuals".
+
+### Inferred owners, 24 December 2026
+
+- An owner is inferred when at least two claims with the same name stem in the same township have a listed owner and 90% of them agree. Both limits are settings. Basis is `inferred`, never mixed with listed holders.
+- 42,079 open claims have no listed holder: 7,236 got an inferred owner (487 of them the masked claimant), 34,843 stay unknown. In the 11 states: 554,525 listed, 7,068 inferred, 23,531 unknown.
+- The parallel session tested the rule on claims with a known owner: 99.8% correct at 90% agreement. The comment in `src/sync/inferred-owners.js` says 98% for the same method; the two figures have not been reconciled.
+- A second method, by adjoining claims, is built but off: it was right 79% of the time.
+- Loading the listings again corrected the quarters on 1,679 section rows and five normalised names. No holder changed.
+
 ### Not verified
 
 - `mrdata.usgs.gov` accepts a connection but sends nothing. No longer needed for MRDS (see above); USMIN in Phase 5 may still need it.
 - `apps.fs.usda.gov` and `data.fs.usda.gov` do not accept connections from the PC. No longer needed (see above).
-- Bulk download addresses for PLSS, surface management, wilderness.
 - The refresh schedule of the claimant services and the rule for masking.
-- Distinct-claim counts (the server does not always honour distinct counts); recompute at load.
-- How many Oregon-service rows are Washington claims.
+
+Settled since: the grid, surface management and wilderness were loaded by
+paging the services, so the bulk download addresses are no longer needed.
+Distinct claims per listing are counted at load. 2,483 open claims listed by
+the Oregon service lie in Washington.
 
 ## 11. Open items
 
 - [x] Database up on the owner's PC with PostGIS; migrations applied (section 3).
 - [x] `git init`, first commit and push to GitHub.
-- [ ] Draft `land.withdrawal_rule` from the product codes in the withdrawals layer; geologist reviews it.
-- [ ] Confirm which Areas of Critical Environmental Concern actually bar mining. Excluding all is the cautious default; many remain legally open. The owner was told and has not changed the decision.
+- [x] Draft `land.withdrawal_rule` from the product codes in the withdrawals layer.
+- [x] The geologist answered the five questions on the draft rules ([docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md)).
+- [ ] The geologist's review of the rules those answers do not cover, due before Phase 1 ends (section 5): 92 of the 94 type rules and all 16 segregation wordings are still `reviewed = false`.
+- [ ] Owner decisions before the Explorer is built:
+  - Base map. Section 7 names OpenStreetMap and USGS topographic tiles, but the browser would fetch USGS tiles from a government server every time the map moves. Does the "never at map time" rule cover background tiles, or data only?
+  - MapLibre GL JS is not installed. An npm dependency, or a file kept in `public/` so the app works offline?
+  - Availability. The Phase 1 acceptance check needs it, yet section 8 lists "both scores" under Phase 3. `app.cell_score` cannot hold it alone: prospectivity is required on every row and the table is keyed by commodity. Availability also differs between metals and non-metals.
+- [ ] In-app alerts are agreed (section 5) but belong to no page and no phase. Phase 2 is the natural place.
+- [ ] Withdrawal cases that close land but have no shape (105): place them from their land description, or show them as a count.
+- [x] Areas of Critical Environmental Concern: the owner confirmed on 24 December 2026 that all stay excluded. Excluding all is the cautious default; many remain legally open, and 5,749 claims have been made in them since 2024.
 - [ ] Wilderness Study Areas are open by the owner's decision although their surface limits are stricter than most ACECs. Flagged to the owner; no change requested.
-- [x] Migration 003: `usgs_mrds` points at the ArcGIS Online service; the four `usfs_*` sources are retired.
-- [ ] Claims without a shape: place those with a usable land description on PLSS sections before any availability score is computed, and show the rest as a count per state. Look for a location in the claimant listings (`MTRS`, `QSecID`).
-- [ ] Cross-check BLM's 232107 wilderness outlines against the Forest Service wilderness areas.
+- [x] Migration 003: `usgs_mrds` points at the ArcGIS Online service; the four `usfs_*` sources are retired. Migration 005 brought `usfs_wilderness` back, so three stay retired.
+- [ ] Claims without a shape: place those with a usable land description on PLSS sections before any availability score is computed, and show the rest as a count per state. About 7,000 of the 14,443 in the 11 states match a loaded section by listed text or point (section 10, Claimant names); California, Colorado and New Mexico match poorly and need a closer look. Some 5,400 have neither a listing nor a land description.
+- [ ] Cross-check BLM's 232107 wilderness outlines against the Forest Service wilderness areas. Both are now in the local database, so this is a local query.
+- [ ] MRDS (Phase 3): `geo.mrds` still has the columns designed for the bulk file (`commod1` to `commod3`). The service now used keeps commodities in a separate table, so the load needs a migration first.
+- [ ] With the owner's agreement, merge commit `757a18f` from branch `claimants`, then remove that worktree and branch and drop the database `nvr_claimants` (section 3).
+- [ ] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) have only the last quarter in `claims.claim_section.quarters`: CA105277546, CA106753869, OR105259217, OR105283663, OR106352048, OR106358923. Check them when claims are placed on sections.
 - [ ] Re-check the rest of "Not verified".
 - [ ] Choose a free market-capitalization source; many juniors list in Toronto or Sydney, so coverage will be partial.
 - [ ] A scheduled database backup to a second drive; the PC is the only copy.

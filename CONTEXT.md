@@ -14,7 +14,7 @@ The person or company holding a claim, as a source spells it. Several claimants 
 How the app shows a claimant whose name the source has masked.
 
 **Inferred owner**
-A probable claimant assigned to a new claim from its name stem and neighbouring claims, shown until a source confirms the holder.
+A probable claimant assigned to a claim no listing names, taken from claims with the same name stem in the same township. Shown as inferred until a source confirms the holder.
 
 **Company**
 A parent company maintained by the geologist, with ticker and market capitalization. Large means above US$100 million.
