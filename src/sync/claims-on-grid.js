@@ -22,7 +22,7 @@
 //   - sections only the description names touch it for 1,994 of 2,103,
 //     sections only the listing names for 603 of 988;
 //   - a plain reading taken because the township as written exists but lacks
-//     that section number was right for 1 of 979 rows;
+//     that section number was right for 3 of 4,945 listing rows;
 //   - where the text finds nothing, the section under the listing's point
 //     touches the shape for 7,733 of 9,348 rows (Montana 570 of 1,032, Idaho
 //     747 of 1,202), and all but 16 of the misses lie within 5 km. So the
