@@ -63,7 +63,7 @@ async function listed(serial, mtrs, { quarters = [], subdivision = quarters.join
 }
 
 const placements = () => rows(
-  `SELECT p.serial_number AS serial, p.section_id AS section, p.quarters, p.basis,
+  `SELECT p.serial_number AS serial, p.section_id AS section, p.quarters, p.basis, p.reading,
           round((ST_Area(p.geom) / ST_Area(s.geom))::numeric, 2)::float8 AS share
      FROM claims.claim_placement p JOIN land.section s USING (section_id) ORDER BY 1, 2`
 );
@@ -101,9 +101,9 @@ test('places a claim on the quarters its listing names, or on the whole section'
   assert.equal(r.status, 'ok');
   assert.match(r.message, /^2 of 3 open claims without a shape placed on 3 sections\. Not placed in the covered states: 1\./);
   assert.deepEqual(await placements(), [
-    { serial: 'NV1', section: 'NV210260N0480E0SN010', quarters: ['NW'], basis: 'listed_section', share: 0.25 },
-    { serial: 'NV1', section: 'NV210260N0480E0SN020', quarters: ['NE', 'SE'], basis: 'listed_section', share: 0.5 },
-    { serial: 'NV2', section: 'NV210260N0480E0SN030', quarters: [], basis: 'listed_section', share: 1 },
+    { serial: 'NV1', section: 'NV210260N0480E0SN010', quarters: ['NW'], basis: 'listed_section', reading: 'as_written', share: 0.25 },
+    { serial: 'NV1', section: 'NV210260N0480E0SN020', quarters: ['NE', 'SE'], basis: 'listed_section', reading: 'as_written', share: 0.5 },
+    { serial: 'NV2', section: 'NV210260N0480E0SN030', quarters: [], basis: 'listed_section', reading: 'as_written', share: 1 },
   ]);
   // The north-west quarter is the north-west quarter.
   const [nw] = await rows(
@@ -113,42 +113,119 @@ test('places a claim on the quarters its listing names, or on the whole section'
   assert.deepEqual(nw, { west: true, north: true });
 });
 
-test("BLM's land description is used only when no listing names the claim", async () => {
-  await township('NV210260N0480E0', -117, 39, [1, 2]);
+test("BLM's land description decides where it and the listing differ", async () => {
+  await township('NV210260N0480E0', -117, 39, [1, 2, 3]);
   await claim('NV1', { description: 'NV 21 0260N 0480E 001 A NE|NV 21 0260N 0480E 002 A ALL' });
-  await claim('NV2', { description: 'NV 21 0260N 0480E 001 A NE' });
+  await claim('NV2', { description: 'NV 21 0260N 0480E 001 A NE' }); // the listing adds a section: not taken
+  await listed('NV2', '21 0260N 0480E 001', { quarters: ['SW'] });
   await listed('NV2', '21 0260N 0480E 002', { quarters: ['SW'] });
+  await claim('NV3', { description: 'NV 21 0990N 0480E 001 A NE' }); // names no township the grid holds
+  await listed('NV3', '21 0260N 0480E 003', { quarters: ['SW'] });
+  await claim('NV4', { description: 'NV' }); // names no section
+  await listed('NV4', '21 0260N 0480E 003', { quarters: ['SE'] });
   await syncClaimsOnGrid(db);
   assert.deepEqual(await placements(), [
-    { serial: 'NV1', section: 'NV210260N0480E0SN010', quarters: ['NE'], basis: 'land_description', share: 0.25 },
-    { serial: 'NV1', section: 'NV210260N0480E0SN020', quarters: [], basis: 'land_description', share: 1 },
-    { serial: 'NV2', section: 'NV210260N0480E0SN020', quarters: ['SW'], basis: 'listed_section', share: 0.25 },
+    { serial: 'NV1', section: 'NV210260N0480E0SN010', quarters: ['NE'], basis: 'land_description', reading: 'as_written', share: 0.25 },
+    { serial: 'NV1', section: 'NV210260N0480E0SN020', quarters: [], basis: 'land_description', reading: 'as_written', share: 1 },
+    { serial: 'NV2', section: 'NV210260N0480E0SN010', quarters: ['NE'], basis: 'land_description', reading: 'as_written', share: 0.25 },
+    { serial: 'NV3', section: 'NV210260N0480E0SN030', quarters: ['SW'], basis: 'listed_section', reading: 'as_written', share: 0.25 },
+    { serial: 'NV4', section: 'NV210260N0480E0SN030', quarters: ['SE'], basis: 'listed_section', reading: 'as_written', share: 0.25 },
   ]);
 });
 
 test("a township or range may be written as a plain number, and must lie in the claim's state", async () => {
   await township('WY060290N1010W0', -109, 42.5, [32]); // range 101 West, Wyoming
-  await township('CO060290N0101W0', -105, 40, [32]);   // range 10 1/4 West: the standard reading of the same text
+  await township('CO060290N0101W0', -105, 40, [32]);   // range 10 1/4 West: the same text as written, in Colorado
   await township('AZ140130N0100E0', -111, 34, [30]);   // range 10 East
   await township('AZ140130N0010E0', -112, 34, [30]);   // range 1 East
   await township('CA210340N0110W0', -123, 40.8, [5]);  // township 34 North, range 11 West
   await claim('WY1', { description: 'WY 06 0290N 0100W 032 A NE' }); // no range 10 or 100 is loaded
-  await claim('WY2', { description: 'WY 06 0290N 0101W 032 A NE' }); // the standard reading lies in Colorado
-  await claim('AZ1', { description: 'AZ 14 0130N 0010E 030 A NE' }); // standard reading wins
+  await claim('WY2', { description: 'WY 06 0290N 0101W 032 A NE' });
+  await claim('AZ1', { description: 'AZ 14 0130N 0010E 030 A NE' }); // exists as written
   await claim('CA1'); // both numbers plain
   await listed('CA1', '21 0034N 0011W 005', { quarters: ['SE'] });
   await claim('NV1'); // a plain reading that lands in another state is not taken
   await listed('NV1', '21 0034N 0011W 005', { quarters: ['SE'] });
   await syncClaimsOnGrid(db);
-  assert.deepEqual((await placements()).map((p) => [p.serial, p.section]), [
-    ['AZ1', 'AZ140130N0010E0SN300'],
-    ['CA1', 'CA210340N0110W0SN050'],
-    ['WY2', 'WY060290N1010W0SN320'],
+  assert.deepEqual((await placements()).map((p) => [p.serial, p.section, p.basis, p.reading]), [
+    ['AZ1', 'AZ140130N0010E0SN300', 'land_description', 'as_written'],
+    ['CA1', 'CA210340N0110W0SN050', 'listed_section', 'plain_number'],
+    ['WY2', 'WY060290N1010W0SN320', 'land_description', 'plain_number'],
   ]);
 });
 
-test("the listing's point places a claim whose text finds no section, inside its state", async () => {
-  await township('NV210260N0480E0', -117, 39, [1]);
+test('the township is decided before the section', async () => {
+  await township('CA270010S0120E0', -116, 33, [1]);    // township 1 South as written: no section 23
+  await township('CA270100S0120E0', -116, 32, [23]);   // township 10 South has one, 100 km away
+  await township('CA270100S1200E0', -110, 32, [5]);    // township 10 South, range 120 East: a second plain reading
+  await township('CA270020S0120E0', -116, 31, [5]);
+  await township('CA270200S0120E0', -116, 30, [5]);
+  await township('CA270020S1200E0', -110, 30, [6]);
+  await claim('CA1', { description: 'CA 27 0010S 0120E 023 A NE' }); // not moved to township 10
+  await claim('CA2', { description: 'CA 27 0030S 0120E 005 A NE' }); // names no township held
+  await claim('CA3', { description: 'CA 27 0020S 0120E 005 A NE' }); // as written wins over plain
+  await claim('CA4', { description: 'CA 27 0010S 0120E 001 A NE' });
+  await syncClaimsOnGrid(db);
+  assert.deepEqual((await placements()).map((p) => [p.serial, p.section, p.reading]), [
+    ['CA3', 'CA270020S0120E0SN050', 'as_written'],
+    ['CA4', 'CA270010S0120E0SN010', 'as_written'],
+  ]);
+
+  // Two plain readings, none as written: neither is taken.
+  await db.query("DELETE FROM land.section WHERE plss_id = 'CA270010S0120E0'; DELETE FROM land.township WHERE plss_id = 'CA270010S0120E0'");
+  await syncClaimsOnGrid(db);
+  assert.deepEqual((await placements()).map((p) => p.serial), ['CA3']);
+  // One plain reading: taken.
+  await db.query("DELETE FROM land.section WHERE plss_id = 'CA270100S1200E0'; DELETE FROM land.township WHERE plss_id = 'CA270100S1200E0'");
+  await syncClaimsOnGrid(db);
+  assert.deepEqual((await placements()).map((p) => [p.serial, p.section, p.reading]), [
+    ['CA1', 'CA270100S0120E0SN230', 'plain_number'],
+    ['CA3', 'CA270020S0120E0SN050', 'as_written'],
+  ]);
+});
+
+test('a claim takes its sections from one source, the surest that finds any', async () => {
+  await township('NV210260N0480E0', -117, 39, [1, 2]); // '0026N 0048E' is its plain writing
+  await claim('NV1', { description: 'NV 21 0026N 0048E 001 A NE' }); // the listing as written comes before a plain description
+  await listed('NV1', '21 0260N 0480E 002', { quarters: ['SW'] });
+  await claim('NV2', { description: 'NV 21 0026N 0048E 001 A NE' }); // a plain description before a plain listing
+  await listed('NV2', '21 0026N 0048E 002', { quarters: ['SW'] });
+  await claim('NV3', { description: 'NV 21 0260N 0480E 001 A NE' }); // the description found a section: no point is used
+  await listed('NV3', '21 0990N 0990E 001', { quarters: ['SE'], point: [-116.985, 39.005] });
+  await syncClaimsOnGrid(db);
+  assert.deepEqual((await placements()).map((p) => [p.serial, p.section.slice(-5), p.quarters, p.basis, p.reading]), [
+    ['NV1', 'SN020', ['SW'], 'listed_section', 'as_written'],
+    ['NV2', 'SN010', ['NE'], 'land_description', 'plain_number'],
+    ['NV3', 'SN010', ['NE'], 'land_description', 'as_written'],
+  ]);
+});
+
+test('what a reading may not do', async () => {
+  await township('NV210100N0480E0', -117, 39, [1, 23]);
+  await township('UT210100N0480E0', -113, 39, [1]);      // the same meridian, township and range in another state
+  await township('NV210010N0120E0', -116, 39, []);       // held, but not divided into sections
+  await township('NV210100N0120E0', -116, 38, [5]);
+  await township('WA330210N0170E0', -120, 47, [15]);
+  await township('MT200040S0220W0', -114, 45, [3]);
+  await claim('NV1'); // only a number with a leading zero can be a plain number
+  await listed('NV1', '21 1010N 0480E 001');
+  await claim('NV2', { description: 'NV 21 0010N 0120E 005 A NE' }); // its township is held, so it is not read as township 10
+  await claim('NV3', { description: 'NV 21 0100N 0480E 923 A NE' }); // no section 923, and not section 23
+  await claim('NV4', { description: 'NV 21 0100N 0480E 001 A NE' }); // on Nevada's section only
+  await claim('OR1'); // Oregon's office files Washington's claims
+  await listed('OR1', '33 0210N 0170E 015');
+  await claim('MT1', { state: 'ID' }); // the state of its serial number counts too
+  await listed('MT1', '20 0040S 0220W 003');
+  await syncClaimsOnGrid(db);
+  assert.deepEqual((await placements()).map((p) => [p.serial, p.section]), [
+    ['MT1', 'MT200040S0220W0SN030'],
+    ['NV4', 'NV210100N0480E0SN010'],
+    ['OR1', 'WA330210N0170E0SN150'],
+  ]);
+});
+
+test("the listing's point places a claim only when its text finds nothing, inside its state", async () => {
+  await township('NV210260N0480E0', -117, 39, [1, 2]);
   await township('UT260010N0010W0', -113, 39, [1]);
   await claim('NV1');
   await listed('NV1', '21 0990N 0990E 001', { quarters: ['NE'], point: [-116.995, 39.005] });
@@ -156,9 +233,13 @@ test("the listing's point places a claim whose text finds no section, inside its
   await listed('NV2', '21 0990N 0990E 001', { quarters: ['NE'], point: [-112.995, 39.005] });
   await claim('NV3'); // no meridian in the text, and no point
   await listed('NV3', '0260N 0480E 001');
+  await claim('NV4'); // one row's text finds a section: the other row's point is not used
+  await listed('NV4', '21 0260N 0480E 002', { quarters: ['SW'] });
+  await listed('NV4', '21 0990N 0990E 001', { quarters: ['NE'], point: [-116.995, 39.005] });
   await syncClaimsOnGrid(db);
   assert.deepEqual(await placements(), [
-    { serial: 'NV1', section: 'NV210260N0480E0SN010', quarters: ['NE'], basis: 'listed_point', share: 0.25 },
+    { serial: 'NV1', section: 'NV210260N0480E0SN010', quarters: ['NE'], basis: 'listed_point', reading: null, share: 0.25 },
+    { serial: 'NV4', section: 'NV210260N0480E0SN020', quarters: ['SW'], basis: 'listed_section', reading: 'as_written', share: 0.25 },
   ]);
 });
 

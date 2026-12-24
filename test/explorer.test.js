@@ -68,8 +68,8 @@ test.beforeEach(async () => {
     ('NV4', 'SHUT', 'placer', 'Closed', false, 'NV', now(), now(), ${box(-117, 39, 0.005)}),
     ('NV5', 'NEXT DOOR', 'lode', 'Active', true, 'NV', now(), now(), ${box(-116.99, 39, 0.005)}),
     ('NV6', 'NOWHERE', 'lode', 'Active', true, 'NV', now(), now(), NULL)`);
-  await pool.query(`INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, geom)
-                    VALUES ('NV3', 'NV210260N0480E0SN010', '{NE}', 'listed_section', ${box(-116.995, 39.005, 0.005)})`);
+  await pool.query(`INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, reading, geom)
+                    VALUES ('NV3', 'NV210260N0480E0SN010', '{NE}', 'listed_section', 'plain_number', ${box(-116.995, 39.005, 0.005)})`);
   await pool.query(`INSERT INTO claims.township_claims VALUES ('NV210260N0480E0', 4, 1)`);
   await pool.query(`INSERT INTO claims.claimant (id, name_raw, name_norm, customer_id, is_masked) VALUES
     (1, 'BAR MINING LLC', 'BAR MINING', '7', false), (2, 'XXXXXXXXXX', 'XXXXXXXXXX', NULL, true)`);
@@ -163,8 +163,8 @@ test('reports what lies on the section clicked', async () => {
     { name: 'Private Individuals', masked: true, inferred: false },
   ]);
   assert.equal(place.claims[0].location_date, '2020-03-01');
-  assert.deepEqual(place.placedClaims.map((c) => [c.serial_number, c.quarters, c.basis, c.holders[0].inferred]),
-    [['NV3', ['NE'], 'listed_section', true]]);
+  assert.deepEqual(place.placedClaims.map((c) => [c.serial_number, c.quarters, c.basis, c.reading, c.holders[0].inferred]),
+    [['NV3', ['NE'], 'listed_section', 'plain_number', true]]);
 });
 
 test('where no section is loaded, reports what lies at the point', async () => {

@@ -54,7 +54,7 @@ const KINDS = {
 const BASES = {
   listed_section: 'the section its claim listing names',
   land_description: "the section BLM's land description names",
-  listed_point: "the section its claim listing's point falls in",
+  listed_point: "the section its claim listing's point falls in, which is less sure",
 };
 
 // Map colours. The interface colours are in app.css.
@@ -320,7 +320,8 @@ function drawReport(place) {
     body.push(block('Claims without a shape, placed here',
       el('p', { className: 'note' }, 'BLM publishes no shape for these. The app places them on the section named for them; the position inside it is approximate.'),
       table(CLAIM_HEAD, claimRows(place.placedClaims, (p) => el('span', { className: 'note' },
-        ' · ' + (p.quarters.length > 0 ? p.quarters.join(', ') + ' quarter' + (p.quarters.length > 1 ? 's' : '') : 'whole section') + ', from ' + BASES[p.basis])))));
+        ' · ' + (p.quarters.length > 0 ? p.quarters.join(', ') + ' quarter' + (p.quarters.length > 1 ? 's' : '') : 'whole section') + ', from ' + BASES[p.basis] +
+          (p.reading === 'plain_number' ? ', with its township or range read as a plain number' : ''))))));
   }
 
   body.push(el('p', { className: 'note foot' },

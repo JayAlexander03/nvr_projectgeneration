@@ -1,19 +1,34 @@
 // Places open claims that have no shape on the section their description
 // names, and counts open claims per township for the zoomed-out map.
 //
-// Where a claim's section comes from, the stronger first:
-//   listed_section    the township, range and section a claim listing gives
-//   land_description  the same, from BLM's own land description, for claims
-//                     no listing names
-//   listed_point      the listing's point, when its text finds no section
+// A claim's sections come from one source only, the first of these that finds
+// a section:
+//   1  BLM's land description, read as written
+//   2  the claim listing, read as written
+//   3  BLM's land description, read as plain numbers
+//   4  the claim listing, read as plain numbers
+//   5  the section under the claim listing's point
 //
-// BLM and the listings write a township or range as three digits and a
-// fraction digit ('0140W' is range 14 West, '0472E' range 47 1/2 East), but
-// some as a plain number ('0101W' is range 101 West, '0034N' township 34
-// North). The standard reading is tried first, and any reading counts only
-// when it lands in the claim's own state. The listing's point cannot check a
-// reading: measured 25 December 2026, the points for ranges of 100 and over
-// lie in Nebraska, 840 km from the Wyoming claims they belong to.
+// "As written" is the grid's own form: three digits and a fraction digit
+// ('0140W' is range 14 West, '0472E' range 47 1/2 East). Some texts give a
+// plain number instead ('0101W' is range 101 West, '0034N' township 34
+// North). The township is decided before the section: a plain reading is
+// tried only when the township as written does not exist in the claim's
+// state, and only when exactly one plain reading does.
+//
+// The order and the limits were measured on 25 December 2026 against the
+// 590,000 open claims that have a shape, by asking whether the section found
+// touches the shape:
+//   - sections only the description names touch it for 1,994 of 2,103,
+//     sections only the listing names for 603 of 988;
+//   - a plain reading taken because the township as written exists but lacks
+//     that section number was right for 1 of 979 rows;
+//   - where the text finds nothing, the section under the listing's point
+//     touches the shape for 7,733 of 9,348 rows (Montana 570 of 1,032, Idaho
+//     747 of 1,202), and all but 16 of the misses lie within 5 km. So the
+//     point comes last, places a claim only when nothing else does, and is
+//     shown as approximate. It cannot check a reading: for ranges of 100 and
+//     over the points lie in Nebraska, 840 km from their Wyoming claims.
 //
 // It reads nothing from outside the database, so it runs after the claims,
 // the listings and the grid.
@@ -42,7 +57,7 @@ function sectionsDescribed(landDescription) {
 const count = (n) => Number(n).toLocaleString('en-US');
 
 async function stageParts(db) {
-  await db.query('DROP TABLE IF EXISTS pg_temp.place_grid, pg_temp.place_claim, pg_temp.place_part, pg_temp.place_found');
+  await db.query('DROP TABLE IF EXISTS pg_temp.place_grid, pg_temp.place_township, pg_temp.place_claim, pg_temp.place_part, pg_temp.place_found');
   // Meridian, township, range and section number of every regular section id.
   await db.query(
     `CREATE TEMP TABLE place_grid AS
@@ -51,6 +66,15 @@ async function stageParts(db) {
   );
   await db.query('CREATE INDEX ON place_grid (key)');
   await db.query('ANALYZE place_grid');
+  // Every township the grid holds, sectioned or not.
+  await db.query(
+    `CREATE TEMP TABLE place_township AS
+     SELECT DISTINCT substr(plss_id, 3, 12) AS key, state::text AS state
+       FROM (SELECT plss_id, state FROM land.township UNION ALL SELECT plss_id, state FROM land.section) AS held
+      WHERE length(plss_id) = 15`
+  );
+  await db.query('CREATE INDEX ON place_township (key)');
+  await db.query('ANALYZE place_township');
   // Oregon's office also files Washington's claims.
   await db.query(
     `CREATE TEMP TABLE place_claim AS
@@ -71,11 +95,7 @@ async function stageParts(db) {
       WHERE s.is_current`
   );
   const described = (
-    await db.query(
-      `SELECT serial_number, land_description FROM place_claim c
-        WHERE land_description IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM place_part p WHERE p.serial_number = c.serial_number)`
-    )
+    await db.query('SELECT serial_number, land_description FROM place_claim WHERE land_description IS NOT NULL')
   ).rows.flatMap((r) => sectionsDescribed(r.land_description).map((s) => ({ serial_number: r.serial_number, ...s })));
   await db.query(
     `INSERT INTO place_part (serial_number, basis, txt, quarters)
@@ -86,41 +106,61 @@ async function stageParts(db) {
   await db.query('ANALYZE place_part');
 }
 
-// Finds the section of each part into place_found (part id, section, basis).
+// Finds the section of each part into place_found (part id, section, reading),
+// keeping for each claim only the parts of its best source.
 async function findSections(db) {
   await db.query(
     String.raw`CREATE TEMP TABLE place_found AS
      WITH read AS (
-       SELECT p.id, p.basis, c.states, regexp_match(p.txt, '^(\d\d) (\d{4})([NS]) (\d{4})([EW]) (\d{3})') AS m
+       SELECT p.id, p.serial_number, p.basis, c.states,
+              regexp_match(p.txt, '^(\d\d) (\d{4})([NS]) (\d{4})([EW]) (\d{3})') AS m
          FROM place_part p JOIN place_claim c USING (serial_number)
-     ), candidate AS (
-       SELECT r.id, r.basis, way.rank, g.section_id
+     ), way AS (
+       -- Each reading of the text whose township exists in the claim's state.
+       SELECT r.id, w.plain, w.key
          FROM read r
-         CROSS JOIN LATERAL (VALUES
-                (1, m[2], m[4]),
-                (2, m[2], substr(m[4], 2) || '0'),
-                (3, substr(m[2], 2) || '0', m[4]),
-                (4, substr(m[2], 2) || '0', substr(m[4], 2) || '0')) AS way (rank, township, range)
-         JOIN place_grid g ON g.key = m[1] || way.township || m[3] || way.range || m[5] || right(m[6], 2)
+         CROSS JOIN LATERAL (
+           SELECT v.plain, r.m[1] || v.township || r.m[3] || v.range || r.m[5] AS key
+             FROM (VALUES
+                    (false, r.m[2], r.m[4]),
+                    (true, r.m[2], substr(r.m[4], 2) || '0'),
+                    (true, substr(r.m[2], 2) || '0', r.m[4]),
+                    (true, substr(r.m[2], 2) || '0', substr(r.m[4], 2) || '0')) AS v (plain, township, range)
+            -- A plain number has a leading zero.
+            WHERE (v.township = r.m[2] OR left(r.m[2], 1) = '0') AND (v.range = r.m[4] OR left(r.m[4], 1) = '0')
+         ) AS w
         WHERE r.m IS NOT NULL
-          -- The section must lie in the claim's state, and a plain number has a leading zero.
-          AND g.state = ANY (r.states)
-          AND (way.rank NOT IN (2, 4) OR left(m[4], 1) = '0')
-          AND (way.rank NOT IN (3, 4) OR left(m[2], 1) = '0')
+          AND EXISTS (SELECT 1 FROM place_township t WHERE t.key = w.key AND t.state = ANY (r.states))
+     ), township AS (
+       -- As written if that township exists; otherwise the plain reading, if there is only one.
+       SELECT id, NOT bool_or(NOT plain) AS plain,
+              CASE WHEN bool_or(NOT plain) THEN min(key) FILTER (WHERE NOT plain)
+                   WHEN count(DISTINCT key) = 1 THEN min(key) END AS key
+         FROM way GROUP BY id
+     ), found AS (
+       SELECT r.id, r.serial_number, g.section_id, t.plain,
+              CASE WHEN r.basis = 'land_description' THEN 1 ELSE 2 END + CASE WHEN t.plain THEN 2 ELSE 0 END AS source
+         FROM township t
+         JOIN read r USING (id)
+         JOIN place_grid g ON g.key = t.key || right(r.m[6], 2) AND g.state = ANY (r.states)
+        -- No section has a number over 99: such a text is a mistake, not section 23 of '923'.
+        WHERE left(r.m[6], 1) = '0'
      )
-     SELECT c.id, c.section_id, c.basis
-       FROM candidate c
-       JOIN (SELECT id, min(rank) AS rank FROM candidate GROUP BY id) best USING (id, rank)`
+     SELECT f.id, f.section_id, CASE WHEN f.plain THEN 'plain_number' ELSE 'as_written' END AS reading
+       FROM found f
+       JOIN (SELECT serial_number, min(source) AS source FROM found GROUP BY 1) best USING (serial_number, source)`
   );
   await db.query('CREATE INDEX ON place_found (id)');
-  // The listing's point, for rows whose text found nothing.
+  // The listing's point, for claims whose text found nothing.
   await db.query(
-    `INSERT INTO place_found (id, section_id, basis)
-     SELECT p.id, s.section_id, 'listed_point'
+    `INSERT INTO place_found (id, section_id, reading)
+     SELECT p.id, s.section_id, NULL
        FROM place_part p
        JOIN place_claim c USING (serial_number)
        JOIN land.section s ON ST_Contains(s.geom, p.pt) AND s.state::text = ANY (c.states)
-      WHERE p.pt IS NOT NULL AND NOT EXISTS (SELECT 1 FROM place_found f WHERE f.id = p.id)`
+      WHERE p.pt IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM place_found f JOIN place_part other USING (id)
+                         WHERE other.serial_number = p.serial_number)`
   );
 }
 
@@ -135,8 +175,8 @@ const QUARTER_BOX = `ST_MakeEnvelope(
 async function savePlacements(db) {
   await db.query('DELETE FROM claims.claim_placement');
   const saved = await db.query(
-    `INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, geom)
-     SELECT k.serial_number, k.section_id, k.quarters, k.basis,
+    `INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, reading, geom)
+     SELECT k.serial_number, k.section_id, k.quarters, k.basis, k.reading,
             coalesce(
               -- A quarter that misses an oddly shaped section leaves the whole section.
               (SELECT CASE WHEN ST_IsEmpty(cut) THEN NULL ELSE cut END
@@ -148,8 +188,7 @@ async function savePlacements(db) {
                     CASE WHEN bool_or(p.quarters = '{}') THEN '{}'
                          ELSE ARRAY(SELECT q FROM unnest(ARRAY['NE', 'NW', 'SW', 'SE']) AS q
                                      WHERE q = ANY (array_agg(DISTINCT part_q))) END AS quarters,
-                    (array_agg(f.basis ORDER BY array_position(
-                       ARRAY['listed_section', 'land_description', 'listed_point'], f.basis)))[1] AS basis
+                    CASE WHEN min(f.reading) IS NULL THEN 'listed_point' ELSE min(p.basis) END AS basis, min(f.reading) AS reading
                FROM place_found f
                JOIN place_part p USING (id)
                LEFT JOIN LATERAL unnest(p.quarters) AS part_q ON true
@@ -206,7 +245,7 @@ function syncClaimsOnGrid(db) {
       await finish(merged);
       return merged;
     });
-    await db.query('DROP TABLE place_grid, place_claim, place_part, place_found').catch(() => {});
+    await db.query('DROP TABLE place_grid, place_township, place_claim, place_part, place_found').catch(() => {});
     await db.query('VACUUM (ANALYZE) claims.claim_placement, claims.township_claims').catch(() => {});
     return result;
   });

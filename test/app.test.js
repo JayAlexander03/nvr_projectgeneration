@@ -122,9 +122,9 @@ test('counts open claims by state, with and without a shape', async () => {
   const { states } = await readHealth(pool);
   assert.deepEqual(states[0], { code: 'NV', name: 'Nevada', covered: true, open: 2, no_shape: 1, placed: 0 });
 
-  await pool.query(`INSERT INTO claims.claim_placement (serial_number, section_id, basis, geom) VALUES
-    ('B', 'S1', 'listed_section', ST_Multi(ST_MakeEnvelope(-117, 39, -116.99, 39.01, 4326))),
-    ('B', 'S2', 'listed_section', ST_Multi(ST_MakeEnvelope(-117, 39, -116.99, 39.01, 4326)))`);
+  await pool.query(`INSERT INTO claims.claim_placement (serial_number, section_id, basis, reading, geom) VALUES
+    ('B', 'S1', 'listed_section', 'as_written', ST_Multi(ST_MakeEnvelope(-117, 39, -116.99, 39.01, 4326))),
+    ('B', 'S2', 'listed_section', 'as_written', ST_Multi(ST_MakeEnvelope(-117, 39, -116.99, 39.01, 4326)))`);
   assert.equal((await readHealth(pool)).states[0].placed, 1);
   assert.deepEqual(states.slice(1).map((s) => [s.name, s.covered]).sort(), [['Alaska', false], ['State unknown', false]]);
 });
