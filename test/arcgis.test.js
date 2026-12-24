@@ -145,7 +145,7 @@ test('only ever calls a layer address or its query operation', async () => {
   const arcgis = client(fetch);
   await readAll(arcgis);
   assert.deepEqual([...new Set(requests.map((q) => q.url))], [LAYER + '/query']);
-  assert.deepEqual(Object.keys(arcgis).sort(), ['describe', 'features', 'findLayer', 'objectIds', 'readLayer']);
+  assert.deepEqual(Object.keys(arcgis).sort(), ['count', 'describe', 'describeIds', 'features', 'findLayer', 'objectIds', 'readLayer']);
 });
 
 test('refuses any address that is not a service, layer or query', async () => {
@@ -161,4 +161,18 @@ test('refuses any address that is not a service, layer or query', async () => {
 test('refuses an id list that was cut short', async () => {
   const fetch = async () => reply({ objectIdFieldName: 'OBJECTID', objectIds: [1, 2], exceededTransferLimit: true });
   await assert.rejects(readAll(client(fetch)), /cut short/);
+});
+
+test('a record too large to send is read simplified, and only that one', async () => {
+  const { fetch, requests } = fakeLayer([1, 2, 3, 4]);
+  const flaky = async (url, options) => {
+    const p = Object.fromEntries(options.body);
+    const [, from, to] = /OBJECTID >= (\d+) AND OBJECTID <= (\d+)/.exec(p.where) || [];
+    if (from <= 3 && to >= 3 && !p.maxAllowableOffset) return reply('too large', { status: 500 });
+    return fetch(url, options);
+  };
+  const r = await readAll(client(flaky, { retries: 1 }), { pageSize: 2, fallbackOffset: 0.00001 });
+  assert.deepEqual([r.seen, r.read, r.simplified], [[1, 2, 3, 4], 4, [3]]);
+  assert.equal(requests.filter((q) => q.maxAllowableOffset).length, 1);
+  await assert.rejects(readAll(client(flaky, { retries: 1 }), { pageSize: 2 }), /500/);
 });

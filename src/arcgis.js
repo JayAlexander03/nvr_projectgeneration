@@ -110,14 +110,36 @@ function createArcgisClient({
     };
   }
 
+  const idFields = new Map();
+  async function describeIds(layerUrl) {
+    if (!idFields.has(layerUrl)) {
+      const layer = await describe(layerUrl);
+      const field = layer.objectIdField ||
+        ((layer.fields || []).find((f) => f.type === 'esriFieldTypeOID') || {}).name;
+      if (!field) throw new ArcgisError(layerUrl + ': no object id field');
+      idFields.set(layerUrl, field);
+    }
+    return { idField: idFields.get(layerUrl) };
+  }
+
+  async function count(layerUrl, where = '1=1') {
+    const body = await query(layerUrl, { where, returnCountOnly: 'true' });
+    if (!Number.isInteger(body.count)) throw new ArcgisError(layerUrl + ': no count in the reply');
+    return body.count;
+  }
+
   // Features as GeoJSON in EPSG:4326. `partial` means the server cut the reply.
-  async function features(layerUrl, { where, fields = ['*'], returnGeometry = true }) {
+  async function features(layerUrl, {
+    where, fields = ['*'], returnGeometry = true, geometryPrecision, maxAllowableOffset,
+  }) {
     const body = await query(layerUrl, {
       f: 'geojson',
       where,
       outFields: fields.join(','),
       outSR: '4326',
       returnGeometry: String(returnGeometry),
+      ...(geometryPrecision === undefined ? {} : { geometryPrecision: String(geometryPrecision) }),
+      ...(maxAllowableOffset === undefined ? {} : { maxAllowableOffset: String(maxAllowableOffset) }),
     });
     if (!Array.isArray(body.features)) {
       throw new ArcgisError(layerUrl + ': no features in the reply');
@@ -131,7 +153,11 @@ function createArcgisClient({
   // Reads a whole layer. The object ids are listed first and every page is
   // checked against that list, so a short reply cannot pass unnoticed.
   //
-  // Returns { expected, read, vanished }: `vanished` holds the ids that were
+  // Some shapes are too large for a server to send. With `fallbackOffset`, in
+  // degrees, such a record is asked for again simplified by that much, and its
+  // id is listed in `simplified`.
+  //
+  // Returns { expected, read, vanished, simplified }: `vanished` holds the ids that were
   // listed but could not be read afterwards, normally because the source
   // changed while it was being read.
   //
@@ -140,6 +166,8 @@ function createArcgisClient({
     where = '1=1',
     fields = ['*'],
     returnGeometry = true,
+    geometryPrecision,
+    fallbackOffset,
     pageSize = 2000,
     concurrency = 4,
     onStart = async () => {},
@@ -149,6 +177,7 @@ function createArcgisClient({
     await onStart(ids.length);
     const wanted = fields.includes('*') || fields.includes(idField) ? fields : [idField, ...fields];
     const vanished = [];
+    const simplified = [];
     let read = 0;
     let handling = Promise.resolve();
     const handle = (rows) => {
@@ -157,13 +186,28 @@ function createArcgisClient({
       return turn;
     };
 
-    async function readIds(chunk, isRetry) {
+    async function readIds(chunk, isRetry, offset) {
       const range = idField + ' >= ' + chunk[0] + ' AND ' + idField + ' <= ' + chunk[chunk.length - 1];
-      const reply = await features(layerUrl, {
+      const ask = () => features(layerUrl, {
         where: '(' + where + ') AND ' + range,
         fields: wanted,
         returnGeometry,
+        geometryPrecision,
+        maxAllowableOffset: offset,
       });
+      let reply;
+      try {
+        reply = await ask();
+      } catch (err) {
+        if (fallbackOffset === undefined || offset !== undefined) throw err;
+        if (chunk.length === 1) {
+          await readIds(chunk, isRetry, fallbackOffset);
+          simplified.push(chunk[0]);
+          return;
+        }
+        for (const id of chunk) await readIds([id], false);
+        return;
+      }
       if (reply.partial && chunk.length > 1) {
         const middle = Math.ceil(chunk.length / 2);
         await readIds(chunk.slice(0, middle), false);
@@ -176,7 +220,7 @@ function createArcgisClient({
       read += rows.length;
       if (missing.size === 0) return;
       if (isRetry) vanished.push(...missing);
-      else await readIds([...missing], true);
+      else await readIds([...missing], true, offset);
     }
 
     const chunks = [];
@@ -200,10 +244,10 @@ function createArcgisClient({
     );
     const failure = results.find((r) => r.status === 'rejected');
     if (failure) throw failure.reason;
-    return { expected: ids.length, read, vanished };
+    return { expected: ids.length, read, vanished, simplified };
   }
 
-  return { describe, findLayer, objectIds, features, readLayer };
+  return { describe, describeIds, findLayer, count, objectIds, features, readLayer };
 }
 
 module.exports = { createArcgisClient, ArcgisError };
