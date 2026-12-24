@@ -513,3 +513,90 @@ test('each service has its own run record, and only listing sources are accepted
   assert.throws(() => syncClaimants('claims_historic'), /not a claim listing source/);
   assert.throws(() => syncClaimants('blm_claims_open'), /not a claim listing source/);
 });
+
+// ---- faults found by the main session's review
+
+test('a listing whose claimant column comes back empty ends nobody', async () => {
+  await sync(twenty());
+  const before = await snapshot();
+  const blank = twenty().map((r) => ({ ...r, Claimant: null, Customer_Id: null }));
+  await assert.rejects(sync(blank, { date: '2026-12-31' }), /stopped: the source returned no holders\. Nothing was changed/);
+  const partly = twenty().map((r, i) => (i < 3 ? { ...r, Claimant: '' } : r));
+  await assert.rejects(sync(partly, { date: '2026-12-31' }), /stopped.*17 holders.*10% fewer than the 20/);
+  assert.deepEqual(await snapshot(), before);
+  assert.equal((await rows('SELECT 1 FROM claims.claim_holder WHERE is_current')).length, 20);
+  // Two blank names in twenty is within the limit.
+  const few = twenty().map((r, i) => (i < 2 ? { ...r, Claimant: '' } : r));
+  assert.equal((await sync(few, { date: '2026-12-31' })).closed, 2);
+});
+
+test('a value the listing stops giving keeps what was stored', async () => {
+  const known = { LocDate: 831686400000, Next_Pmt_Due_Date: '9/1/2027', County: 'HUMBOLDT', point: at(-117.58, 41.82) };
+  const lost = { LocDate: null, Next_Pmt_Due_Date: null, County: null, point: null };
+  await sync([row('NV1', known), ...twenty(4)]);
+  const before = await snapshot();
+  const r = await sync([row('NV1', lost), ...twenty(4)]);
+  assert.deepEqual([r.new, r.changed, r.closed, r.sections.moved], [0, 0, 0, 0]);
+  assert.deepEqual(await snapshot(), before);
+  assert.deepEqual(
+    await rows(
+      `SELECT h.location_date::text AS located, h.next_payment_due::text AS due, h.county, ST_X(s.geom) AS lon
+         FROM claims.claim_holder h JOIN claims.claim_section s USING (serial_number) WHERE h.serial_number = 'NV1'`
+    ),
+    [{ located: '1996-05-10', due: '2027-09-01', county: 'HUMBOLDT', lon: -117.58 }]
+  );
+  // A new value still replaces the old one.
+  const changed = await sync([row('NV1', { ...lost, County: 'ELKO', point: at(-117.6, 41.9) }), ...twenty(4)], { date: '2026-12-31' });
+  assert.deepEqual([changed.changed, changed.sections.moved], [1, 1]);
+  assert.deepEqual(
+    await rows("SELECT location_date::text AS located, county FROM claims.claim_holder WHERE serial_number = 'NV1'"),
+    [{ located: '1996-05-10', county: 'ELKO' }]
+  );
+});
+
+test('quarters are read from descriptions with sizes and spaces', () => {
+  const cases = {
+    'S2 NW4 NE4': ['NE'], 'W2 SE4 SW4': ['SW'], 'W2 NE SE': ['SE'], NE4: ['NE'], 'NE1/4': ['NE'],
+    W2SW4NW4: ['NW'], N2N2: ['NE', 'NW'], S2N2: ['NE', 'NW'], 'E1/2': ['NE', 'SE'], 'SE SW': ['SW', 'SE'],
+    WNENE: ['NE'], WWSE: ['SE'], 'NWSW SWSW': ['SW'], 'S2 NW4 NE4, SW': ['NE', 'SW'], 'Lot 2 NE': ['NE'],
+    NEW: [], N: [], 'LOT 1 S': [], 'Government Lots 3 and 4': [], SEE: [],
+  };
+  for (const [text, expected] of Object.entries(cases)) assert.deepEqual(quartersOf(text), expected, text);
+});
+
+test('a run that could not read every row ends no holder and no section', async () => {
+  await sync(twenty(300));
+  const r = await sync(
+    [...twenty(300).slice(1), row('NV900', { Claimant: 'NEW CO', Customer_Id: '8.0' })],
+    { vanished: [1], date: '2026-12-31' }
+  );
+  assert.equal(r.status, 'warning');
+  assert.match(r.message, /1 of 301 rows changed at the source during the read, so no holder or section was ended/);
+  assert.deepEqual([r.new, r.closed, r.sections.new, r.sections.ended], [1, 0, 1, 0]);
+  assert.deepEqual(
+    await rows("SELECT is_current AS cur, last_seen::text AS last FROM claims.claim_holder WHERE serial_number = 'NV100'"),
+    [{ cur: true, last: '2026-12-24' }]
+  );
+  assert.deepEqual(await rows("SELECT is_current AS cur FROM claims.claim_section WHERE serial_number = 'NV100'"), [{ cur: true }]);
+  // The next complete read ends what is really gone.
+  const full = await sync([...twenty(300).slice(1), row('NV900', { Claimant: 'NEW CO', Customer_Id: '8.0' })], { date: '2027-01-07' });
+  assert.deepEqual([full.closed, full.sections.ended], [1, 1]);
+});
+
+test('name suffixes joined by AND or spelled out are removed, and stored names follow', async () => {
+  assert.equal(normalizeName('W W CLYDE & CO'), 'W W CLYDE');
+  assert.equal(normalizeName('SMITH AND SONS & CO INC'), 'SMITH AND SONS');
+  assert.equal(normalizeName('MAMMOTH PACIFIC L P'), 'MAMMOTH PACIFIC');
+  assert.equal(normalizeName('BLACK ROCK L.L.C.'), 'BLACK ROCK');
+  assert.equal(normalizeName('BLACK ROCK L L C'), 'BLACK ROCK');
+  assert.equal(normalizeName('JONES L L P'), 'JONES');
+  assert.equal(normalizeName('SAND AND GRAVEL'), 'SAND AND GRAVEL');
+  assert.equal(normalizeName('ROCK AND'), 'ROCK AND');
+  assert.equal(normalizeName('L P'), 'L P');
+  // A claimant stored under an older rule is brought up to date when it is next listed.
+  await sync([row('NV1', { Claimant: 'W W CLYDE & CO' }), row('NV2', { Claimant: 'OTHER INC', Customer_Id: '5.0' })]);
+  await db.query("UPDATE claims.claimant SET name_norm = 'W W CLYDE AND' WHERE name_raw = 'W W CLYDE & CO'");
+  const r = await sync([row('NV1', { Claimant: 'W W CLYDE & CO' }), row('NV2', { Claimant: 'OTHER INC', Customer_Id: '5.0' })]);
+  assert.deepEqual([r.new, r.changed, r.closed], [0, 0, 0]);
+  assert.deepEqual(await rows('SELECT name_norm FROM claims.claimant ORDER BY 1'), [{ name_norm: 'OTHER' }, { name_norm: 'W W CLYDE' }]);
+});

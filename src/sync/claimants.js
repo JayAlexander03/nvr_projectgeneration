@@ -36,7 +36,11 @@ const clean = (value) => {
 };
 const count = (n) => Number(n).toLocaleString('en-US');
 
+// Suffixes some names spell letter by letter: 'MAMMOTH PACIFIC L P'.
+const SPELLED_SUFFIX = [['L', 'L', 'C'], ['L', 'L', 'P'], ['L', 'P']];
+
 // 'D.T. Mining Co., LLC' -> 'DT MINING', so spellings of one company match.
+// 'W W CLYDE & CO' -> 'W W CLYDE': the AND goes only with the suffix it joined.
 function normalizeName(name) {
   const words = String(name ?? '')
     .toUpperCase()
@@ -46,7 +50,16 @@ function normalizeName(name) {
     .trim()
     .split(' ')
     .filter(Boolean);
-  while (words.length > 1 && LEGAL_SUFFIX.has(words[words.length - 1])) words.pop();
+  for (;;) {
+    const spelled = SPELLED_SUFFIX.find(
+      (letters) => words.length > letters.length && letters.every((l, i) => words[words.length - letters.length + i] === l)
+    );
+    if (spelled) words.splice(words.length - spelled.length, spelled.length, spelled.join(''));
+    if (words.length > 1 && LEGAL_SUFFIX.has(words[words.length - 1])) {
+      words.pop();
+      if (words.length > 1 && words[words.length - 1] === 'AND') words.pop();
+    } else if (!spelled) break;
+  }
   return words.join(' ');
 }
 
@@ -84,14 +97,32 @@ function dateFromMs(ms) {
 const QUARTERS = ['NE', 'NW', 'SW', 'SE'];
 const HALVES = { N: ['NE', 'NW'], S: ['SW', 'SE'], E: ['NE', 'SE'], W: ['NW', 'SW'] };
 
+// A quarter ('NE', 'NE4', 'NE1/4') or a half ('N', 'N2', 'N1/2'), quarters first.
+const ALIQUOT_PART = /[NS][EW](?:1\/4|4)?|[NSEW](?:1\/2|2)?/g;
+const ALIQUOT = /^(?:[NS][EW](?:1\/4|4)?|[NSEW](?:1\/2|2)?)+$/;
+
+// The quarters named by one aliquot description, written smallest part first:
+// its last part decides. 'SWNE' -> NE, 'W2SW4NW4' -> NW, 'N2N2' -> NE and NW.
+// Null when the text is not one: 'LOT', '4', or a word ending in a bare letter.
+function quartersOfAliquot(token) {
+  if (!ALIQUOT.test(token)) return null;
+  const last = token.match(ALIQUOT_PART).pop();
+  if (/^[NS][EW]/.test(last)) return [last.slice(0, 2)];
+  return last.length > 1 ? HALVES[last[0]] : null;
+}
+
 // The quarter sections a subdivision names: 'NW' -> NW, 'SWNE' (the south-west
-// quarter of the north-east quarter) -> NE, 'NW,SW' -> NW and SW,
-// 'Government Lot 3' -> none.
+// quarter of the north-east quarter) -> NE, 'NW,SW' and 'SE SW' -> two quarters,
+// 'Government Lot 3' -> none. Parts with sizes separated by spaces are one
+// description, not a list: 'S2 NW4 NE4' -> NE.
 function quartersOf(subdivision) {
   const found = new Set();
-  for (const token of String(subdivision ?? '').toUpperCase().split(/[\s,]+/)) {
-    if (/^(?:[NSEW]2?)*?(?:[NS][EW])+$/.test(token)) found.add(token.slice(-2));
-    else if (/^[NSEW]2$/.test(token)) HALVES[token[0]].forEach((q) => found.add(q));
+  for (const item of String(subdivision ?? '').toUpperCase().split(',')) {
+    const tokens = item.split(/\s+/).filter((token) => quartersOfAliquot(token) !== null);
+    const isOneDescription = tokens.some((token) => /\d/.test(token));
+    for (const token of isOneDescription ? tokens.slice(-1) : tokens) {
+      quartersOfAliquot(token).forEach((q) => found.add(q));
+    }
   }
   return QUARTERS.filter((q) => found.has(q));
 }
@@ -194,6 +225,14 @@ async function mergeClaimants(db) {
       ORDER BY name_raw, customer_id
      ON CONFLICT DO NOTHING`
   );
+  // Claimants stored earlier get the name as it is normalised today.
+  await db.query(
+    `UPDATE claims.claimant c SET name_norm = s.name_norm
+       FROM (SELECT DISTINCT name_raw, customer_id, name_norm FROM listing_stage
+              WHERE name_raw IS NOT NULL AND NOT is_masked) s
+      WHERE c.name_raw = s.name_raw AND c.customer_id IS NOT DISTINCT FROM s.customer_id
+        AND NOT c.is_masked AND c.name_norm <> s.name_norm`
+  );
   // Every masked row belongs to the one masked claimant, whatever its spelling.
   await db.query(
     `CREATE TEMP TABLE listing_holder AS
@@ -214,7 +253,10 @@ async function mergeClaimants(db) {
 
 // A holder already stored under another source is left to that source while
 // it is current there, so two services can never undo each other's work.
-async function mergeHolders(db, sourceCode, date) {
+// A date or county the listing stops giving keeps its stored value.
+// `endMissing` is false when the listing was not read in full: a holder that
+// was not seen may be on a row that could not be read.
+async function mergeHolders(db, sourceCode, date, { endMissing }) {
   const counts = (
     await db.query(
       `SELECT count(*)::int AS listed,
@@ -222,7 +264,9 @@ async function mergeHolders(db, sourceCode, date) {
               count(*) FILTER (WHERE NOT h.is_current)::int AS returned,
               count(*) FILTER (WHERE h.is_current AND h.source_code = $1
                 AND (h.location_date, h.next_payment_due, h.county)
-                    IS DISTINCT FROM (c.location_date, c.next_payment_due, c.county))::int AS changed
+                    IS DISTINCT FROM (coalesce(c.location_date, h.location_date),
+                                      coalesce(c.next_payment_due, h.next_payment_due),
+                                      coalesce(c.county, h.county)))::int AS changed
          FROM listing_holder l
          JOIN listing_claim c USING (serial_number)
          LEFT JOIN claims.claim_holder h
@@ -237,31 +281,43 @@ async function mergeHolders(db, sourceCode, date) {
             $2, $2, true
        FROM listing_holder l JOIN listing_claim c USING (serial_number)
      ON CONFLICT (serial_number, claimant_id, basis) DO UPDATE
-        SET source_code = EXCLUDED.source_code, location_date = EXCLUDED.location_date,
-            next_payment_due = EXCLUDED.next_payment_due, county = EXCLUDED.county,
+        SET source_code = EXCLUDED.source_code,
+            location_date = coalesce(EXCLUDED.location_date, h.location_date),
+            next_payment_due = coalesce(EXCLUDED.next_payment_due, h.next_payment_due),
+            county = coalesce(EXCLUDED.county, h.county),
             last_seen = EXCLUDED.last_seen, is_current = true
       WHERE (NOT h.is_current OR h.source_code IS NOT DISTINCT FROM EXCLUDED.source_code)
         AND (h.is_current, h.source_code, h.location_date, h.next_payment_due, h.county, h.last_seen)
             IS DISTINCT FROM
-            (true, EXCLUDED.source_code, EXCLUDED.location_date, EXCLUDED.next_payment_due, EXCLUDED.county,
+            (true, EXCLUDED.source_code, coalesce(EXCLUDED.location_date, h.location_date),
+             coalesce(EXCLUDED.next_payment_due, h.next_payment_due), coalesce(EXCLUDED.county, h.county),
              EXCLUDED.last_seen)`,
     [sourceCode, date]
   );
-  const ended = await db.query(
+  const ended = endMissing
+    ? await db.query(
+      `UPDATE claims.claim_holder h SET is_current = false
+        WHERE h.source_code = $1 AND h.basis = 'source' AND h.is_current
+          AND NOT EXISTS (SELECT 1 FROM listing_holder l
+                           WHERE l.serial_number = h.serial_number AND l.claimant_id = h.claimant_id)`,
+      [sourceCode]
+    )
+    : { rowCount: 0 };
+  // A listing now names the holder, so a guess made for that claim is over.
+  const confirmed = await db.query(
     `UPDATE claims.claim_holder h SET is_current = false
-      WHERE h.source_code = $1 AND h.basis = 'source' AND h.is_current
-        AND NOT EXISTS (SELECT 1 FROM listing_holder l
-                         WHERE l.serial_number = h.serial_number AND l.claimant_id = h.claimant_id)`,
-    [sourceCode]
+      WHERE h.basis = 'inferred' AND h.is_current
+        AND EXISTS (SELECT 1 FROM listing_holder l WHERE l.serial_number = h.serial_number)`
   );
-  return { ...counts, ended: ended.rowCount };
+  return { ...counts, ended: ended.rowCount, confirmed: confirmed.rowCount };
 }
 
-async function mergeSections(db, sourceCode, date) {
+// A point the listing stops giving keeps its stored value.
+async function mergeSections(db, sourceCode, date, { endMissing }) {
   const counts = (
     await db.query(
       `SELECT count(*)::int AS listed, count(*) FILTER (WHERE c.serial_number IS NULL)::int AS new,
-              count(*) FILTER (WHERE c.serial_number IS NOT NULL
+              count(*) FILTER (WHERE c.serial_number IS NOT NULL AND l.geom IS NOT NULL
                 AND ST_AsBinary(c.geom) IS DISTINCT FROM ST_AsBinary(l.geom))::int AS moved
          FROM listing_section l
          LEFT JOIN claims.claim_section c USING (serial_number, mtrs, subdivision)`
@@ -273,21 +329,24 @@ async function mergeSections(db, sourceCode, date) {
      SELECT serial_number, mtrs, subdivision, quarters, $1, $2, $2, true, geom FROM listing_section
      ON CONFLICT (serial_number, mtrs, subdivision) DO UPDATE
         SET quarters = EXCLUDED.quarters, source_code = EXCLUDED.source_code,
-            last_seen = EXCLUDED.last_seen, is_current = true, geom = EXCLUDED.geom
+            last_seen = EXCLUDED.last_seen, is_current = true, geom = coalesce(EXCLUDED.geom, c.geom)
       WHERE (NOT c.is_current OR c.source_code = EXCLUDED.source_code)
         AND (c.is_current, c.source_code, c.quarters, c.last_seen, ST_AsBinary(c.geom))
             IS DISTINCT FROM
-            (true, EXCLUDED.source_code, EXCLUDED.quarters, EXCLUDED.last_seen, ST_AsBinary(EXCLUDED.geom))`,
+            (true, EXCLUDED.source_code, EXCLUDED.quarters, EXCLUDED.last_seen,
+             ST_AsBinary(coalesce(EXCLUDED.geom, c.geom)))`,
     [sourceCode, date]
   );
-  const ended = await db.query(
-    `UPDATE claims.claim_section c SET is_current = false
-      WHERE c.source_code = $1 AND c.is_current
-        AND NOT EXISTS (SELECT 1 FROM listing_section l
-                         WHERE l.serial_number = c.serial_number AND l.mtrs = c.mtrs
-                           AND l.subdivision = c.subdivision)`,
-    [sourceCode]
-  );
+  const ended = endMissing
+    ? await db.query(
+      `UPDATE claims.claim_section c SET is_current = false
+        WHERE c.source_code = $1 AND c.is_current
+          AND NOT EXISTS (SELECT 1 FROM listing_section l
+                           WHERE l.serial_number = c.serial_number AND l.mtrs = c.mtrs
+                             AND l.subdivision = c.subdivision)`,
+      [sourceCode]
+    )
+    : { rowCount: 0 };
   return { ...counts, ended: ended.rowCount };
 }
 
@@ -310,6 +369,13 @@ function syncClaimants(sourceCode) {
         await db.query(
           `SELECT count(DISTINCT serial_number)::int AS n FROM claims.claim_holder
             WHERE source_code = $1 AND is_current`,
+          [sourceCode]
+        )
+      ).rows[0].n;
+      const holdersBefore = (
+        await db.query(
+          `SELECT count(*)::int AS n FROM claims.claim_holder
+            WHERE source_code = $1 AND basis = 'source' AND is_current`,
           [sourceCode]
         )
       ).rows[0].n;
@@ -367,14 +433,25 @@ function syncClaimants(sourceCode) {
       const claims = (await db.query('SELECT count(*)::int AS n FROM listing_claim')).rows[0].n;
       stopIfTooFew(claims, claimsBefore, 'claims');
 
+      // Rows that could not be read may hold holders and sections that are
+      // still listed, so a run with any of them ends nothing.
+      const endMissing = vanished.length === 0;
       const warnings = [];
-      if (vanished.length > 0) warnings.push(vanished.length + ' of ' + expected + ' rows changed at the source during the read.');
+      if (!endMissing) {
+        warnings.push(
+          vanished.length + ' of ' + expected + ' rows changed at the source during the read, ' +
+          'so no holder or section was ended in this run.'
+        );
+      }
       if (read > usable) warnings.push((read - usable) + ' rows had no usable serial number and were skipped.');
 
       const result = await inTransaction(db, async () => {
         const newClaimants = await mergeClaimants(db);
-        const holders = await mergeHolders(db, sourceCode, date);
-        const sections = await mergeSections(db, sourceCode, date);
+        // A listing whose claimant column came back empty must not end every holder.
+        const holdersListed = (await db.query('SELECT count(*)::int AS n FROM listing_holder')).rows[0].n;
+        stopIfTooFew(holdersListed, holdersBefore, 'holders');
+        const holders = await mergeHolders(db, sourceCode, date, { endMissing });
+        const sections = await mergeSections(db, sourceCode, date, { endMissing });
         const gaps = (
           await db.query(
             `SELECT count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM listing_holder h
@@ -393,6 +470,7 @@ function syncClaimants(sourceCode) {
         ];
         if (newClaimants > 0) notes.push(count(newClaimants) + ' new claimants.');
         if (holders.returned > 0) notes.push(count(holders.returned) + ' holders returned to the listing.');
+        if (holders.confirmed > 0) notes.push(count(holders.confirmed) + ' inferred owners replaced by the listed holder.');
         if (sections.new > 0 || sections.ended > 0) {
           notes.push(count(sections.new) + ' section rows added, ' + count(sections.ended) + ' ended.');
         }
