@@ -40,10 +40,10 @@ const STEPS = {
   // Reads only what the claims, names and grid steps stored, so it comes last.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the open claims and the grid: it measures each closed claim against both.
-  'closed-claims': { source: 'blm_claims_closed', run: syncClosedClaims },
+  'closed-claims': { source: 'blm_claims_closed', after: ['claims', 'grid'], run: syncClosedClaims },
   // Notices and Plans of Operations; after the grid, which gives each its township.
-  notices: { source: 'blm_notices', run: syncOperations('blm_notices') },
-  plans: { source: 'blm_plans', run: syncOperations('blm_plans') },
+  notices: { source: 'blm_notices', after: ['grid'], run: syncOperations('blm_notices') },
+  plans: { source: 'blm_plans', after: ['grid'], run: syncOperations('blm_plans') },
 };
 
 // The steps a plain sync runs. Data loaded once is skipped, unless it is

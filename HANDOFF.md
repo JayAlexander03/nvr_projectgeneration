@@ -38,7 +38,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
-| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 3 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 016, step `claim-owners`), the Companies page and the Activity page. Next is step 4, the closed-claims sync and the Falling open page. See section 10, Phase 2 |
+| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 5 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 019, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page. Next is step 6, in-app alerts, which needs the owner to say what should trigger one. See section 10, Phase 2 |
 | Availability and prospectivity | Left to Phase 3 by the owner's decision of 25 December 2026; `app.cell_score` is empty. The section report gives the facts and no score |
 | Other pages | Not started |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
@@ -68,10 +68,13 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/claim-owners.js` | Step `claim-owners`: the lead holder and tier of every claim, a co-held claim counted once at its highest tier. `rebuildClaimOwners` is the part to call after a company is edited |
 | `src/companies/companies.js`, `public/companies.html`, `public/companies.js` | The Companies page: stakers ranked, a profile per staker, and the owner's edits (the app's first data-changing routes besides starting a sync) |
 | `src/activity.js`, `public/activity.html`, `public/activity.js` | The Activity page: new claims per township on a map, by period, tier, claim type and holder, with a report per township |
+| `src/sync/closed-claims.js`, `src/falling-open.js`, `public/falling-open.html`, `public/falling-open.js` | Step `closed-claims`, which copies BLM's closed claims and keeps them, and the Falling open page: closed claims and overdue payments per township |
+| `src/sync/operations.js` | Steps `notices` and `plans`: BLM's open Notices and Plans of Operations into `claims.operation`; the Activity page shows them (`readOperations` in `src/activity.js`) |
+| `db/migrations/017_closed_claims.sql`, `018_operations.sql`, `019_operation_case_numbers.sql` | `claims.closed_claim` and `claims.township_closed`; more columns on `claims.operation`; 019 empties that table once so the cases are stored again under BLM's full case number |
 | `db/migrations/016_claim_township.sql` | `claims.claim_township`, one township per open claim, filled by the `claims-on-grid` step; and the index of 015 remade with the claim type |
 | `db/migrations/015_claim_monitor_index.sql` | An index so the ranking never reads the claim shapes |
 | `src/companies/review-file.js`, `scripts/load-company-review.js` | `npm run companies:load`: loads `docs/claimant-company-review.csv` as provisional companies and links the claimants it names. Safe to run again: it never changes what the owner set |
-| `src/sync/steps.js` | The 22 sync steps in running order; add new ones here |
+| `src/sync/steps.js` | The 25 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -79,7 +82,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 141 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 149 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -95,9 +98,9 @@ spatial index; 27 sources, 5 commodities, 13 settings.
 
 After migrations 003 to 010, the same day: 12 geometry columns, still all
 EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
-16 settings. Migrations 011 to 016, applied 25 December 2026, make it 13 geometry
+16 settings. Migrations 011 to 019, applied 25 December 2026, make it 14 geometry
 columns, 32 sources and 29 active. This database applied 007 and 008 before 006, and 010 before 009,
-because 006 and 009 arrived from the parallel session. The tests apply all sixteen
+because 006 and 009 arrived from the parallel session. The tests apply all nineteen
 in name order on an empty database, and pass.
 
 - No passwords for now. The container uses trust authentication and is bound
@@ -136,8 +139,8 @@ both for the geologist:
    This is the Phase 1 acceptance check (section 8).
 
 Phase 2 (section 8) started on 25 December 2026; its build order and step 1
-are in section 10, "Phase 2, claim monitoring". Steps 1 to 3 are built; next is
-the closed-claims sync and the Falling open page.
+are in section 10, "Phase 2, claim monitoring". Steps 1 to 5 are built; next is
+in-app alerts, once the owner says what should trigger one.
 Its sync side was partly done already: claimant
 names and inferred owners are loaded.
 
@@ -502,6 +505,31 @@ Step 2 of Phase 2, built, reviewed by three independent readers and checked in t
 - The ranking reads every holder (about 1.5 seconds), so the server keeps it until the next sync or edit.
 - Checked against the real data by a reviewer's own SQL: all 3,069 stakers, the totals, ten profiles and all 605,411 claim owners agree. Of the 18,752 claims BLM entered in the last 90 days, 4,657 have no holder known yet.
 - Not done: no link from a claim on this page to the Explorer (the Explorer takes no address for a claim yet); tiers are not coloured on the Explorer map; market capitalization is typed one company at a time.
+
+### Falling open page and closed-claims sync, 25 December 2026
+
+Step 4 of Phase 2, built, reviewed by three independent readers and checked in the browser.
+
+- **The sync (step `closed-claims`, about 2 minutes, weekly, after `claims` and `grid`)** copies BLM's closed-claims layer into `claims.closed_claim`. The layer is a rolling year, so nothing is deleted here: a claim that leaves BLM's list is kept and marked `is_listed = false`. History before 22 December 2025 is in no source the app reads.
+- **The closing date is approximate.** BLM publishes no closing date and no reason. `closed_about` is the UTC day BLM last changed the record (`closed_basis = 'blm_modified'`); the earliest one seen is kept, because a later edit would move it. It arrives in batches: 28,904 in June 2026, 18,391 in March, 15,503 in February. A claim this app saw open is never dated before that day. A claim the app saw leave the open layer which BLM's closed list does not hold is stored with the sync date (`'seen'`).
+- **A claim in the open layer is not closed.** If BLM's closed list also holds it, it is left out; a stored row is removed, so that a later closing is stored afresh.
+- **The ground now (`open_share`)** is the share of the closed claim's shape that the open claims, joined into one area, cover. Under 10% reads "Likely open", 90% and over "Open claims on it", between "Open claims on part". BLM maps a claim as the quarter sections it touches (the median shape is 8 times the recorded acres), so this compares quarter sections, not claim outlines; the page says so. Open claims without a shape are not compared (35 closed claims shown as likely open share a quarter section with one). Land status is not checked on this page; that is the Explorer's and Phase 3's work.
+- **Measured:** 77,902 closed claims stored, 47,123 in the 11 states (30,779 elsewhere, mostly Alaska, stored and not shown). Of the 47,123: 28,148 likely open, 4,248 open claims on part, 13,824 open claims on all, 903 without a shape. In the last 90 days 3,838 closed (Arizona 1,991, Colorado 1,132), 1,966 of them likely open. 234 townships hold closed claims and no open one; tile layer `claim-townships` draws those too.
+- **The last holder** of a closed claim is known for 523 of them only: those a state listing still named when the app first read it. The historic layer (not loaded) would give names up to March 2025.
+- **Payment overdue, may lapse:** open claims in the 11 states whose `next_payment_due` in the listings is before today: 18,065, of which 17,809 were due 1 September 2026. By lead holder's tier: large 4,813, tracked 2,534, untracked 7,052, Private Individuals 3,666. A listing can be weeks behind a payment, so the page says "may lapse".
+- **The page** (`/falling-open.html`): the two lists by a switch; for closed claims the period (90 days, 12 months, all stored), a bar per month, and "only ground with no open claim recorded on it now"; for overdue the tier; claim type and state for both. A township report lists up to 50 claims. Routes: `GET /api/falling-open`, `/api/falling-open/setup`, `/api/falling-open/township/:plss_id`.
+- A reviewer recomputed 19 filter combinations and 54 township reports with separate SQL, and every closed claim's township and state: no difference. It found that the first measure of the ground added overlapping open claims together (2,725 claims mislabelled); that is corrected and tested.
+- Not built: a prospectivity ranking (Phase 3), "save as candidate", and the holder of older closed claims.
+
+### Notices and Plans of Operations, 25 December 2026
+
+Step 5 of Phase 2, built, reviewed with step 4 and checked in the browser.
+
+- **The sync (steps `notices` and `plans`, a few seconds each)** copies BLM's two layers into `claims.operation`, keyed by BLM's case number as written (`NVNV106038148`: state, office, number). BLM lists open cases only (Authorized or Pending); a case that leaves its layer is kept, with `is_listed = false` and the sync that first missed it. Should one case number be in both layers, the plan stands.
+- **Measured:** 1,258 Notices and 1,122 Plans, 189 without a shape. Entered by BLM in the last 90 days: 51 Notices and 15 Plans; in 12 months 271 and 67. No case before 22 June 2023 has a true entry day (that is when BLM loaded the old ones). The named party is filled for 1,594; 1,393 cases have no effective date. Commodities are every locatable mineral, not metals alone.
+- **On the Activity page:** a dot per case (Notices blue, Plans dark), larger when new in the period. New means entered by BLM in the 90-day or 12-month window; in the year view, the year the case took effect or, without that, the year its status was last decided. Three boxes choose which dots are drawn. A dot opens a report of the case; several cases at one place open as a list; a township report lists its cases. Tier and claim type do not apply to cases; a company or claimant filter narrows them to the cases naming it.
+- **Company link:** BLM's name for the party, normalised as claimant names are, is matched to a claimant of the same name: 408 cases link to a company and 566 to an untagged claimant. A reviewer read 116 of the links and found no false one.
+- Route: `GET /api/activity/operations` (about 1 MB, every listed case, read with each change of period).
 
 ### Activity page, 25 December 2026
 

@@ -137,7 +137,9 @@ const opsShown = () => (ops ? ops.operations : []).filter((o) =>
   $('ops-' + o.kind).checked && (!$('ops-new').checked || o.isNew));
 
 function drawOps() {
-  const period = filters.when === 'year' ? 'that took effect in ' + filters.year : 'entered by BLM in ' + span(filters.when === 'alt' ? setup.altDays : setup.days);
+  // A name that ends in a full stop (Inc.) does not get a second one.
+  const named = latest && latest.staker ? latest.staker.replace(/\.$/, '') : null;
+  const period = filters.when === 'year' ? 'that took effect or were decided in ' + filters.year : 'entered by BLM in ' + span(filters.when === 'alt' ? setup.altDays : setup.days);
   if (!ops) {
     $('ops-note').textContent = 'The Notices and Plans of Operations could not be read.';
   } else {
@@ -145,10 +147,10 @@ function drawOps() {
     const fresh = (kind) => all.filter((o) => o.kind === kind && o.isNew).length;
     const unplaced = all.filter((o) => o.lon === null).length;
     $('ops-note').textContent = all.length === 0
-      ? (latest && latest.staker ? 'No Notice or Plan of Operations names ' + latest.staker + '.' : 'No Notices or Plans of Operations are stored yet. Run a sync from Data health.')
+      ? (named ? 'No Notice or Plan of Operations names ' + named + '.' : 'No Notices or Plans of Operations are stored yet. Run a sync from Data health.')
       : plural(fresh('notice'), 'Notice') + ' and ' + plural(fresh('plan'), 'Plan', 'Plans') + ' of Operations ' + period + ', of ' +
-        plural(all.length, 'open case') + (latest && latest.staker ? ' naming ' + latest.staker : ' BLM lists') + '.' +
-        (unplaced > 0 ? ' ' + count(unplaced) + ' have no shape and are not on the map.' : '') +
+        plural(all.length, 'open case') + (named ? ' naming ' + named : ' BLM lists') + '.' +
+        (unplaced === 1 ? ' 1 has no shape and is not on the map.' : unplaced > 0 ? ' ' + count(unplaced) + ' have no shape and are not on the map.' : '') +
         ' The larger dots are the new ones. Claim type and tier do not apply to them.';
   }
   if (!mapReady) return;
@@ -199,7 +201,11 @@ function startMap() {
     const feature = counted(event);
     if (feature && !caseAt(event)) showTownship(feature.id);
   });
-  map.on('click', 'ops', (event) => showCase(event.features[0].properties.serial));
+  // Cases at one place lie under one dot: more than one opens as a list.
+  map.on('click', 'ops', (event) => {
+    const serials = [...new Set(event.features.map((f) => f.properties.serial))];
+    if (serials.length === 1) showCase(serials[0]); else showCases(serials);
+  });
   map.on('mouseenter', 'ops', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'ops', () => { map.getCanvas().style.cursor = ''; });
   map.on('mousemove', 'heat', (event) => { map.getCanvas().style.cursor = counted(event) ? 'pointer' : ''; });
@@ -268,7 +274,7 @@ function clearView(message) {
   ops = null;
   $('ops-note').textContent = '';
   if (mapReady) map.getSource('ops').setData({ type: 'FeatureCollection', features: [] });
-  closeReport();
+  closeReport({ keepFocus: true });
 }
 
 async function refresh() {
@@ -289,7 +295,7 @@ async function refresh() {
     paint();
     drawOps();
     if (shownCase) {
-      if (ops && ops.operations.some((o) => o.serial === shownCase)) showCase(shownCase); else closeReport();
+      if (ops && ops.operations.some((o) => o.serial === shownCase)) showCase(shownCase); else closeReport({ keepFocus: true });
     } else if (chosen) showTownship(chosen);
   } catch (err) {
     if (mine !== asked) return;
@@ -309,14 +315,15 @@ async function refresh() {
 
 // --------------------------------------------------------------- report
 
-function closeReport() {
+// `keepFocus`: the report goes because the choices changed, not because Close was pressed.
+function closeReport({ keepFocus = false } = {}) {
   askedTownship += 1; // an answer still on its way is not wanted
   shownCase = null;
   const wasOpen = !$('report').hidden;
   $('report').hidden = true;
   choose(null);
   if (map) map.resize();
-  if (wasOpen) (opener && opener.isConnected ? opener : $('map')).focus();
+  if (wasOpen && !keepFocus) (opener && opener.isConnected ? opener : $('map')).focus();
   opener = null;
 }
 
@@ -326,6 +333,7 @@ function showCase(serial) {
   if (!o) return;
   askedTownship += 1; // a township answer still on its way is not wanted
   const wasHidden = $('report').hidden;
+  const inside = $('report-body').contains(document.activeElement);
   if (wasHidden) opener = document.activeElement;
   choose(null);
   shownCase = serial;
@@ -360,12 +368,36 @@ function showCase(serial) {
     map.resize();
     if (o.lon !== null && wasHidden) map.easeTo({ center: [o.lon, o.lat], zoom: Math.max(map.getZoom(), 9) });
   }
-  if (wasHidden) $('report-title').focus();
+  if (wasHidden || inside) $('report-title').focus();
+}
+
+const caseButton = (o) => el('li', {},
+  el('button', { type: 'button', className: 'plain', onclick: () => showCase(o.serial) },
+    el('span', { className: 'dot ' + o.kind }), ' ' + (o.name || o.serial) + (o.operator ? ', ' + o.operator : ''),
+    o.isNew ? el('span', { className: 'tag' }, 'new') : null));
+
+// Several cases under one dot on the map.
+function showCases(serials) {
+  const here = (ops ? ops.operations : []).filter((o) => serials.includes(o.serial));
+  if (here.length === 0) return;
+  askedTownship += 1;
+  const wasHidden = $('report').hidden;
+  if (wasHidden) opener = document.activeElement;
+  choose(null);
+  shownCase = null;
+  $('report-title').textContent = here.length + ' cases at this place';
+  $('report-body').replaceChildren(
+    el('p', {}, 'BLM maps these Notices and Plans of Operations at the same place. Choose one.'),
+    el('ul', { className: 'cases' }, ...here.map(caseButton)));
+  $('report').hidden = false;
+  if (map) map.resize();
+  $('report-title').focus();
 }
 
 async function showTownship(plssId, known) {
   shownCase = null;
   choose(plssId);
+  const inside = $('report-body').contains(document.activeElement);
   const mine = ++askedTownship;
   const wasHidden = $('report').hidden;
   if (wasHidden) opener = document.activeElement;
@@ -419,7 +451,7 @@ async function showTownship(plssId, known) {
     const at = known || place;
     if (known || map.getZoom() < 6) map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 8) });
   }
-  if (wasHidden) $('report-title').focus();
+  if (wasHidden || inside) $('report-title').focus();
 }
 
 // The Notices and Plans of Operations of one township, whatever the boxes in the panel show.
@@ -428,10 +460,7 @@ function casesHere(plssId) {
   if (here.length === 0) return [];
   return [
     el('h3', {}, 'Notices and Plans of Operations here'),
-    el('ul', { className: 'cases' }, ...here.map((o) => el('li', {},
-      el('button', { type: 'button', className: 'plain', onclick: () => showCase(o.serial) },
-        el('span', { className: 'dot ' + o.kind }), ' ' + (o.name || o.serial) + (o.operator ? ', ' + o.operator : ''),
-        o.isNew ? el('span', { className: 'tag' }, 'new') : null)))),
+    el('ul', { className: 'cases' }, ...here.map(caseButton)),
   ];
 }
 

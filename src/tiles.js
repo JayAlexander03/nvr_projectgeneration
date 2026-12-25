@@ -5,7 +5,9 @@ const EXTENT = 4096;
 const BUFFER = 64;
 
 // BLM labels a township '35N 50E'; shown as 'T35N R50E'.
-const townshipName = (column) => `'T' || replace(${column}, ' ', ' R')`;
+// Oregon and Washington already carry the letters, with leading zeros: 'T03N R21E'.
+const townshipName = (column) => `CASE WHEN ${column} ~ '^T' THEN regexp_replace(${column}, '(T|R)0+(?=[0-9])', '\\1', 'g')
+                                      ELSE 'T' || replace(${column}, ' ', ' R') END`;
 
 // Each layer: the zoom levels it is served at, and SQL giving its rows for one
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and

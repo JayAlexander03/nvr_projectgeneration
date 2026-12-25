@@ -22,7 +22,7 @@ agreed decision, the data audit, the current state and the next steps.
     npm run db:migrate   # apply db/migrations
     npm run db:psql      # open a SQL prompt in the container
     npm start            # the app, http://localhost:3210 (runs a sync if one is due)
-    npm run sync         # copy every remote source into the database, due or not (about 20 minutes)
+    npm run sync         # copy every remote source into the database, due or not (about 25 minutes)
     npm run sync -- grid # run one step; the names are in src/sync/steps.js
     npm run companies:load # load docs/claimant-company-review.csv as provisional companies
     npm test             # needs the database container running

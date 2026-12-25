@@ -18,12 +18,14 @@ const FIELDS = [
 const text = (name) => `nullif(trim(props->>'${name}'), '')`;
 const stamp = (name) => `to_timestamp((props->>'${name}')::numeric / 1000.0)`;
 const day = (name) => `(${stamp(name)} AT TIME ZONE 'UTC')::date`;
-// These layers write the state prefix twice: NVNV106038148 is case NV106038148.
-const SERIAL = `regexp_replace(${text('CSE_NR')}, '^([A-Z]{2})\\1', '\\1')`;
+// The case number as BLM writes it: the state, then the office, then the number (NVNV106038148, WAOR105854715).
+const SERIAL = text('CSE_NR');
 
 function syncOperations(code) {
   const kind = KINDS[code];
   return (db, arcgis, { date = today(), onProgress = () => {} } = {}) => recordSync(db, code, async (source, runId, { finish, progress }) => {
+    const states = (await db.query('SELECT count(*)::int AS n FROM land.state')).rows[0].n;
+    if (states === 0) throw new Error('load the state boundaries first: npm run sync -- states');
     const expected = await arcgis.count(source.url);
     await stopIfShrunk(db, code, expected);
     await progress(0, expected);
@@ -59,7 +61,8 @@ function syncOperations(code) {
           WHERE o.kind = $1 AND o.is_listed AND NOT EXISTS (SELECT 1 FROM operation_new s WHERE s.serial_number = o.serial_number)`,
         [kind, date]
       );
-      // A shape, once known, is not lost when BLM stops sending it.
+      // A shape, once known, is not lost when BLM stops sending it. Should one case number be in
+      // both layers, the plan stands: a notice does not replace a plan BLM still lists.
       await db.query(
         `INSERT INTO claims.operation AS o (serial_number, kind, case_name, operator_name, commodity, disposition, effective_date,
                 expiry_date, geo_state, first_seen, last_seen, geom, legacy_serial, blm_product, acres, land_description, interest,
@@ -74,7 +77,8 @@ function syncOperations(code) {
                 geom = coalesce(EXCLUDED.geom, o.geom), legacy_serial = EXCLUDED.legacy_serial, blm_product = EXCLUDED.blm_product,
                 acres = EXCLUDED.acres, land_description = EXCLUDED.land_description, interest = EXCLUDED.interest,
                 disposition_date = EXCLUDED.disposition_date, blm_created = EXCLUDED.blm_created, blm_modified = EXCLUDED.blm_modified,
-                is_listed = true, unlisted_seen = NULL`,
+                is_listed = true, unlisted_seen = NULL
+          WHERE o.kind = EXCLUDED.kind OR EXCLUDED.kind = 'plan' OR NOT o.is_listed`,
         [kind, date]
       );
       await db.query(

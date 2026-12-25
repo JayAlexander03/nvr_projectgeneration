@@ -29,8 +29,8 @@ async function readStage(db) {
                     (props->>'RCRD_ACRS')::numeric AS acres, ${text('CSE_META')} AS land_description,
                     ${stamp('Created')} AS blm_created, ${stamp('Modified')} AS blm_modified, geom
                FROM stage_closed) AS read
-      WHERE serial_number ~ '^[A-Z0-9]+$' AND blm_modified IS NOT NULL
-      ORDER BY serial_number, blm_modified DESC, object_id DESC`
+      WHERE serial_number ~ '^[A-Z0-9]+$'
+      ORDER BY serial_number, blm_modified DESC NULLS LAST, object_id DESC`
   );
   await db.query('CREATE UNIQUE INDEX ON closed_new (serial_number)');
   await db.query('ANALYZE closed_new');
@@ -70,11 +70,15 @@ async function placeClosedClaims(db) {
       WHERE found.serial_number = k.serial_number AND found.plss_id IS DISTINCT FROM k.plss_id`
   );
   // Neighbouring claims share a boundary, so the measure is area, not touching.
+  // BLM maps a claim as the quarter sections it touches, so many open claims
+  // have the same shape: they are joined first, or the same ground would be
+  // counted once for each of them.
   await db.query(
     `UPDATE claims.closed_claim k SET open_share = found.share
        FROM (SELECT k.serial_number,
-                    (SELECT least(1, coalesce(sum(ST_Area(ST_Intersection(k.geom, c.geom))), 0) / ST_Area(k.geom))
-                       FROM claims.claim c WHERE c.is_open AND ST_Intersects(c.geom, k.geom))::real AS share
+                    (SELECT least(1, coalesce(ST_Area(ST_Intersection(k.geom, ST_Union(c.geom))), 0) / ST_Area(k.geom))
+                       FROM claims.claim c
+                      WHERE c.is_open AND c.serial_number <> k.serial_number AND ST_Intersects(c.geom, k.geom))::real AS share
                FROM claims.closed_claim k WHERE k.geom IS NOT NULL AND ST_Area(k.geom) > 0) AS found
       WHERE found.serial_number = k.serial_number AND found.share IS DISTINCT FROM k.open_share`
   );
@@ -103,31 +107,47 @@ function syncClosedClaims(db, arcgis, { date = today(), onProgress = () => {} } 
     await readStage(db);
     await assignStates(db);
     const staged = (
-      await db.query('SELECT count(*)::int AS n, count(*) FILTER (WHERE geom IS NULL)::int AS no_shape FROM closed_new')
+      await db.query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE geom IS NULL)::int AS no_shape,
+                             count(*) FILTER (WHERE blm_modified IS NULL)::int AS undated FROM closed_new`)
     ).rows[0];
 
     const result = await inTransaction(db, async () => {
+      // A claim in the open layer is not closed, whatever the closed layer still lists. Its
+      // stored row goes, so that a later closing is stored afresh with its own day.
+      const reopened = await db.query(
+        `DELETE FROM claims.closed_claim k
+          WHERE EXISTS (SELECT 1 FROM claims.claim c WHERE c.serial_number = k.serial_number AND c.is_open)`
+      );
+      const openNow = await db.query(
+        `DELETE FROM closed_new s
+          WHERE EXISTS (SELECT 1 FROM claims.claim c WHERE c.serial_number = s.serial_number AND c.is_open)`
+      );
       const before = (await db.query('SELECT count(*)::int AS n FROM claims.closed_claim')).rows[0].n;
       const dropped = await db.query(
         `UPDATE claims.closed_claim k SET is_listed = false
           WHERE k.is_listed AND NOT EXISTS (SELECT 1 FROM closed_new s WHERE s.serial_number = k.serial_number)`
       );
-      // The earliest closing day seen stands. A shape, once known, is not lost.
+      // The earliest closing day seen stands. A shape, once known, is not lost. A claim this
+      // app saw open cannot have closed before that day, whatever day BLM last changed it.
+      // A record with no day of change is dated by this sync.
       await db.query(
         `INSERT INTO claims.closed_claim AS k (serial_number, legacy_serial, claim_name, claim_type, blm_product, acres,
                 land_description, geo_state, geo_state_basis, blm_created, blm_modified, closed_about, closed_basis,
                 first_seen, last_seen, is_listed, geom)
          SELECT serial_number, legacy_serial, claim_name, claim_type, blm_product, acres, land_description,
-                geo_state, geo_state_basis, blm_created, blm_modified, (blm_modified AT TIME ZONE 'UTC')::date, 'blm_modified',
+                geo_state, geo_state_basis, blm_created, blm_modified,
+                coalesce(greatest((blm_modified AT TIME ZONE 'UTC')::date,
+                                  (SELECT c.last_seen FROM claims.claim c WHERE c.serial_number = s.serial_number)), $1),
+                CASE WHEN blm_modified IS NULL THEN 'seen' ELSE 'blm_modified' END,
                 $1, $1, true, geom
-           FROM closed_new
+           FROM closed_new s
          ON CONFLICT (serial_number) DO UPDATE
             SET legacy_serial = EXCLUDED.legacy_serial, claim_name = EXCLUDED.claim_name, claim_type = EXCLUDED.claim_type,
                 blm_product = EXCLUDED.blm_product, acres = EXCLUDED.acres, land_description = EXCLUDED.land_description,
                 geo_state = coalesce(EXCLUDED.geo_state, k.geo_state),
                 geo_state_basis = CASE WHEN EXCLUDED.geo_state IS NULL THEN k.geo_state_basis ELSE EXCLUDED.geo_state_basis END,
                 blm_created = EXCLUDED.blm_created, blm_modified = EXCLUDED.blm_modified,
-                closed_basis = CASE WHEN EXCLUDED.closed_about <= k.closed_about THEN 'blm_modified' ELSE k.closed_basis END,
+                closed_basis = CASE WHEN EXCLUDED.closed_about <= k.closed_about THEN EXCLUDED.closed_basis ELSE k.closed_basis END,
                 closed_about = least(k.closed_about, EXCLUDED.closed_about),
                 last_seen = EXCLUDED.last_seen, is_listed = true, geom = coalesce(EXCLUDED.geom, k.geom)`,
         [date]
@@ -145,20 +165,17 @@ function syncClosedClaims(db, arcgis, { date = today(), onProgress = () => {} } 
         [date]
       );
       await placeClosedClaims(db);
-      const after = (
-        await db.query(
-          `SELECT count(*)::int AS n,
-                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM claims.claim c
-                                                  WHERE c.serial_number = k.serial_number AND c.is_open))::int AS reopened
-             FROM claims.closed_claim k`
-        )
-      ).rows[0];
+      const after = (await db.query('SELECT count(*)::int AS n FROM claims.closed_claim')).rows[0];
+      const grid = (await db.query('SELECT EXISTS (SELECT 1 FROM land.township) AS loaded')).rows[0].loaded;
       const notes = [(after.n - before).toLocaleString('en-US') + ' closed claims not stored before.'];
       if (seen.rowCount > 0) notes.push(seen.rowCount + ' of them seen to close by this app and not in BLM\'s closed list.');
       if (dropped.rowCount > 0) notes.push(dropped.rowCount.toLocaleString('en-US') + ' left BLM\'s closed list and are kept here.');
-      if (after.reopened > 0) notes.push(after.reopened + ' stored as closed are open again and are not shown as closed.');
+      if (openNow.rowCount > 0) notes.push(openNow.rowCount + ' in BLM\'s closed list are in its open list too and were left out.');
+      if (reopened.rowCount > 0) notes.push(reopened.rowCount + ' stored as closed are open again and were removed.');
       const warnings = [];
       if (read > staged.n) warnings.push((read - staged.n) + ' records repeated a serial number or had none that could be used.');
+      if (staged.undated > 0) warnings.push(staged.undated + ' records had no day of change and are dated by this sync.');
+      if (!grid) warnings.push('The township grid is not loaded, so no closed claim has a township: npm run sync -- grid');
       const merged = {
         read, new: after.n - before, closed: dropped.rowCount, noShape: staged.no_shape,
         message: notes.join(' '), warnings,

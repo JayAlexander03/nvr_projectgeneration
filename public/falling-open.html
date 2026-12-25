@@ -40,8 +40,8 @@
           <label class="layer"><input type="radio" name="when" value="all"> <span id="when-all">All that is stored</span></label>
         </fieldset>
         <div id="month-bars" aria-hidden="true"></div>
-        <label class="layer"><input type="checkbox" id="ground"> Only ground no open claim covers now</label>
-        <p class="note">BLM publishes no closing date and no reason. The date used is the day BLM last changed the record, which arrives in large batches, so it is approximate. <span id="closed-note"></span></p>
+        <label class="layer"><input type="checkbox" id="ground"> Only ground with no open claim recorded on it now</label>
+        <p class="note">BLM publishes no closing date and no reason. The date used is the day BLM last changed the record, which arrives in large batches, so it is approximate. BLM maps a claim as the quarter sections it touches, so the ground compared is those quarter sections, not the claim's own outline; open claims BLM gives no shape are not compared. <span id="closed-note"></span></p>
       </div>
 
       <div id="overdue-box" hidden>
@@ -86,7 +86,7 @@
   <section id="report" aria-labelledby="report-title" hidden>
     <div class="report-head">
       <h2 id="report-title" tabindex="-1"></h2>
-      <button id="report-close" class="plain" type="button" aria-label="Close the township report">Close</button>
+      <button id="report-close" class="plain" type="button" aria-label="Close the report">Close</button>
     </div>
     <div id="report-body"></div>
   </section>

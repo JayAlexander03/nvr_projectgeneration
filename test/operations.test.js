@@ -90,29 +90,31 @@ test('the sync stores each case once, under its plain case number, and keeps a c
        FROM claims.operation ORDER BY 1`
   );
   assert.deepEqual(stored, [
-    { s: 'NV100000001', kind: 'notice', name: 'NVNV100000001 project', op: 'Big Sub  Inc.', interest: 'Operator', state: 'NV', plss: A,
+    { s: 'NVNV100000001', kind: 'notice', name: 'NVNV100000001 project', op: 'Big Sub  Inc.', interest: 'Operator', state: 'NV', plss: A,
       eff: daysAgo(4), exp: '2028-02-05', acres: 4.5, disp: 'Authorized', listed: true, shape: true },
-    { s: 'NV100000002', kind: 'notice', name: 'NVNV100000002 project', op: null, interest: null, state: null, plss: null,
+    { s: 'NVNV100000002', kind: 'notice', name: 'NVNV100000002 project', op: null, interest: null, state: null, plss: null,
       eff: null, exp: null, acres: 4.5, disp: 'Pending', listed: true, shape: false },
-    { s: 'NV100000003', kind: 'plan', name: 'NVNV100000003 project', op: 'LONE STAKER', interest: null, state: 'NV', plss: A,
+    { s: 'NVNV100000003', kind: 'plan', name: 'NVNV100000003 project', op: 'LONE STAKER', interest: null, state: 'NV', plss: A,
       eff: (thisYear - 1) + '-06-30', exp: null, acres: 4.5, disp: 'Authorized', listed: true, shape: true },
   ]);
 
   // A week on: the first notice has left BLM's layer and lost nothing; the plans are untouched by the notices' sync.
-  const next = await syncOperations('blm_notices')(db, layer([record('NVNV100000002', 200, null), record('NVNV100000004', 1, null)]), { date: '2027-01-01' });
-  assert.deepEqual([next.status, next.read, next.new, next.closed], ['ok', 2, 1, 1]);
+  const next = await syncOperations('blm_notices')(db, layer([record('NVNV100000002', 200, null), record('NVNV100000004', 1, null), record('NVNV100000003', 1, null)]), { date: '2027-01-01' });
+  assert.deepEqual([next.status, next.read, next.new, next.closed], ['ok', 3, 1, 1]);
+  // A case number in both layers stays a plan.
+  assert.deepEqual(await rows("SELECT kind, to_char(blm_created AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS entered FROM claims.operation WHERE serial_number = 'NVNV100000003'"), [{ kind: 'plan', entered: daysAgo(400) }]);
   assert.deepEqual(
     await rows("SELECT serial_number AS s, is_listed AS listed, to_char(unlisted_seen, 'YYYY-MM-DD') AS gone, geom IS NOT NULL AS shape FROM claims.operation ORDER BY 1"),
     [
-      { s: 'NV100000001', listed: false, gone: '2027-01-01', shape: true },
-      { s: 'NV100000002', listed: true, gone: null, shape: false },
-      { s: 'NV100000003', listed: true, gone: null, shape: true },
-      { s: 'NV100000004', listed: true, gone: null, shape: false },
+      { s: 'NVNV100000001', listed: false, gone: '2027-01-01', shape: true },
+      { s: 'NVNV100000002', listed: true, gone: null, shape: false },
+      { s: 'NVNV100000003', listed: true, gone: null, shape: true },
+      { s: 'NVNV100000004', listed: true, gone: null, shape: false },
     ]
   );
   // Listed again: back as it was. A source that loses records or most of its cases changes nothing.
   await syncOperations('blm_notices')(db, layer(notices.slice(0, 2).concat(record('NVNV100000004', 1, null))), { date: '2027-01-08' });
-  assert.deepEqual(await rows("SELECT is_listed AS listed, unlisted_seen AS gone FROM claims.operation WHERE serial_number = 'NV100000001'"), [{ listed: true, gone: null }]);
+  assert.deepEqual(await rows("SELECT is_listed AS listed, unlisted_seen AS gone FROM claims.operation WHERE serial_number = 'NVNV100000001'"), [{ listed: true, gone: null }]);
   await assert.rejects(syncOperations('blm_notices')(db, layer(notices, { vanished: 1 })), /could not be read/);
   await assert.rejects(syncOperations('blm_notices')(db, layer([])), /returned no records/);
   await assert.rejects(syncOperations('blm_notices')(db, layer([record('NVNV100000002', 200, null)])), /fewer than/);
@@ -130,10 +132,10 @@ test('the Activity page reads the cases, each marked new or not, with the compan
   assert.equal(status, 200);
   assert.deepEqual([data.when, data.days, data.unlisted], ['recent', 90, 0]);
   assert.deepEqual(data.operations.map((o) => [o.serial, o.kind, o.isNew, o.companyId, o.company, o.claimant, o.plss, o.lon, o.lat]), [
-    ['NV100000004', 'notice', true, null, null, null, null, null, null],
-    ['NV100000001', 'notice', true, big, 'Big Gold', null, A, -116.945, 39.055],
-    ['NV100000002', 'notice', false, null, null, null, null, null, null],
-    ['NV100000003', 'plan', false, null, null, 'LONE STAKER', A, -116.925, 39.025],
+    ['NVNV100000004', 'notice', true, null, null, null, null, null, null],
+    ['NVNV100000001', 'notice', true, big, 'Big Gold', null, A, -116.945, 39.055],
+    ['NVNV100000002', 'notice', false, null, null, null, null, null, null],
+    ['NVNV100000003', 'plan', false, null, null, 'LONE STAKER', A, -116.925, 39.025],
   ]);
   const first = data.operations[1];
   assert.deepEqual(
@@ -143,15 +145,16 @@ test('the Activity page reads the cases, each marked new or not, with the compan
 
   const marks = async (q) => Object.fromEntries((await send('/api/activity/operations?' + q)).data.operations.map((o) => [o.serial.slice(-1), o.isNew]));
   assert.deepEqual(await marks('when=alt'), { 1: true, 2: true, 3: false, 4: true });
-  // In the year view a case is new in the year it took effect.
-  assert.deepEqual(await marks('when=year&year=' + (thisYear - 1)), { 1: daysAgo(4).startsWith(String(thisYear - 1)), 2: false, 3: true, 4: false });
+  // In the year view a case is new in the year it took effect or, with no such day, the year it was decided.
+  await db.query("UPDATE claims.operation SET disposition_date = $1 WHERE serial_number = 'NVNV100000002'", [(thisYear - 1) + '-02-02']);
+  assert.deepEqual(await marks('when=year&year=' + (thisYear - 1)), { 1: daysAgo(4).startsWith(String(thisYear - 1)), 2: true, 3: true, 4: false });
   // A company or claimant narrows the cases to those naming it; tier and claim type do not apply.
   assert.deepEqual(await marks('company=' + big + '&tier=large&type=placer'), { 1: true });
   assert.deepEqual(await marks('name=LONE%20STAKER'), { 3: false });
   assert.equal((await send('/api/activity/operations?company=999')).status, 404);
   assert.equal((await send('/api/activity/operations?when=week')).status, 400);
 
-  await db.query("UPDATE claims.operation SET is_listed = false WHERE serial_number = 'NV100000004'");
+  await db.query("UPDATE claims.operation SET is_listed = false WHERE serial_number = 'NVNV100000004'");
   const later = (await send('/api/activity/operations')).data;
   assert.deepEqual([later.unlisted, later.operations.length], [1, 3]);
 });

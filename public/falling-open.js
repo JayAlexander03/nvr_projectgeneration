@@ -38,9 +38,9 @@ async function ask(url) {
 
 const TIERS = { large: 'Large tracked company', tracked: 'Tracked company', untracked: 'Untracked', private: 'Private Individuals', none: 'No holder known' };
 const GROUND = {
-  open: ['Likely open', 'No open claim covers this ground now. Land status is not checked here.'],
-  partly: ['Partly claimed again', 'Open claims cover part of this ground now.'],
-  claimed: ['Claimed again', 'Open claims cover this ground now.'],
+  open: ['Likely open', 'No open claim is recorded on the quarter sections this claim was mapped on. Land status is not checked here.'],
+  partly: ['Open claims on part', 'Open claims are recorded on part of the quarter sections this claim was mapped on.'],
+  claimed: ['Open claims on it', 'Open claims are recorded on all the quarter sections this claim was mapped on.'],
   unknown: ['No shape', 'BLM gave this claim no shape, so it cannot be compared with the open claims.'],
 };
 const HEAT = ['#fdd49e', '#fc8d59', '#e34a33', '#b30000', '#67000d'];
@@ -176,13 +176,24 @@ function startMap() {
 
 // One bar per month of the closings on show.
 function drawMonths(d) {
-  const most = Math.max(1, ...d.buckets.map(([, n]) => n));
-  $('month-bars').replaceChildren(...d.buckets.map(([month, n]) => {
+  // Every month from the first to the last, so that the row reads as a time line.
+  const counts = new Map(d.buckets);
+  const months = [];
+  if (d.buckets.length > 0) {
+    const last = d.buckets.at(-1)[0];
+    for (let at = new Date(d.buckets[0][0] + '-01T00:00:00Z'); months.length < 240; at.setUTCMonth(at.getUTCMonth() + 1)) {
+      const month = at.toISOString().slice(0, 7);
+      months.push([month, counts.get(month) ?? 0]);
+      if (month >= last) break;
+    }
+  }
+  const most = Math.max(1, ...months.map(([, n]) => n));
+  $('month-bars').replaceChildren(...months.map(([month, n]) => {
     const bar = el('span', { title: monthFormat.format(new Date(month + '-01T00:00:00Z')) + ': ' + count(n) });
     bar.style.height = Math.max(1, (n / most) * 100) + '%';
     return bar;
   }));
-  $('month-bars').hidden = d.buckets.length < 2;
+  $('month-bars').hidden = months.length < 2;
 }
 
 function drawPanel() {
@@ -196,12 +207,12 @@ function drawPanel() {
   if (d.list === 'closed') {
     const period = d.when === 'all' ? '' : ' in ' + span(d.days) + ' (since about ' + date(d.since) + ')';
     $('summary').textContent = plural(d.total, 'claim') + ' closed by BLM' + period +
-      (filters.ground ? ', on ground no open claim covers now' : '') + (what ? ' (' + what + ')' : '') + ', ' + placed +
+      (filters.ground ? ', on ground with no open claim recorded on it now' : '') + (what ? ' (' + what + ')' : '') + ', ' + placed +
       (d.unmapped > 0 ? ' ' + count(d.unmapped) + ' cannot be put in a township: BLM gave no shape, or they lie outside the township grid.' : '');
     const g = d.ground;
     $('mix').textContent = d.total === 0 ? '' :
-      'Likely open, no open claim over the ground: ' + count(g.open ?? 0) + '. Partly claimed again: ' + count(g.partly ?? 0) +
-      '. Claimed again: ' + count(g.claimed ?? 0) + '. No shape to compare: ' + count(g.unknown ?? 0) + '. ' + byState;
+      'Likely open, no open claim recorded on the ground: ' + count(g.open ?? 0) + '. Open claims on part of it: ' + count(g.partly ?? 0) +
+      '. Open claims on all of it: ' + count(g.claimed ?? 0) + '. No shape to compare: ' + count(g.unknown ?? 0) + '. ' + byState;
     drawMonths(d);
   } else {
     $('summary').textContent = plural(d.total, 'open claim') + ' with a payment date that has passed' +
@@ -234,7 +245,7 @@ function clearView(message) {
   $('hotspots').replaceChildren();
   $('mix').textContent = '';
   $('month-bars').replaceChildren();
-  closeReport();
+  closeReport({ keepFocus: true });
 }
 
 async function refresh() {
@@ -259,13 +270,14 @@ async function refresh() {
 
 // --------------------------------------------------------------- report
 
-function closeReport() {
+// `keepFocus`: the report goes because the choices changed, not because Close was pressed.
+function closeReport({ keepFocus = false } = {}) {
   askedTownship += 1; // an answer still on its way is not wanted
   const wasOpen = !$('report').hidden;
   $('report').hidden = true;
   choose(null);
   if (map) map.resize();
-  if (wasOpen) (opener && opener.isConnected ? opener : $('map')).focus();
+  if (wasOpen && !keepFocus) (opener && opener.isConnected ? opener : $('map')).focus();
   opener = null;
 }
 
@@ -301,6 +313,7 @@ async function showTownship(plssId, known) {
   if (wasHidden) opener = document.activeElement;
   // The report describes what was asked for, which a later choice may have replaced.
   const sent = { ...filters, days: filters.when === 'alt' ? setup.altDays : setup.days };
+  const inside = $('report-body').contains(document.activeElement);
   let t;
   try {
     t = await ask('/api/falling-open/township/' + encodeURIComponent(plssId) + '?' + query());
@@ -322,8 +335,8 @@ async function showTownship(plssId, known) {
   $('report-body').replaceChildren(...[
     el('ul', { className: 'facts' },
       el('li', {}, first + (narrowed ? ', under the choices on the left' : '') + '.'),
-      closed && t.total > 0 ? el('li', {}, t.uncovered === 0 ? 'Open claims cover the ground of all of them now, at least in part.'
-        : count(t.uncovered) + ' of them on ground likely open: no open claim covers it now.') : null,
+      closed && t.total > 0 ? el('li', {}, t.uncovered === 0 ? 'Open claims are recorded on the ground of all of them now, at least in part.'
+        : count(t.uncovered) + ' of them on ground likely open: no open claim is recorded on it now.') : null,
       el('li', {}, plural(place.openClaims, 'open claim') + ' in this township in all.')),
     el('p', {}, el('a', { href: '/explorer.html#11.5/' + place.lat + '/' + place.lon }, 'Open this township in the Explorer'),
       ' to see the open claims and the land status.'),
@@ -332,7 +345,7 @@ async function showTownship(plssId, known) {
         ? (closed ? 'The latest ' : 'The first ') + t.claims.length + ' of ' + count(t.total) + ' claims' : 'The claims'),
       el('div', { className: 'scroll' }, closed ? closedTable(t) : overdueTable(t)),
       el('p', { className: 'foot note' }, closed
-        ? 'Likely open means only that no open claim covers the ground; the land may still be withdrawn or closed to location. The last holder is known only where a state listing still named the claim when this app first read it.'
+        ? 'Likely open means only that no open claim is recorded on the quarter sections the claim was mapped on; the land may still be withdrawn or closed to location, and an open claim BLM gives no shape is not seen here. The last holder is known only where a state listing still named the claim when this app first read it.'
         : 'The payment date is the one the state listing gives. The holder shown is the lead holder: the highest tier among those named for the claim.'),
     ]),
   ].filter(Boolean));
@@ -342,7 +355,7 @@ async function showTownship(plssId, known) {
     const at = known || place;
     if (known || map.getZoom() < 6) map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 8) });
   }
-  if (wasHidden) $('report-title').focus();
+  if (wasHidden || inside) $('report-title').focus();
 }
 
 // ---------------------------------------------------------------- start

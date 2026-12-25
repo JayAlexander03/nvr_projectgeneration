@@ -222,7 +222,8 @@ async function readTownship(db, plssId, query) {
 
 // Notices and Plans of Operations: the open cases BLM lists, each marked new
 // or not for the period asked. "New" is by the day BLM entered the case; in
-// the year view, by the year the case took effect. Tier and claim type do not
+// the year view, by the year the case took effect or, where BLM gives no such
+// day, the year its status was last decided. Tier and claim type do not
 // apply to them. With a company or claimant chosen, only the cases whose named
 // party is that company or claimant, matched by name, are given.
 async function readOperations(db, query) {
@@ -230,7 +231,7 @@ async function readOperations(db, query) {
   const f = readFilters(query, ctx);
   if ((await stakerName(db, f)) === null) throw gone();
   const isNew = f.mode === 'year'
-    ? 'extract(year FROM o.effective_date) = $1'
+    ? 'extract(year FROM coalesce(o.effective_date, o.disposition_date)) = $1'
     : "o.blm_created >= ((" + TODAY + " - $1::int)::timestamp AT TIME ZONE 'UTC')";
   const { rows } = await db.query(
     `SELECT o.serial_number AS serial, o.kind, o.case_name AS name, o.operator_name AS operator, o.interest, o.commodity,
