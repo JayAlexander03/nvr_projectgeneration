@@ -40,7 +40,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
 | Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes on the data of 24 December; run it again after the weekly sync due 31 December. See section 10, Phase 2 |
 | Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The owner confirmed the sample sections and the district list. See section 10, Phase 3 |
-| Other pages | Candidates (Phase 4): surveyed and decided on 25 December 2026, not built. See section 10, Phase 4 |
+| Phase 4, candidates | Built on 25 December 2026: 40-acre cells copied one township at a time, outlining in the Explorer, the Candidates page, export as KML, GeoJSON and Shapefile, a check of every candidate after each sync with an alert, and links from Falling open (migration 025, step `candidates`). The acceptance check passes. See section 10, Phase 4 |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
 | Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
 
@@ -81,7 +81,13 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/scores.js` | Steps `availability` (six connections at once, one per state) and `prospectivity`. `rebuildMrdsPart` and `rebuildStakingPart` are the parts to call after an edit |
 | `src/scores.js`, `public/commodities.html`, `public/commodities.js` | Reads and blends the scores; the Commodities page: priority, weights, MRDS names |
 | `scripts/check-districts.js`, `scripts/sample-sections.js` | The Phase 3 acceptance checks: `npm run check:districts` (reads `docs/known-districts.csv`) and `npm run check:sections` (`-- --write` writes `docs/sample-sections.csv`) |
-| `src/sync/steps.js` | The 29 sync steps in running order; add new ones here |
+| `db/migrations/025_candidates.sql` | `land.township_cells` (which townships have their cells) and more on `land.quarter_quarter`, `app.candidate`, `app.candidate_cell` and `app.alert`; the settings `cell_min_overlap_acres` and `cell_closed_percent` |
+| `src/cells.js` | The 40-acre cells: copies a township from BLM once, cuts ground without BLM cells, and judges each cell free, partly closed, private, closed or claimed (`readFacts`) |
+| `src/candidates.js`, `public/candidates.html`, `public/candidates.js` | Saves, lists and reads candidates; the Candidates page |
+| `public/outline.js` | The outline mode of the Explorer |
+| `src/export.js` | A candidate as KML, GeoJSON or zipped Shapefile, written by hand, no library |
+| `src/sync/candidates.js` | Step `candidates`: judges every saved candidate again, marks cells in conflict and raises the alert |
+| `src/sync/steps.js` | The 30 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -89,7 +95,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 162 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 173 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -106,7 +112,7 @@ spatial index; 27 sources, 5 commodities, 13 settings.
 After migrations 003 to 010, the same day: 12 geometry columns, still all
 EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
 16 settings. Migrations 011 to 021, applied 25 December 2026, make it 14 geometry
-columns, 32 sources and 29 active. This database applied 007 and 008 before 006, and 010 before 009,
+columns, 32 sources and 29 active. Migrations 022 to 025, the same day, add the scores and the candidates (section 10). This database applied 007 and 008 before 006, and 010 before 009,
 because 006 and 009 arrived from the parallel session. The tests apply all twenty-one
 in name order on an empty database, and pass.
 
@@ -555,7 +561,7 @@ Step 4 of Phase 2, built, reviewed by three independent readers and checked in t
 - **Payment overdue, may lapse:** open claims in the 11 states whose `next_payment_due` in the listings is before today: 18,065, of which 17,809 were due 1 September 2026. By lead holder's tier: large 4,813, tracked 2,534, untracked 7,052, Private Individuals 3,666. A listing can be weeks behind a payment, so the page says "may lapse".
 - **The page** (`/falling-open.html`): the two lists by a switch; for closed claims the period (90 days, 12 months, all stored), a bar per month, and "only ground with no open claim recorded on it now"; for overdue the tier; claim type and state for both. A township report lists up to 50 claims. Routes: `GET /api/falling-open`, `/api/falling-open/setup`, `/api/falling-open/township/:plss_id`.
 - A reviewer recomputed 19 filter combinations and 54 township reports with separate SQL, and every closed claim's township and state: no difference. It found that the first measure of the ground added overlapping open claims together (2,725 claims mislabelled); that is corrected and tested.
-- Not built: a prospectivity ranking (Phase 3), "save as candidate", and the holder of older closed claims.
+- Built since: the ranking by prospectivity (Phase 3) and the links that outline a candidate (Phase 4). Not built: the holder of older closed claims.
 
 ### Notices and Plans of Operations, 25 December 2026
 
@@ -634,13 +640,23 @@ the Oregon service lie in Washington.
 
 ### Phase 4: survey, 25 December 2026
 
-Nothing is built yet. The owner's decisions are in section 3. Measured:
+The owner's decisions are in section 5. Measured before building:
 
 - BLM's PLSS layer 3 holds 15,717,963 cells in the 11 states, so they are not loaded in bulk. One township (481 to 591 cells, about 0.25 MB) comes back in about half a second. `FRSTDIVID` equals our `section_id`; `QSEC` and `QQSEC` were empty in the sampled aliquot parts, so names have to come from other fields or from the cell's position.
 - Cutting a section into 16 from its four corners is good in regular sections (half of BLM's aliquot parts within 0.6 m) but not where there are lots: in 22 of 52 surveyed sample sections at least one cell overlapped BLM's by less than 95%. Cut cells are for ground where BLM has none, labelled approximate. 14 of 66 sample sections came back whole, not all of them unsurveyed.
 - BLM draws claims as whole aliquot parts: the median lode claim shape is 268 acres, though a lode claim cannot exceed about 20.7. A cell that counts as claimed may be partly free.
 - In 400 partly claimed sections cut into 6,400 cells, 44% are free if any touch counts, 59% if under 0.1 acre is ignored, 61% under 1 acre.
-- `app.candidate`, `app.candidate_cell` and `app.candidate_comment` exist and are empty.
+
+### Phase 4: candidates, 25 December 2026
+
+- **Copying cells.** `POST /api/cells` is the only route that reads a government server while the app is used. It asks BLM for one township (6 to 12 seconds the first time), stores it and never asks again. When BLM fails or sends only part, nothing is stored and the page says so. To copy a township again, delete its rows from `land.quarter_quarter` and `land.township_cells`; this fails while a candidate uses one of its cells.
+- **Which BLM records are cells.** Types A, B, L, O, V and U, of 0.2 to 200 acres. All other ground (mineral surveys, tracts, unsurveyed townships, townships without sections) is cut into approximate cells of about 40 acres. A block more than 30 cells wide or high, found only offshore, is refused.
+- **Judging a cell.** Claimed: open claims cover 0.1 acre of it or more, counting unplaced claims on the quarters they name, or on their section. Closed: at least half of it is closed (`cell_closed_percent`), an own refinement of "closed ground cannot be picked". Closed for 1 to 50%: free in part; it can be picked, and only its open part counts in availability. Private: can be picked, flagged. In 248 sections of 7 townships the availability of the cells agrees with the section scores of Phase 3 within 0.01 points.
+- **Saving** judges every cell again on the server and refuses claimed or closed ones by name. Outlining is refused until every claim and land source has been loaded once.
+- **Scores.** Availability is that of the outline itself. Prospectivity is that of its sections, weighted by acres, since MRDS positions are not good to 40 acres.
+- **After a sync** the step `candidates` marks cells now claimed or closed, clears marks that no longer hold, and raises one alert per candidate for newly marked cells; none for rejected candidates. The page and the exports judge the cells when asked, so they are right even when that step did not run.
+- **Acceptance check**, in the browser on real data (NV T18N R53E): a candidate was outlined, saved, reopened, enlarged and saved again, commented on, moved to Reviewing, exported in the three formats and deleted. A claimed cell was refused by the map and, sent directly, by the server. The files were read back by the tests, not in a GIS program: open one in QGIS or Google Earth once.
+- **Limits.** BLM draws claims as whole quarter sections, so a claimed cell may be partly free. Forest Service withdrawals are not loaded. Candidates exist only in this database: no sync can bring them back, so the backup in section 11 matters more now.
 
 ## 11. Open items
 
@@ -654,7 +670,7 @@ Nothing is built yet. The owner's decisions are in section 3. Measured:
 - [x] `docs/known-districts.csv`: the owner confirmed on 25 December 2026 that the data is correct.
 - [ ] Defaults of Phase 3 to confirm or change: the number of records for a full score, 100 weighted claims for full staking, thorium left out of rare earths, and section scores kept without history.
 - [x] Availability (Phase 3): kept apart from prospectivity in `app.cell_land` (migration 023); placed claims count by their whole section.
-- [ ] Explorer, later: colour claims by claimant tier (Phase 2); quarter-quarters and candidate outlining (Phase 4); an optional layer for the withdrawals that do not close land.
+- [ ] Explorer, later: colour claims by claimant tier (Phase 2); an optional layer for the withdrawals that do not close land.
 - [ ] Alerts are built (section 10). The thresholds are settings the owner may change: 20 claims make a burst (`alert_burst_claims`), within 14 days (`alert_burst_days`); one newly closed claim on likely open ground makes an alert (`alert_open_min_claims`). After a few weekly runs, say whether the list is too long or too short.
 - [ ] Withdrawal cases that close land but have no shape (105): place them from their land description, or show them as a count.
 - [x] Areas of Critical Environmental Concern: the owner confirmed on 24 December 2026 that all stay excluded. Excluding all is the cautious default; many remain legally open, and 5,749 claims have been made in them since 2024.
@@ -672,7 +688,8 @@ Nothing is built yet. The owner's decisions are in section 3. Measured:
 - [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.
 - [ ] The owner's corrections to the provisional companies (section 10, Phase 2), once the Companies page exists.
 - [ ] One sample export of BLM's Serial Number Index report from the owner, so its import can be designed.
-- [ ] A scheduled database backup to a second drive; the PC is the only copy.
+- [ ] A scheduled database backup to a second drive; the PC is the only copy. More pressing since Phase 4: candidates and comments cannot be synced again.
+- [ ] Open one exported Shapefile, KML and GeoJSON in the program the owner uses.
 
 ## 12. Risks to keep in view
 

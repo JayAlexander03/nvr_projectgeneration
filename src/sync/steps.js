@@ -14,6 +14,7 @@ const { syncClosedClaims } = require('./closed-claims');
 const { syncOperations } = require('./operations');
 const { syncAlerts } = require('./alerts');
 const { syncMrds } = require('./mrds');
+const { syncCandidates } = require('./candidates');
 const { syncAvailability, syncProspectivity } = require('./scores');
 
 // `once` marks data that does not change from week to week: it is loaded when
@@ -55,6 +56,11 @@ const STEPS = {
     after: ['claims', 'claims-on-grid', 'withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'surface', 'grid'],
   },
   prospectivity: { source: 'cell_prospectivity', after: ['mrds', 'claims', 'claim-owners', 'claims-on-grid', 'grid'], run: syncProspectivity },
+  // Saved candidates against the new claims and closures; the holders, to name who claimed.
+  candidates: {
+    source: 'candidate_check', run: syncCandidates,
+    after: ['claims', 'claims-on-grid', 'claim-owners', 'withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'surface'],
+  },
   // Reads only what the steps above stored, so it comes last.
   alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans'], run: syncAlerts },
 };

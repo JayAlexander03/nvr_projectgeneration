@@ -289,6 +289,9 @@ function closeReport({ keepFocus = false } = {}) {
 
 const tag = (text, title) => el('span', { className: 'tag', title }, text);
 
+// To the Explorer's outline mode, for the commodity ranked by.
+const outlineLink = (rest = '', hash = '') => '/explorer.html?outline=new' + (setup.commodities.some((c) => c.code === filters.rank) ? '&commodity=' + filters.rank : '') + rest + hash;
+
 function closedTable(t) {
   return el('table', {},
     el('thead', {}, el('tr', {}, ...['Serial number', 'Claim', 'Closed about', 'The ground now', 'Last holder listed'].map((h) => el('th', { scope: 'col' }, h)))),
@@ -297,7 +300,9 @@ function closedTable(t) {
       el('td', {}, (c.name || '') + (c.type ? ' (' + c.type + ')' : '')),
       el('td', { className: 'when' }, date(c.closed),
         c.basis === 'seen' ? tag('seen', 'The sync that first found this claim gone from the open claims; BLM\'s closed list does not hold it') : null),
-      el('td', { title: GROUND[c.ground][1] }, GROUND[c.ground][0]),
+      el('td', { title: GROUND[c.ground][1] }, GROUND[c.ground][0],
+        // Only where some of the ground may be free.
+        ['open', 'partly'].includes(c.ground) ? el('small', {}, el('a', { href: outlineLink('&closed=' + encodeURIComponent(c.serial)), 'aria-label': 'Outline a candidate on the ground of ' + c.serial }, 'Outline a candidate')) : ''),
       el('td', {}, c.holder || 'Not known')))));
 }
 
@@ -347,7 +352,7 @@ async function showTownship(plssId, known) {
       t.scores ? el('li', {}, 'Prospectivity for ' + t.scores.name.toLowerCase() + ': ' + t.scores.prospectivity + ' of 100, with ' + plural(t.scores.points, 'mineral record') + ' in or near the township.' +
         (t.scores.availability === null ? '' : ' About ' + t.scores.availability + '% of the township is likely open.')) : null),
     el('p', {}, el('a', { href: '/explorer.html#11.5/' + place.lat + '/' + place.lon }, 'Open this township in the Explorer'),
-      ' to see the open claims and the land status.'),
+      ' to see the open claims and the land status, or ', el('a', { href: outlineLink('', '#12/' + place.lat + '/' + place.lon) }, 'outline a candidate here'), '.'),
     ...(t.total === 0 ? [el('p', {}, 'No claim here under these choices.')] : [
       el('h3', {}, t.total > t.claims.length
         ? (closed ? 'The latest ' : 'The first ') + t.claims.length + ' of ' + count(t.total) + ' claims' : 'The claims'),

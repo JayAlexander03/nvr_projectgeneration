@@ -194,6 +194,14 @@ async function readPlace(db, lon, lat) {
      ORDER BY claim_name, serial_number`,
     argsWithPoint
   );
+  // Saved candidates with a cell in this section.
+  const candidates = !section ? [] : (
+    await db.query(
+      `SELECT d.id, d.name, d.status, k.name AS commodity FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code
+        WHERE d.id IN (SELECT x.candidate_id FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE q.section_id = $1) ORDER BY d.name, d.id`,
+      args
+    )
+  ).rows;
   const scores = section ? await readCellScores(db, 'section', section.section_id) : null;
   // The open ones are mostly Status Records, dozens to a section: counted, with the first few named.
   const closing = withdrawals.rows.filter((w) => w.effect !== 'open');
@@ -213,6 +221,7 @@ async function readPlace(db, lon, lat) {
     claims: await withHolders(db, claims.rows),
     placedClaims: await withHolders(db, placed.rows),
     scores,
+    candidates,
     minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
   };
 }
@@ -253,4 +262,4 @@ async function findClaims(db, text) {
   return rows;
 }
 
-module.exports = { readSetup, readPlace, readClaim, findClaims };
+module.exports = { WITHDRAWAL_COLUMNS, WITHDRAWAL_RULE, TYPE_NAME, readSetup, readPlace, readClaim, findClaims };

@@ -15,6 +15,7 @@
     <a href="/explorer.html" aria-current="page">Explorer</a>
     <a href="/activity.html">Activity</a>
     <a href="/falling-open.html">Falling open</a>
+    <a href="/candidates.html">Candidates</a>
     <a href="/companies.html">Companies</a>
     <a href="/commodities.html">Commodities</a>
     <a href="/alerts.html">Alerts</a>
@@ -36,6 +37,36 @@
     <label for="commodity">Commodity</label>
     <select id="commodity"></select>
 
+    <section id="outline" aria-label="Outline a candidate">
+      <button id="outline-start" type="button" class="quiet">Outline a candidate</button>
+      <p id="outline-saved" class="said" role="status" hidden></p>
+      <div id="outline-box" hidden>
+        <h2 id="outline-title" class="small" tabindex="-1">New candidate</h2>
+        <p id="outline-say" class="said" role="status"></p>
+        <p id="outline-sum"></p>
+        <button id="outline-fix" type="button" class="quiet" hidden>Take out the cells that cannot be picked</button>
+        <form id="outline-form" autocomplete="off">
+          <div id="outline-name-box">
+            <label for="outline-name">Name</label>
+            <input id="outline-name" type="text" maxlength="120">
+          </div>
+          <div class="buttons">
+            <button id="outline-save" type="submit">Save candidate</button>
+            <button id="outline-clear" type="button" class="quiet">Clear</button>
+            <button id="outline-cancel" type="button" class="quiet">Cancel</button>
+          </div>
+        </form>
+        <button id="outline-load" type="button" class="quiet">Load the cells at the middle of the map</button>
+        <label for="outline-section">Or take a whole section</label>
+        <select id="outline-section"></select>
+        <div class="buttons">
+          <button id="outline-add" type="button" class="quiet">Pick its cells</button>
+          <button id="outline-drop" type="button" class="quiet">Take them out</button>
+        </div>
+        <ul class="key" id="outline-key"></ul>
+      </div>
+    </section>
+
     <label for="colour">Colour the grid by</label>
     <select id="colour">
       <option value="">Nothing</option>
@@ -47,6 +78,11 @@
 
     <fieldset id="layers">
       <legend>Layers</legend>
+
+      <label class="layer"><input type="checkbox" data-group="candidates" checked> Candidates</label>
+      <ul class="key" data-for="candidates">
+        <li><span class="swatch candidate"></span>Saved outlines; rejected ones dashed</li>
+      </ul>
 
       <label class="layer"><input type="checkbox" data-group="claims" checked> Open claims</label>
       <ul class="key" data-for="claims">

@@ -50,7 +50,13 @@ A 0 to 100 score for a grid cell and commodity: mineral records (MRDS) matching 
 The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. It can differ between metals and non-metals.
 
 **Candidate**
-A set of quarter-quarter sections saved by the geologist for one commodity. It never overlaps an active claim.
+A set of quarter-quarter sections saved by the geologist for one commodity. It cannot be saved over an active claim or closed ground.
+
+**Conflict**
+A cell of a saved candidate that has since been claimed or closed. The candidate is marked and an alert raised; the outline changes only when the geologist changes it.
+
+**Cell**
+A quarter-quarter section, or a lot, as BLM draws it; approximate where BLM has none. Free, free in part, private, closed or claimed; the last two cannot be picked.
 
 **Candidate status**
 Candidate, Reviewing, then Project or Rejected. Changed manually. Comments can be added.

@@ -1,6 +1,7 @@
 // The Explorer map. Every data layer comes from this PC's database through
 // /tiles; only the background is fetched from OpenStreetMap.
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
+import { cellLayers, createOutline } from '/outline.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -27,17 +28,18 @@ function el(tag, attributes = {}, ...children) {
   return node;
 }
 
-async function ask(url) {
+async function ask(url, options) {
   let response;
   try {
-    response = await fetch(url);
+    response = await fetch(url, options);
   } catch {
     throw new Error('The app is not answering. Start it with: npm start');
   }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || 'The app answered with an error (' + response.status + ').');
+  if (!response.ok) throw Object.assign(new Error(body.error || 'The app answered with an error (' + response.status + ').'), { cells: body.cells });
   return body;
 }
+const send = (url, method, body) => ask(url, { method, headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
 const AGENCIES = {
   BLM: 'Bureau of Land Management', USFS: 'Forest Service', PVT: 'Private', UND: 'Undetermined', ST: 'State',
@@ -60,7 +62,7 @@ const BASES = {
 // Map colours. The interface colours are in app.css.
 const COLOR = {
   blm: '#f2d76b', usfs: '#8fc47f', private: '#c4c4c4', excluded: '#8a7a99',
-  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c',
+  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c', candidate: '#c2007a',
 };
 const DENSITY = ['step', ['get', 'open_claims'], '#c6dbef', 10, '#6baed6', 50, '#3182bd', 200, '#08519c', 500, '#08306b'];
 
@@ -80,6 +82,7 @@ const GROUPS = {
   designations: ['designations-fill', 'wsa-fill'],
   withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
   minerals: ['minerals'],
+  candidates: ['candidates-casing', 'candidates-line', 'candidates-rejected', 'candidate-labels'],
   grid: ['townships-line', 'sections-line', 'township-labels', 'section-labels'],
   background: ['osm'],
 };
@@ -95,6 +98,8 @@ const remember = () => {
 let setup = null;
 let map = null;
 let lastPlace = null;
+let outline = null; // the outline mode, once the map is up
+const outlining = () => outline !== null && outline.active;
 
 const commodity = () => setup.commodities.find((c) => c.code === state.commodity) || setup.commodities[0];
 
@@ -106,6 +111,8 @@ function buildStyle() {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     },
     selected: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+    cells: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', tolerance: 0.1 },
+    candidates: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
   };
   for (const layer of setup.layers) {
     // Past zoom 14 the same tiles are stretched: shapes are exact enough there.
@@ -137,6 +144,7 @@ function buildStyle() {
     { id: 'density-fill', type: 'fill', ...from('claim-density'), maxzoom: 10,
       paint: { 'fill-color': DENSITY, 'fill-opacity': 0.7, 'fill-outline-color': 'rgba(255,255,255,0.5)' } },
     { id: 'claims-fill', type: 'fill', ...from('claims'), minzoom: 10, paint: { 'fill-color': COLOR.claim, 'fill-opacity': 0.14 } },
+    ...cellLayers,
     { id: 'claims-line', type: 'line', ...from('claims'), minzoom: 10,
       paint: { 'line-color': COLOR.claim, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 1.4] } },
     { id: 'placed-fill', type: 'fill', ...from('placed-claims'), minzoom: 10, paint: { 'fill-color': COLOR.claim, 'fill-opacity': 0.1 } },
@@ -149,6 +157,11 @@ function buildStyle() {
       paint: { 'line-color': COLOR.grid, 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.4, 12, 1.6] } },
     { id: 'states-line', type: 'line', ...from('states'),
       paint: { 'line-color': COLOR.ink, 'line-opacity': ['case', ['get', 'covered'], 0.9, 0.3], 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 0.8, 10, 2] } },
+
+    { id: 'candidates-casing', type: 'line', source: 'candidates', filter: ['!=', ['get', 'status'], 'Rejected'], paint: { 'line-color': '#ffffff', 'line-width': 5 } },
+    { id: 'candidates-line', type: 'line', source: 'candidates', filter: ['!=', ['get', 'status'], 'Rejected'], paint: { 'line-color': COLOR.candidate, 'line-width': 2.5 } },
+    { id: 'candidates-rejected', type: 'line', source: 'candidates', filter: ['==', ['get', 'status'], 'Rejected'],
+      paint: { 'line-color': COLOR.candidate, 'line-width': 1.5, 'line-dasharray': [2, 2] } },
 
     { id: 'minerals', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 11, 4, 14, 6], 'circle-color': COLOR.mineral,
@@ -175,6 +188,12 @@ function addLabels() {
     map.addLayer(label('township-labels', 'townships', 10, ['get', 'label'], 13), 'selected-casing');
     map.addLayer(label('section-labels', 'sections', 12.5, ['get', 'label'], 11), 'selected-casing');
     for (const id of ['township-labels', 'section-labels']) applyVisibility('grid', id);
+    map.addLayer({
+      id: 'candidate-labels', type: 'symbol', source: 'candidates', minzoom: 8, filter: ['!=', ['get', 'status'], 'Rejected'],
+      layout: { 'text-field': ['get', 'name'], 'text-size': 13, 'text-font': ['sans-serif'], 'symbol-placement': 'point' },
+      paint: { 'text-color': COLOR.candidate, 'text-halo-color': 'rgba(255,255,255,0.95)', 'text-halo-width': 2 },
+    }, 'selected-casing');
+    applyVisibility('candidates', 'candidate-labels');
   } catch {
     // The map works without labels; the report names the section.
   }
@@ -183,9 +202,11 @@ function addLabels() {
 const isOn = (group) => state.layers[group] !== false;
 // Fills that would hide or be mistaken for the colours of the scores.
 const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill'];
+const UNDER_CELLS = [...UNDER_SCORES, 'designations-fill', 'wsa-fill', 'withdrawals-fill'];
+const isUnder = (id) => (outlining() ? UNDER_CELLS.includes(id) : Boolean(state.colour) && UNDER_SCORES.includes(id));
 function applyVisibility(group, only) {
   for (const id of only ? [only] : GROUPS[group]) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !(state.colour && UNDER_SCORES.includes(id)) ? 'visible' : 'none');
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !isUnder(id) ? 'visible' : 'none');
   }
 }
 
@@ -211,10 +232,11 @@ function applyScores() {
     if (!setup.scored[state.colour]) $('score-note').textContent = 'Not scored yet: run a sync from Data health.';
     else $('score-note').textContent += ' Claims are drawn as outlines and surface managers are left out while the grid is coloured.';
   }
-  for (const id of ['township-scores-fill', 'section-scores-fill']) map.setLayoutProperty(id, 'visibility', steps ? 'visible' : 'none');
+  for (const id of ['township-scores-fill', 'section-scores-fill']) map.setLayoutProperty(id, 'visibility', steps && !outlining() ? 'visible' : 'none');
   $('score-note').hidden = !steps;
-  $('score-key').hidden = !steps || !setup.scored[state.colour];
-  for (const group of ['claims', 'placed', 'surface']) applyVisibility(group);
+  $('score-key').hidden = !steps || !setup.scored[state.colour] || outlining();
+  if (steps && outlining()) $('score-note').textContent = 'The grid is not coloured while a candidate is outlined.';
+  for (const group of ['claims', 'placed', 'surface', 'designations', 'withdrawals']) applyVisibility(group);
 }
 
 // "Closed except to metals" closes ground for some commodities only.
@@ -229,6 +251,7 @@ function applyCommodity() {
   map.setFilter('minerals', ['has', 'c_' + c.code]);
   $('minerals-key').textContent = c.name + ' mines and occurrences, USGS MRDS up to 2011, from zoom 8';
   applyScores();
+  if (outline) outline.redraw();
   if (lastPlace) drawReport(lastPlace);
 }
 
@@ -237,7 +260,7 @@ function drawZoomNote() {
   const notes = [];
   if (zoom < 10 && isOn('claims')) notes.push('Zoom in to see single claims.');
   if (zoom < 7 && (isOn('surface') || isOn('withdrawals'))) notes.push('Surface managers and withdrawals appear from zoom 7.');
-  if (zoom < 11) notes.push('Click the map at zoom 11 or closer for a report on one section.');
+  if (zoom < 11 && !outlining()) notes.push('Click the map at zoom 11 or closer for a report on one section.');
   $('zoom-note').textContent = notes.join(' ');
   $('density-key').hidden = zoom >= 10 || Boolean(state.colour);
 }
@@ -361,6 +384,7 @@ function drawReport(place) {
   lines.push(claimCount === 0
     ? el('li', {}, 'No open claim is on record on ' + scope + '.')
     : el('li', { className: 'bad' }, plural(claimCount, 'open claim covers', 'open claims cover') + ' part of ' + scope + '.'));
+  for (const c of place.candidates) lines.push(el('li', {}, 'In candidate ', el('a', { href: '/candidates.html?id=' + c.id }, c.name), ' (' + c.commodity.toLowerCase() + ', ' + c.status.toLowerCase() + ').'));
   body.push(el('ul', { className: 'facts' }, ...lines));
   if (section) body.push(scoreBlock(place));
 
@@ -546,6 +570,40 @@ function drawDataNote() {
     el('a', { href: '/data-health.html' }, 'Data health'), ' has the counts by state.');
 }
 
+async function drawCandidates() {
+  try {
+    map.getSource('candidates').setData(await ask('/api/candidates/shapes'));
+  } catch { /* the map works without them */ }
+}
+
+function pickCommodity(code) {
+  if (!setup.commodities.some((c) => c.code === code)) return;
+  state.commodity = code;
+  $('commodity').value = code;
+  remember();
+  applyCommodity();
+}
+
+// The outline mode, and a link that asks for it: ?outline=new, &closed=serial number, or ?outline=12 for a saved one.
+function startOutline() {
+  outline = createOutline({
+    map, el, ask, send, commodity, setCommodity: pickCommodity, onSaved: drawCandidates,
+    onMode: (on) => {
+      if (on) closeReport();
+      map.getCanvas().style.cursor = on ? 'crosshair' : '';
+      applyScores();
+      drawZoomNote();
+    },
+  });
+  const q = new URLSearchParams(location.search);
+  const wanted = q.get('outline');
+  if (q.get('commodity')) pickCommodity(q.get('commodity'));
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+  if (wanted === 'new' && q.get('closed')) outline.startOnClosed(q.get('closed'));
+  else if (wanted === 'new') outline.startHere();
+  else if (/^\d{1,9}$/.test(wanted ?? '')) outline.change(Number(wanted));
+}
+
 function problem(message) {
   $('map-problem').textContent = message;
   $('map-problem').hidden = false;
@@ -594,9 +652,11 @@ async function start() {
     for (const group of Object.keys(GROUPS)) applyVisibility(group);
     applyCommodity();
     drawZoomNote();
+    drawCandidates();
+    startOutline();
   });
   map.on('zoomend', drawZoomNote);
-  map.on('click', (event) => showPlace(event.lngLat.lng, event.lngLat.lat));
+  map.on('click', (event) => (outlining() ? outline.click(event) : showPlace(event.lngLat.lng, event.lngLat.lat)));
 
   $('layers').addEventListener('change', (event) => {
     const group = event.target.dataset.group;

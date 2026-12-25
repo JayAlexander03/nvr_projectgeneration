@@ -11,6 +11,10 @@ const { createCommodities } = require('./scores');
 const { createCompanies } = require('./companies/companies');
 const { readActivity, readTownship, readActivitySetup, readOperations } = require('./activity');
 const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./falling-open');
+const { createArcgisClient } = require('./arcgis');
+const { createCells } = require('./cells');
+const { createCandidates } = require('./candidates');
+const { exportCandidate } = require('./export');
 const { readAlerts, setDismissed, dismissMany, openCount } = require('./alerts');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
@@ -18,12 +22,15 @@ const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 const MAPLIBRE = path.dirname(require.resolve('maplibre-gl/package.json'));
 
 // `tileDb` is the pool the map tiles are built on, kept apart from `db` so a
-// map full of tiles cannot hold up the pages.
-function createApp({ db, sync, tileDb = db }) {
+// map full of tiles cannot hold up the pages. `arcgis` is asked for one thing only,
+// the 40-acre cells of a township the geologist outlines in for the first time.
+function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retries: 1, timeoutMs: 25000 }) }) {
   const app = express();
   const tiles = createTiles(tileDb);
   const companies = createCompanies(db);
   const commodities = createCommodities(db);
+  const cells = createCells(db, arcgis);
+  const candidates = createCandidates(db);
   app.disable('x-powered-by');
 
   // The app has no login, so it answers only to this PC's own address, and
@@ -165,6 +172,50 @@ function createApp({ db, sync, tileDb = db }) {
     res.json(await commodities.save(req.params.code, req.body));
   });
 
+  // ----------------------------------------------------------- Candidates
+
+  const outline = express.json({ limit: '200kb' }); // up to a thousand cell numbers
+
+  // The 40-acre cells of the townships at a place, under a closed claim or of a candidate.
+  // Not a GET: it may copy a township from BLM and store it.
+  app.post('/api/cells', body, async (req, res) => {
+    res.set('cache-control', 'no-store').json(await cells.open(req.body));
+  });
+
+  app.get('/api/candidates', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await candidates.list());
+  });
+
+  app.get('/api/candidates/shapes', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await candidates.shapes());
+  });
+
+  app.get('/api/candidates/:id', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await candidates.read(whole(req.params.id)));
+  });
+
+  app.post('/api/candidates', outline, async (req, res) => {
+    res.status(201).json(await candidates.create(req.body));
+  });
+
+  app.put('/api/candidates/:id', outline, async (req, res) => {
+    res.json(await candidates.save(whole(req.params.id), req.body));
+  });
+
+  app.delete('/api/candidates/:id', async (req, res) => {
+    res.json(await candidates.remove(whole(req.params.id)));
+  });
+
+  app.post('/api/candidates/:id/comments', body, async (req, res) => {
+    res.status(201).json(await candidates.comment(whole(req.params.id), req.body));
+  });
+
+  // The outline as a file: geojson, kml or zip (a Shapefile).
+  app.get('/api/candidates/:id/export.:format', async (req, res) => {
+    const file = await exportCandidate(db, whole(req.params.id), req.params.format);
+    res.set('cache-control', 'no-store').attachment(file.name).type(file.type).send(file.data);
+  });
+
   // --------------------------------------------------------------- Alerts
 
   app.get('/api/alerts', async (req, res) => {
@@ -224,7 +275,7 @@ function createApp({ db, sync, tileDb = db }) {
     if (res.headersSent) return next(err);
     // Refusals the page shows as they are: a wrong value, a company that is gone, a sync in the way.
     if (err.status >= 400 && err.status < 500) {
-      return res.status(err.status).json({ error: err.type ? 'What was sent could not be read.' : err.message, ...(err.staker ? { staker: true } : {}) });
+      return res.status(err.status).json({ error: err.type ? 'What was sent could not be read.' : err.message, ...(err.staker ? { staker: true } : {}), ...(err.cells ? { cells: err.cells } : {}) });
     }
     console.error(err.message);
     res.status(503).json({ error: explain(err) || 'Something went wrong: ' + err.message });

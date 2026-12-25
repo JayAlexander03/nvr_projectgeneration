@@ -37,16 +37,19 @@ async function staleInputs(db, codes) {
 }
 
 // Ground a source would have closed looks open when that source was never loaded, so every one is needed once.
-async function requireInputs(db, codes) {
+async function missingInputs(db, codes) {
   const { STEPS } = require('./steps'); // here, since steps.js needs this file
   const { rows } = await db.query(
     `SELECT code FROM unnest($1::text[]) AS code
       WHERE NOT EXISTS (SELECT 1 FROM meta.sync_run r WHERE r.source_code = code AND r.status IN ('ok', 'warning'))`,
     [codes]
   );
-  if (rows.length === 0) return;
-  const names = Object.entries(STEPS).filter(([, step]) => rows.some((r) => r.code === step.source)).map(([name]) => name);
-  throw new Error('not everything the scores rest on has been loaded. Run first: npm run sync -- ' + names.join(' '));
+  return Object.entries(STEPS).filter(([, step]) => rows.some((r) => r.code === step.source)).map(([name]) => name);
+}
+
+async function requireInputs(db, codes) {
+  const names = await missingInputs(db, codes);
+  if (names.length > 0) throw new Error('not everything the scores rest on has been loaded. Run first: npm run sync -- ' + names.join(' '));
 }
 
 // ------------------------------------------------------------ availability
@@ -317,4 +320,4 @@ async function rescoreStaking(db) {
   });
 }
 
-module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near };
+module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near, staleInputs, missingInputs, GRID, LAND_INPUTS };

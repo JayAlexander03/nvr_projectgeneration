@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Candidates</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <span class="brand">NV Resources</span>
+  <nav aria-label="Pages">
+    <a href="/explorer.html">Explorer</a>
+    <a href="/activity.html">Activity</a>
+    <a href="/falling-open.html">Falling open</a>
+    <a href="/candidates.html" aria-current="page">Candidates</a>
+    <a href="/companies.html">Companies</a>
+    <a href="/commodities.html">Commodities</a>
+    <a href="/alerts.html">Alerts</a>
+    <a href="/data-health.html">Data health</a>
+  </nav>
+</header>
+
+<main class="candidates companies">
+  <section class="status" aria-labelledby="headline">
+    <div>
+      <h1 id="headline">Candidates</h1>
+      <p id="summary" role="status">Reading the candidates.</p>
+    </div>
+  </section>
+
+  <div id="content">
+    <p id="look" hidden></p>
+    <section aria-label="Saved candidates">
+      <form id="choices" autocomplete="off">
+        <label>View
+          <select id="view"><option value="board">Board</option><option value="table">Table</option></select>
+        </label>
+        <label>Commodity
+          <select id="commodity"><option value="">All</option></select>
+        </label>
+        <label>State
+          <select id="state"><option value="">All</option></select>
+        </label>
+        <label>Order
+          <select id="order">
+            <option value="prospectivity">Prospectivity</option>
+            <option value="updated">Last changed</option>
+            <option value="acres">Acres</option>
+            <option value="name">Name</option>
+          </select>
+        </label>
+      </form>
+      <div id="list"></div>
+      <p class="actions"><a class="button" href="/explorer.html?outline=new">New candidate, in the Explorer</a></p>
+    </section>
+
+    <section id="detail" aria-labelledby="detail-title" hidden>
+      <h2 id="detail-title" tabindex="-1"></h2>
+      <p id="detail-sub" class="note"></p>
+      <p id="said" class="said" role="status"></p>
+      <div id="detail-head"></div>
+      <div class="detail-grid">
+        <div>
+          <div id="detail-map" role="application" aria-label="Map of the candidate"></div>
+          <p class="note" id="map-key">Magenta: this candidate. Red: its cells now claimed or closed. Blue: open claims, as BLM maps them.</p>
+          <div id="detail-comments"></div>
+        </div>
+        <div id="detail-facts"></div>
+      </div>
+      <p class="note foot" id="detail-foot"></p>
+    </section>
+  </div>
+</main>
+<script type="module" src="/candidates.js"></script>
+<script type="module" src="/alerts-badge.js"></script>
+</body>
+</html>

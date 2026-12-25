@@ -1,11 +1,11 @@
 // The Alerts page: what the alerts step raised, and the owner's dismissals.
 'use strict';
 
-const KINDS = ['company_stakes', 'township_burst', 'ground_open', 'operation_new', 'operation_gone'];
+const KINDS = ['company_stakes', 'township_burst', 'ground_open', 'operation_new', 'operation_gone', 'candidate_conflict'];
 const refuse = (message, status = 400) => Object.assign(new Error(message), { status });
 
 const COLUMNS = `a.id::int, a.kind, a.sync_run_id::int AS run, a.raised_at AS raised,
-  a.company_id AS "companyId", a.plss_id AS plss, a.case_number AS "caseNumber", a.geo_state AS state, a.n, a.detail,
+  a.company_id AS "companyId", a.candidate_id AS "candidateId", a.plss_id AS plss, a.case_number AS "caseNumber", a.geo_state AS state, a.n, a.detail,
   a.dismissed_at IS NOT NULL AS dismissed`;
 
 async function openCount(db) {
