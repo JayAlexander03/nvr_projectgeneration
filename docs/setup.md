@@ -73,7 +73,24 @@ copy `.env.example` to `.env` and edit it.
 
 ## Backups
 
-The PC holds the only copy of the sync history. Until the app has its own
-backup command, take a copy now and then with:
+Candidates, comments, companies and the sync history exist only in the database.
+Have Windows copy it every day at 12:30, or as soon as the PC is on again:
 
-    docker exec nvr-db pg_dump -U nvr -Fc nvr > backups\nvr.dump
+    npm run backup:schedule   # once; running it again only renews the task
+
+- The copies go to `D:\Backups\nvr_projectgeneration`, on another disk than
+  Docker's. For another folder, set `BACKUP_DIR` in `.env`.
+- Kept: the latest 14, and the last one of each of 12 months. About 1 GB each.
+- Docker Desktop must be running; the task waits up to 15 minutes for it.
+- The Data health page shows the last backup and warns when it is over 3 days old.
+  `backup.log` in the folder says what each run did.
+- `npm run backup` makes one now.
+
+To get data back:
+
+    npm run restore                       # the latest backup, into a new database nvr_restored
+    npm run restore -- <file> <database>  # another file, or another name
+
+A restore never changes the database in use. To switch to the restored one, put
+`PGDATABASE=nvr_restored` in `.env` and start the app again. On a new PC, first do
+the steps above up to `npm run db:up`.

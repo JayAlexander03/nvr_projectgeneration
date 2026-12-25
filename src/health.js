@@ -1,6 +1,7 @@
 // What the Data health page shows, read from the local database only.
 'use strict';
 
+const { backupState } = require('./backup');
 const { LOCK_KEY, getSetting } = require('./sync/run');
 const { STEPS } = require('./sync/steps');
 
@@ -100,6 +101,7 @@ async function readHealth(db, now = new Date()) {
   const latestBySource = pick(latest.rows);
   const goodBySource = pick(good.rows);
   return {
+    backup: backupState(),
     sources: sources.rows.map((s) => {
       const step = stepBySource.get(s.code);
       return {

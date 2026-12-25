@@ -30,6 +30,8 @@ agreed decision, the data audit, the current state and the next steps.
     npm run check:districts  # known districts against the scores (docs/known-districts.csv)
     npm run check:sections   # availability of 20 sections worked out a second way
     npm test             # needs the database container running
+    npm run backup       # copy the database to D:\Backups now; Windows does it daily (docs/setup.md)
+    npm run restore      # the latest backup into a new database, never over the one in use
     npm run db:down      # stop the database, keeping data
 
 ## Conventions

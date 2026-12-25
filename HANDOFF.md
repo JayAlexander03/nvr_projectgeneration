@@ -93,9 +93,10 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/health.js` | What the Data health page shows |
 | `src/tiles.js` | Vector tiles for the map, one layer per address (`/tiles/<layer>/z/x/y.pbf`), built with `ST_AsMVT` and kept in memory until a later sync finishes. The layers and their zoom levels are listed at the top |
 | `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
+| `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 173 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 176 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -656,7 +657,7 @@ The owner's decisions are in section 5. Measured before building:
 - **Scores.** Availability is that of the outline itself. Prospectivity is that of its sections, weighted by acres, since MRDS positions are not good to 40 acres.
 - **After a sync** the step `candidates` marks cells now claimed or closed, clears marks that no longer hold, and raises one alert per candidate for newly marked cells; none for rejected candidates. The page and the exports judge the cells when asked, so they are right even when that step did not run.
 - **Acceptance check**, in the browser on real data (NV T18N R53E): a candidate was outlined, saved, reopened, enlarged and saved again, commented on, moved to Reviewing, exported in the three formats and deleted. A claimed cell was refused by the map and, sent directly, by the server. The files were read back by the tests, not in a GIS program: open one in QGIS or Google Earth once.
-- **Limits.** BLM draws claims as whole quarter sections, so a claimed cell may be partly free. Forest Service withdrawals are not loaded. Candidates exist only in this database: no sync can bring them back, so the backup in section 11 matters more now.
+- **Limits.** BLM draws claims as whole quarter sections, so a claimed cell may be partly free. Forest Service withdrawals are not loaded. Candidates exist only in this database: no sync can bring them back, so the daily backup (section 11) is the only second copy.
 
 ## 11. Open items
 
@@ -688,7 +689,7 @@ The owner's decisions are in section 5. Measured before building:
 - [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.
 - [ ] The owner's corrections to the provisional companies (section 10, Phase 2), once the Companies page exists.
 - [ ] One sample export of BLM's Serial Number Index report from the owner, so its import can be designed.
-- [ ] A scheduled database backup to a second drive; the PC is the only copy. More pressing since Phase 4: candidates and comments cannot be synced again.
+- [x] Daily database backup to the USB disk D: since 25 December 2026: Windows task "NV Resources database backup", 12:30 (docs/setup.md). The first real backup was restored in full and compared with the database, table by table. Both disks are at the same place: a copy elsewhere is still up to the owner.
 - [ ] Open one exported Shapefile, KML and GeoJSON in the program the owner uses.
 
 ## 12. Risks to keep in view

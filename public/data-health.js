@@ -82,9 +82,20 @@ function drawStatus() {
       (isDue ? 'A sync is due and runs when the app starts.' : 'The next sync is due ' + date(due) + ' and runs when the app starts.');
 }
 
+// Candidates, comments and companies exist only in the database: no sync brings them back.
+function drawBackup(add) {
+  const { at, bytes, folder, error } = health.backup;
+  $('backup').textContent = at
+    ? 'Last backup ' + dateTime(at) + ', ' + count(Math.round(bytes / 1e6)) + ' MB, in ' + folder + '.'
+    : 'No backup in ' + folder + (error ? ' (' + error + ').' : '.');
+  if (!at) add('There is no backup of the database.', 'Candidates, comments and companies cannot be synced again. Check that the drive is connected, then run: npm run backup');
+  else if (Date.now() - new Date(at) > 3 * 24 * 3600 * 1000) add('The last backup is from ' + date(at) + '.', 'Check that the drive is connected, then run: npm run backup. The file backup.log in ' + folder + ' says what went wrong.');
+}
+
 function drawAttention() {
   const items = [];
   const add = (title, text) => items.push(el('li', {}, el('strong', {}, title), ' ' + text));
+  drawBackup(add);
   if (sync && sync.lastError && !sync.running) add('The last sync stopped.', sync.lastError);
   for (const s of health.sources.filter((x) => x.built)) {
     if (!s.latest) {
