@@ -14,7 +14,7 @@ and the final figures are in [HANDOFF.md](../HANDOFF.md), section 10, Phase 5. `
 | Geochemistry | A township figure beside the prospectivity score, not inside it. The 60/40 weights stay |
 | Federal minerals under private surface | Own category with a "special rules" warning; never counted as likely open; its cells can be picked as a candidate, like private land |
 | Federal surface where the layers show no claimable federal minerals | Flagged; availability does not change |
-| Idaho rare earth placers | Shown and labelled; not counted in the score |
+| Idaho rare earth placers | Those of Idaho's own list: shown and labelled, not counted in the score. Those in MRDS keep counting (26 December 2026) |
 | State records without a stated licence (UT, WY, CO, MT, NM, Nevada critical minerals) | Used inside the app only, source named on each record, never republished |
 | Access away from the PC | Not needed; the app stays on this PC |
 | Copy of the backup at another place | Not now |

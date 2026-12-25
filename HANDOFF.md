@@ -223,7 +223,7 @@ claimant names, so it belongs with Phase 2.
 | Falling open | Two lists kept apart: "Closed by BLM", from BLM's closed-claims layer, dated "about" by its last-modified date; and "Payment overdue, may lapse", from the listings. Both worded as likely (owner, 25 December 2026) |
 | Alerts | In-app only. Four triggers (owner, 25 December 2026): a tracked company stakes; a burst of new claims in one township; ground falls open; a Notice or Plan of Operations is new or leaves BLM's list. Everything in the 11 states, no watch list. An alert stays until dismissed |
 | Deposit types | Not modelled |
-| Later inputs | Phase 5: newer mine records for rare earths and fluorite count in the score, except Idaho's placers, which are only shown. Geochemistry is a township figure beside the score (owner, 25 December 2026; [docs/phase-5-survey.md](docs/phase-5-survey.md)) |
+| Later inputs | Phase 5: newer mine records for rare earths and fluorite count in the score, except the placers of Idaho's own list, which are only shown; those in MRDS keep counting (owner, 26 December 2026). Geochemistry is a township figure beside the score (owner, 25 December 2026; [docs/phase-5-survey.md](docs/phase-5-survey.md)) |
 | Prototype | Rebuilt cleanly; v0.2 kept in `legacy/v0.2` |
 
 ## 6. Pages
@@ -690,7 +690,7 @@ All four parts are loaded into the real database (migrations 026 to 030), review
 - [x] Build Phase 5 (section 10).
 - [ ] The geologist's review of the Forest Service withdrawal rules, 7 questions: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md).
-- [ ] Owner decision: do rare earth placers of Idaho in MRDS count? Only those of Idaho's own list are left out now. 105 MRDS records with "placer" in the name still count, as do some repeats of the same placers.
+- [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.
 - [ ] Owner decisions on defaults of Phase 5: Wyoming's trace code `T` (6 records, not counted) and rare earths in phosphate rock (30 records, counted).
 - [ ] The folder `legacy/v0.2` was missing from the disk on 26 December 2026; git still has it. Ask the owner whether to restore it or to commit the deletion.
 - [ ] Owner decision, not asked yet: may probably-private land in California, now stored as undetermined, be picked as a candidate?
