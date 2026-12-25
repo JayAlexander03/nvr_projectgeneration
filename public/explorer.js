@@ -79,13 +79,18 @@ const DENSITY = ['step', ['get', 'open_claims'], '#c6dbef', 10, '#6baed6', 50, '
 
 // The scores: where each step starts, its colour, and what the key says.
 const SCORES = {
+  // Sections by their evidence; zoomed out, townships by how many such sections they hold.
+  ground: {
+    section: [[1, '#fdae6b', 'Under 70'], [70, '#f16913', '70 to 79'], [80, '#c2330d', '80 to 89'], [90, '#7f0000', '90 to 100']],
+    township: [[1, '#fdae6b', '1 to 4 sections'], [5, '#f16913', '5 to 9'], [10, '#c2330d', '10 to 19'], [20, '#7f0000', '20 and more']],
+  },
   prospectivity: [[1, '#fff3c4', '1 to 19'], [20, '#fed976', '20 to 39'], [40, '#fd8d3c', '40 to 59'], [60, '#d7301f', '60 to 79'], [80, '#7f0000', '80 to 100']],
   availability: [[1, '#e5f5e0', '1% to 24% likely open'], [25, '#a1d99b', '25% to 49%'], [50, '#41ab5d', '50% to 74%'], [75, '#006d2c', '75% to 94%'], [95, '#00331a', '95% and more']],
   split: [[1, '#d9eef0', '1% to 24% of the ground'], [25, '#9ad0d6', '25% to 49%'], [50, '#4ba7b3', '50% to 74%'], [75, '#00798c', '75% to 94%'], [95, '#004552', '95% and more']],
   // 40 to 60 is ordinary: often nothing was found there. So it stays pale. Low is blue, to stand apart from no figure.
   geochem: [[0, '#b4c7d1', 'Under 40: lower than usual'], [40, '#e3d8bb', '40 to 59: ordinary'], [60, '#cfa75a', '60 to 69'], [70, '#9c6a1c', '70 to 79'], [80, '#5a3406', '80 to 100: among the highest']],
 };
-const scoredFor = (colour) => (colour === 'geochem' ? setup.sampled : colour === 'split' ? setup.mineralStates.length > 0 : setup.scored[colour]);
+const scoredFor = (colour) => (colour === 'ground' ? setup.scored.prospectivity && setup.scored.availability : colour === 'geochem' ? setup.sampled : colour === 'split' ? setup.mineralStates.length > 0 : setup.scored[colour]);
 
 // Each tick box shows or hides these map layers.
 const GROUPS = {
@@ -98,6 +103,7 @@ const GROUPS = {
   withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
   minerals: ['minerals-uncounted', 'minerals'],
   samples: ['samples'],
+  staked: ['township-staked', 'section-staked'],
   estate: ['estate-fill'],
   candidates: ['candidates-casing', 'candidates-line', 'candidates-rejected', 'candidate-labels'],
   grid: ['townships-line', 'sections-line', 'township-labels', 'section-labels'],
@@ -107,9 +113,19 @@ const GROUPS = {
 const saved = (() => {
   try { return JSON.parse(localStorage.getItem('nvr.explorer')) || {}; } catch { return {}; }
 })();
-const state = { layers: { ...saved.layers }, commodity: saved.commodity || null, colour: saved.colour in SCORES ? saved.colour : '' };
+// The map opens on ground to stake. Another colour is kept only while this browser tab is open.
+const firstColour = (() => {
+  try {
+    const kept = sessionStorage.getItem('nvr.explorer.colour');
+    return kept === '' || Object.hasOwn(SCORES, kept ?? '-') ? kept : 'ground';
+  } catch { return 'ground'; }
+})();
+const state = { layers: { ...saved.layers }, commodity: saved.commodity || null, colour: firstColour };
 const remember = () => {
-  try { localStorage.setItem('nvr.explorer', JSON.stringify(state)); } catch { /* private window */ }
+  try {
+    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, commodity: state.commodity }));
+    sessionStorage.setItem('nvr.explorer.colour', state.colour);
+  } catch { /* private window */ }
 };
 
 let setup = null;
@@ -160,6 +176,10 @@ function buildStyle() {
 
     { id: 'township-scores-fill', type: 'fill', ...from('township-scores'), maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
     { id: 'section-scores-fill', type: 'fill', ...from('section-scores'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    { id: 'township-ground-fill', type: 'fill', ...from('township-ground'), maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    { id: 'section-ground-fill', type: 'fill', ...from('section-ground'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    { id: 'township-staked', type: 'fill', ...from('township-ground'), minzoom: 7, maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
+    { id: 'section-staked', type: 'fill', ...from('section-ground'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
 
     { id: 'density-fill', type: 'fill', ...from('claim-density'), maxzoom: 10,
       paint: { 'fill-color': DENSITY, 'fill-opacity': 0.7, 'fill-outline-color': 'rgba(255,255,255,0.5)' } },
@@ -230,32 +250,52 @@ const isOn = (group) => state.layers[group] ?? !OFF_AT_FIRST.includes(group);
 // Fills that would hide or be mistaken for the colours of the scores.
 const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill', 'estate-fill'];
 const UNDER_CELLS = [...UNDER_SCORES, 'designations-fill', 'wsa-fill', 'withdrawals-fill'];
-const isUnder = (id) => (outlining() ? UNDER_CELLS.includes(id) : Boolean(state.colour) && UNDER_SCORES.includes(id));
+const inGround = () => state.colour === 'ground' && Boolean(scoredFor('ground')) && !outlining();
+const isUnder = (id) => (outlining() || inGround() ? UNDER_CELLS.includes(id) : Boolean(state.colour && scoredFor(state.colour)) && UNDER_SCORES.includes(id));
 function applyVisibility(group, only) {
   for (const id of only ? [only] : GROUPS[group]) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !isUnder(id) ? 'visible' : 'none');
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !isUnder(id) && (group !== 'staked' || inGround()) ? 'visible' : 'none');
   }
 }
 
-// Prospectivity or availability for the commodity picked, by township and from zoom 11 by section.
+function groundNote(c) {
+  const found = setup.ground.found.find((g) => g.code === c.code);
+  const name = c.name.toLowerCase();
+  return (map.getZoom() < 11 ? 'Click a coloured township to see its sections. ' : 'Click a section for its report. ') +
+    (found ? plural(found.sections, 'section') + ' in ' + plural(found.townships, 'township') + ' ' + (found.sections === 1 ? 'qualifies' : 'qualify') + ' for ' + name : 'No section qualifies for ' + name) +
+    ': evidence of ' + setup.ground.evidence + ' or more from mineral records there or within ' + setup.nearbyKm + ' km, and at least ' + setup.ground.open + '% likely open. ' +
+    'Blank ground can also be unexplored: the records only show where it is already known.' +
+    (map.getZoom() < 11 ? ' A township not divided into sections counts as one.' : '') +
+    (found?.doubtful ? ' ' + plural(found.doubtful, 'section') + (found.doubtful === 1 ? ' is' : ' are') + ' open only if ' + name + ' counts as a metal, and drawn paler' + (map.getZoom() < 11 ? ', as is a township where that is half of them or more. ' : '. ') + c.metals_doubt : '');
+}
+
+// Ground to stake, prospectivity or availability for the commodity picked, by township and from zoom 11 by section.
 function applyScores() {
   const c = commodity();
-  const steps = SCORES[state.colour];
+  const levels = SCORES[state.colour]?.section ? SCORES[state.colour] : { section: SCORES[state.colour], township: SCORES[state.colour] };
+  const steps = levels[map.getZoom() < 11 ? 'township' : 'section'];
   if (steps) {
     const kind = c.is_metal ? 'metal' : 'nonmetal';
-    const field = { prospectivity: 'p_' + c.code, availability: 'a_' + kind, split: 's_' + kind, geochem: 'g_' + c.code }[state.colour];
+    const field = { ground: 'w_' + c.code, prospectivity: 'p_' + c.code, availability: 'a_' + kind, split: 's_' + kind, geochem: 'g_' + c.code }[state.colour];
     const value = ['coalesce', ['get', field], -1];
-    for (const id of ['township-scores-fill', 'section-scores-fill']) {
-      map.setPaintProperty(id, 'fill-color', ['step', value, 'rgba(0,0,0,0)', ...steps.flatMap(([from, color]) => [from, color])]);
-      map.setPaintProperty(id, 'fill-opacity', ['step', value, 0, steps[0][0], 0.8]);
+    const fills = state.colour === 'ground' ? '-ground-fill' : '-scores-fill';
+    // Paler where the ground is open only if the commodity counts as a metal.
+    const strength = state.colour === 'ground' ? ['case', ['has', 'x_' + c.code], 0.45, 0.8] : 0.8;
+    for (const level of ['township', 'section']) {
+      const id = level + fills;
+      map.setPaintProperty(id, 'fill-color', ['step', value, 'rgba(0,0,0,0)', ...levels[level].flatMap(([from, color]) => [from, color])]);
+      map.setPaintProperty(id, 'fill-opacity', ['step', value, 0, levels[level][0][0], strength]);
+      map.setFilter(level + '-staked', ['has', 'k_' + c.code]);
     }
     $('score-key').replaceChildren(...steps.map(([, color, text]) => {
       const swatch = el('span', { className: 'swatch' });
       swatch.style.background = color;
-      return el('li', {}, swatch, text);
+      // The lowest step starts at the least evidence asked for.
+      return el('li', {}, swatch, text === 'Under 70' && setup.ground.evidence < 70 ? setup.ground.evidence + ' to 69' : text);
     }));
     const name = c.name.toLowerCase();
     $('score-note').textContent = {
+      ground: groundNote(c),
       prospectivity: 'How promising the ground is for ' + name + ', claimed or not. Zero has no colour.',
       availability: 'Likely open to ' + name + ': open land under no closure or open claim. Zero has no colour. The Forest Service publishes few of its withdrawals in California, so its land there can look more open than it is.',
       split: 'Private land over federal minerals, under no closure or open claim for ' + name + '. Special rules apply; it is never counted as likely open. Mapped for ' + setup.mineralStates.join(', ') + ' only: no colour elsewhere means not mapped.',
@@ -264,17 +304,25 @@ function applyScores() {
     }[state.colour];
     if (c.metals_doubt && ['availability', 'split'].includes(state.colour)) $('score-note').textContent += ' Ground closed except to metals is counted in. ' + c.metals_doubt;
     if (!scoredFor(state.colour)) $('score-note').textContent = 'Not scored yet: run a sync from Data health.';
-    else $('score-note').textContent += ' Claims are drawn as outlines and surface managers are left out while the grid is coloured.';
+    else $('score-note').textContent += state.colour === 'ground' ? ' Claims and withdrawals are drawn as outlines; surface managers, designations and mineral ownership are left out. Who owns the minerals is not checked here: see the report. In California land can look more open than it is: the Forest Service publishes few of its withdrawals there.'
+      : ' Claims are drawn as outlines and surface managers are left out while the grid is coloured.';
   }
   // Geochemistry has no figure per section, so its townships stay when zoomed in.
   const byTownship = state.colour === 'geochem';
   map.setLayerZoomRange('township-scores-fill', 0, byTownship ? 24 : 11);
-  map.setLayoutProperty('township-scores-fill', 'visibility', steps && !outlining() ? 'visible' : 'none');
-  map.setLayoutProperty('section-scores-fill', 'visibility', steps && !byTownship && !outlining() ? 'visible' : 'none');
+  const ground = state.colour === 'ground';
+  map.setLayoutProperty('township-scores-fill', 'visibility', steps && !ground && !outlining() ? 'visible' : 'none');
+  map.setLayoutProperty('section-scores-fill', 'visibility', steps && !ground && !byTownship && !outlining() ? 'visible' : 'none');
+  for (const id of ['township-ground-fill', 'section-ground-fill']) map.setLayoutProperty(id, 'visibility', inGround() ? 'visible' : 'none');
   $('score-note').hidden = !steps;
+  const shown = inGround();
+  $('staked-box').hidden = !shown;
+  $('score-title').hidden = !shown;
+  $('staked-key').textContent = 'Claims entered in the last ' + setup.days + ' days there or nearby, for any mineral. From zoom 7';
+  $('score-title').textContent = map.getZoom() < 11 ? 'Good sections in each township' : 'Evidence of ' + c.name.toLowerCase() + ' in each section, 0 to 100';
   $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && c.code === 'f') || outlining();
   if (steps && outlining()) $('score-note').textContent = 'The grid is not coloured while a candidate is outlined.';
-  for (const group of ['claims', 'placed', 'surface', 'estate', 'designations', 'withdrawals']) applyVisibility(group);
+  for (const group of ['claims', 'placed', 'surface', 'estate', 'designations', 'withdrawals', 'staked']) applyVisibility(group);
 }
 
 // "Closed except to metals" closes ground for some commodities only.
@@ -308,14 +356,23 @@ function drawSamples(c) {
   ['low', 'high', 'top'].forEach((id, i) => { $('sample-' + id).textContent = texts[i]; });
 }
 
+// Blue stripes on nothing, to lie over any colour.
+function hatch() {
+  const size = 16;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) if ((x + y) % size < 4) data.set([11, 79, 158, 230], (y * size + x) * 4);
+  return { width: size, height: size, data };
+}
+
 function drawZoomNote() {
   const zoom = map.getZoom();
   const notes = [];
   if (zoom < 10 && isOn('claims')) notes.push('Zoom in to see single claims.');
-  if (zoom < 7 && (isOn('surface') || isOn('withdrawals'))) notes.push('Surface managers and withdrawals appear from zoom 7.');
+  const later = [isOn('surface') && !isUnder('surface-fill') ? 'surface managers' : null, isOn('withdrawals') ? 'withdrawals' : null].filter(Boolean).join(' and ');
+  if (zoom < 7 && later) notes.push(later[0].toUpperCase() + later.slice(1) + ' appear from zoom 7.');
   if (zoom < 11 && !outlining()) notes.push('Click the map at zoom 11 or closer for a report on one section.');
   $('zoom-note').textContent = notes.join(' ');
-  $('density-key').hidden = zoom >= 10 || Boolean(state.colour);
+  $('density-key').hidden = zoom >= 10 || isUnder('density-fill');
 }
 
 // ------------------------------------------------------------------ report
@@ -369,6 +426,18 @@ function scoreBlock(place) {
   // Under a twentieth of a percent is only a shared edge.
   const percent = (n) => (n < 0.05 ? '0%' : n < 1 ? 'under 1%' : Math.round(n) + '%');
   const rows = [];
+  if (at.prospectivity && at.availability && land) {
+    const evidence = Math.round(s.mrds);
+    const open = Math.round(c.is_metal ? land.metal : land.nonMetal);
+    const short = [evidence < setup.ground.evidence ? 'evidence ' + evidence + ' of 100, ' + setup.ground.evidence + ' needed' : null,
+      open < setup.ground.open ? open + '% likely open, ' + setup.ground.open + '% needed' : null].filter(Boolean);
+    // Federal land where the map shows no federal minerals: null where they are not mapped.
+    const unshown = Math.round(place.estate?.under?.unshown ?? 0);
+    rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 ? 'Yes, not certain' : 'Yes') : 'No'),
+      s.ground ? 'Evidence ' + evidence + ' of 100 from mineral records, and ' + open + '% likely open' + (s.ground.doubtful ? ', but only if it counts as a metal' : '') + (s.ground.staked ? '. Claims were entered here or nearby in the last ' + days + ' days' : '') +
+        (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '')
+        : short.join('; ')));
+  }
   if (at.prospectivity) {
     rows.push(row('Prospectivity for ' + c.name.toLowerCase(), num(Math.round(s.prospectivity) + ' of 100'),
       Math.round(s.wMrds * 100) + '% mineral records (' + Math.round(s.mrds) + '), ' + Math.round(s.wStaking * 100) + '% recent staking (' + Math.round(s.staking) + '): ' +
@@ -725,7 +794,7 @@ async function start() {
   }
   if (!setup.commodities.some((c) => c.code === state.commodity)) state.commodity = setup.commodities[0]?.code ?? null;
   $('commodity').replaceChildren(...setup.commodities.map((c) => el('option', { value: c.code, selected: c.code === state.commodity }, c.name)));
-  for (const box of document.querySelectorAll('#layers input[data-group]')) box.checked = isOn(box.dataset.group);
+  for (const box of document.querySelectorAll('#panel input[data-group]')) box.checked = isOn(box.dataset.group);
   $('colour').value = state.colour;
   $('estate-states').textContent = setup.mineralStates.length === 0 ? 'Not loaded yet.' : 'Mapped for ' + setup.mineralStates.join(', ') + ', from zoom 8. Elsewhere it is not known.';
   drawDataNote();
@@ -756,6 +825,7 @@ async function start() {
     tileProblems = 0;
   });
   map.on('load', () => {
+    map.addImage('staked', hatch(), { pixelRatio: 2 });
     addLabels();
     for (const group of Object.keys(GROUPS)) applyVisibility(group);
     applyCommodity();
@@ -763,10 +833,26 @@ async function start() {
     drawCandidates();
     startOutline();
   });
-  map.on('zoomend', drawZoomNote);
-  map.on('click', (event) => (outlining() ? outline.click(event) : showPlace(event.lngLat.lng, event.lngLat.lat)));
+  let wasNear = null;
+  map.on('zoomend', () => {
+    drawZoomNote();
+    // The key of ground to stake is another one for townships than for sections.
+    const near = map.getZoom() >= 11;
+    if (near !== wasNear && state.colour === 'ground' && map.getLayer('township-staked')) applyScores();
+    wasNear = near;
+  });
+  map.on('click', (event) => {
+    if (outlining()) { outline.click(event); return; }
+    const { lng, lat } = event.lngLat;
+    // Zoomed out, a click on a coloured township goes to its sections.
+    if (inGround() && map.getZoom() < 11 && map.queryRenderedFeatures(event.point, { layers: ['township-ground-fill'] }).some((f) => f.properties['w_' + commodity().code] > 0)) {
+      map.easeTo({ center: [lng, lat], zoom: 11.5, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 600 });
+      return;
+    }
+    showPlace(lng, lat);
+  });
 
-  $('layers').addEventListener('change', (event) => {
+  $('panel').addEventListener('change', (event) => {
     const group = event.target.dataset.group;
     if (!group) return;
     state.layers[group] = event.target.checked;

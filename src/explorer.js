@@ -46,8 +46,15 @@ async function readSetup(db) {
         WHERE source_code = 'blm_claims_open' AND status IN ('ok', 'warning')`
     )
   ).rows[0].at;
+  const ground = (
+    await db.query('SELECT commodity_code AS code, sum(sections)::int AS sections, count(*)::int AS townships, sum(doubtful)::int AS doubtful FROM app.township_ground GROUP BY commodity_code')
+  ).rows;
   return {
     commodities: commodities.rows,
+    // What counts as ground to stake, and how much there is per commodity.
+    ground: { evidence: Number(await getSetting(db, 'ground_min_evidence')), open: Number(await getSetting(db, 'ground_min_open')), found: ground },
+    days: Number(await getSetting(db, 'activity_window_days')),
+    nearbyKm: Number(await getSetting(db, 'nearby_km')),
     states: covered,
     extent: extent.west === null ? null : [extent.west, extent.south, extent.east, extent.north],
     layers: layerList(),

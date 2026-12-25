@@ -117,6 +117,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .swatch.withdrawn { background: rgb(91 42 134 / .5); border-color: #5b2a86; }
 .swatch.metals { background: rgb(91 42 134 / .5); border: 1px dashed #5b2a86; }
 .swatch.metals.open { background: rgb(91 42 134 / .1); }
+.swatch.staked { background: repeating-linear-gradient(135deg, #0b4f9e 0 1.5px, #fff 1.5px 5px); }
 .ramp { width: 44px; border: 0; background: linear-gradient(90deg, #c6dbef 0 20%, #6baed6 20% 40%, #3182bd 40% 60%, #08519c 60% 80%, #08306b 80%); }
 #panel .note { font-size: 13.5px; margin-top: 14px; }
 #panel .note:empty { display: none; }

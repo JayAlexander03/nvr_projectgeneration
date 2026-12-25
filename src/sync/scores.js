@@ -23,6 +23,8 @@ const LAND_INPUTS = ['blm_claims_open', 'claims_on_grid', 'blm_withdrawals', 'us
 const PROSPECT_INPUTS = ['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_plss'];
 
 const say = (n) => Number(n).toLocaleString('en-US');
+// The counts of good sections per township rest on both scores, so whatever changes either calls this.
+const rebuildGround = (db) => db.query('SELECT app.rebuild_township_ground()');
 const markChanged = (db) => db.query('UPDATE app.score_state SET changed_at = clock_timestamp()');
 
 // A sync goes on when a source fails, so say when a score rests on an older copy.
@@ -187,6 +189,7 @@ async function syncAvailability(db, arcgis, { date = today(), onProgress = () =>
         warnings,
       };
       await db.query('ANALYZE app.cell_land');
+      await rebuildGround(db);
       await finish(merged);
       return merged;
     });
@@ -233,6 +236,7 @@ async function rebuildMrdsPart(db, codes = null) {
       ).rowCount;
     }
   }
+  await rebuildGround(db);
   return rows;
 }
 
@@ -276,6 +280,7 @@ async function rebuildStakingPart(db) {
     );
   }
   await db.query('DROP TABLE recent_point');
+  await rebuildGround(db);
 }
 
 async function syncProspectivity(db, arcgis, { date = today() } = {}) {

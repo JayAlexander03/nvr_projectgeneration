@@ -69,13 +69,19 @@
 
     <label for="colour">Colour the grid by</label>
     <select id="colour">
+      <option value="ground">Ground to stake</option>
       <option value="">Nothing</option>
       <option value="prospectivity">Prospectivity</option>
       <option value="availability">Availability</option>
       <option value="split">Private land over federal minerals</option>
       <option value="geochem">Geochemistry, by township</option>
     </select>
+    <p id="score-title" class="note" hidden></p>
     <ul class="key scores" id="score-key" hidden></ul>
+    <div id="staked-box" hidden>
+      <label class="layer"><input type="checkbox" data-group="staked" checked> Recent staking</label>
+      <ul class="key"><li><span class="swatch staked"></span><span id="staked-key"></span></li></ul>
+    </div>
     <p id="score-note" class="note" hidden></p>
 
     <fieldset id="layers">

@@ -60,7 +60,9 @@ async function readCellScores(db, level, id) {
     await db.query(
       `SELECT c.code, ${PROSPECTIVITY} AS prospectivity, coalesce(m.score, 0)::float8 AS mrds, coalesce(m.points, 0) AS points,
               coalesce(k.score, 0)::float8 AS staking, coalesce(k.claims, 0)::float8 AS claims,
-              c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking"
+              c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
+              ${level === 'section' ? `(SELECT jsonb_build_object('open', g.open, 'doubtful', g.doubtful, 'staked', g.staked) FROM app.section_ground g
+                WHERE g.section_id = $1 AND g.commodity_code = c.code)` : 'NULL::jsonb'} AS ground
          FROM app.commodity c ${scoreJoins(level, '$1')} ORDER BY c.priority, c.code`,
       [id]
     )

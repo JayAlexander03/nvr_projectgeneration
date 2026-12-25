@@ -89,6 +89,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/export.js` | A candidate as KML, GeoJSON or zipped Shapefile, written by hand, no library |
 | `src/sync/candidates.js` | Step `candidates`: judges every saved candidate again, marks cells in conflict and raises the alert |
 | `db/migrations/026_usfs_withdrawals.sql` to `029_geochemistry.sql`, `030_phase5_review.sql`, `031_forest_service_answers.sql` | Phase 5: the withdrawal kinds and their draft rules, the sources beside MRDS, mineral ownership, samples and township figures; 030 holds what the review changed, 031 the geologist's answers on the Forest Service rules |
+| `db/migrations/032_ground_to_stake.sql`, `033_ground_counts.sql` | Ground to stake: the view `app.section_ground`, the counts `app.township_ground` with `app.rebuild_township_ground()`, and the settings `ground_min_evidence` (60) and `ground_min_open` (50) |
 | `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
 | `src/sync/mines.js` | Steps `mines-*`: records of rare earths and fluorite from the USGS and nine states, and `markMineRepeats`, so that a mine counts once |
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
@@ -102,7 +103,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 251 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 252 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -703,7 +704,7 @@ probability of finding it is high. More commodities will be added, by price, mar
 government's list of critical minerals. The Commodities page becomes the tracker of prices and
 the place to add and remove the commodities followed.
 
-What the build lacks for this, measured the same day:
+What the build lacked for this, measured the same day, before step 1 below:
 
 - Prospectivity and availability are two separate colours of the grid; no view joins them. Sections with a mineral score of 60 or more that are also at least half likely open: gold 26,121, silver 19,589, copper 17,668, fluorite 2,267, rare earths 1,924.
 - The score mixes in recent staking of any commodity (40%). Sections that reach 40 with no mineral record of the commodity nearby: rare earths 2,859, fluorite 2,767, copper 1,138, gold 868, silver 843.
@@ -711,14 +712,33 @@ What the build lacks for this, measured the same day:
 - Commodities cannot be added or removed in the app. MRDS holds the names of most others already (lead 19,490 records, uranium 12,584, zinc 12,045, tungsten 4,885, antimony 1,961). Fixed in code: the elements read from the USGS samples (`src/sync/geochem.js`) and some texts of the Explorer. The newer state mine lists were read for rare earths and fluorite only.
 - No prices. Candidate sources: the yearly prices of the USGS Mineral Commodity Summaries (data release marked CC0), and the World Bank's monthly price file, whose licence is not confirmed.
 
-Nothing of this is built. It needs the owner's approval of a proposal first.
+The proposal, in steps, stopping after each for the owner to look:
+
+1. **Ground to stake** (owner: "Build step 1"). Built 26 December 2026, see below.
+2. 40-acre cells when zooming in. Needs the owner's yes first: it copies a township's cells from BLM once, on the first zoom-in, which widens the exception in CLAUDE.md.
+3. Adding and removing commodities, from the names already in the mineral records, with the government's 2025 list of 60 critical minerals marked, and potash, phosphate and coal marked "leased, not staked". Removing hides a commodity and keeps its candidates.
+4. Prices on the Commodities page. They never change the geology score.
+5. Better geology later: rock types, faults, more samples.
+
+**Step 1, Ground to stake.** The Explorer opens on it in every new browser tab; another colour is kept while the tab is open.
+
+- It colours sections with a mineral score of 60 or more that are at least 50% likely open, both rounded as shown. Below zoom 11 it colours townships by how many such sections they hold (1, 5, 10, 20), never by their own averages: evidence in one corner and open land in another is not good ground. A click on a coloured township zooms in to its sections.
+- Geology alone ranks it. Claims entered in the last 90 days there or nearby are a hatch over the colour, with its own tick box. Prospectivity, Falling open and Candidates still use the blended score.
+- Found: gold 27,064 sections in 3,037 townships, silver 20,309 in 2,459, copper 18,265 in 2,330, fluorite 2,349 in 322, rare earths 1,968 in 240. More than the figures above because rounding comes first.
+- Paler: ground open only if the commodity counts as a metal (16 sections for fluorite, 5 for rare earths).
+- Mineral ownership does not decide, but the report then says "Yes, not certain" where half or more of the section shows no federal minerals (242 sections for gold).
+- Limits: the evidence is known mines and prospects, so unexplored ground stays blank. Some unsurveyed townships, mostly in California, are one piece in the grid and are judged and counted as one section (18 for gold).
+- The counts are rebuilt by each sync of either score, by edits on the Commodities page and when `is_metal` or `metals_doubt` changes. After changing one of the two settings by hand, run `SELECT app.rebuild_township_ground();`.
+- Own tile layers `township-ground` and `section-ground` hold only the good ground: the opening map takes about 0.2 seconds a tile, against 1.5 with `township-scores`.
+- Reviewed independently; the confirmed findings are fixed (033 and the wording).
 
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
 - [x] The geologist answered the 7 questions on the Forest Service withdrawal rules: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
 - [ ] Ask a BLM state office in writing whether rare earths count as metalliferous on ground closed except to metals. The app counts such ground as open, with a warning.
-- [ ] The owner's approval of a proposal for the vision of the map and the Commodities page (section 10, last part).
+- [x] Step 1 of the vision, Ground to stake (section 10, last part).
+- [ ] The owner's look at Ground to stake, then steps 2 to 5 of the vision. Step 2 needs a yes to copying BLM's 40-acre cells when zooming in.
 - [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md).
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.

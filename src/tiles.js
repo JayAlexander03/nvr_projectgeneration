@@ -19,6 +19,14 @@ const scoreColumns = (level, id) => `
   (SELECT jsonb_build_object('s_metal', round(e.split_metal)::int, 's_nonmetal', round(e.split_nonmetal)::int)
      FROM app.cell_minerals e WHERE e.grid_level = '${level}' AND e.cell_id = ${id}) AS minerals`;
 
+// Ground to stake: w_au ... is the evidence of a section, or the number of good sections in a township;
+// x_au ... marks what is open only if the commodity counts as a metal, k_au ... recent staking here or nearby.
+const groundColumns = (from, value, doubtful, staked) => `
+  (SELECT jsonb_object_agg('w_' || w.commodity_code, ${value})
+          || coalesce(jsonb_object_agg('x_' || w.commodity_code, true) FILTER (WHERE ${doubtful}), '{}')
+          || coalesce(jsonb_object_agg('k_' || w.commodity_code, true) FILTER (WHERE ${staked}), '{}')
+     FROM ${from}) AS ground`;
+
 // Each layer: the zoom levels it is served at, and SQL giving its rows for one
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and
 // `shape(x)` cuts the stored shape `x` to the tile. Below `detailFrom`, shapes
@@ -100,6 +108,21 @@ const LAYERS = {
     sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.section_id, ${scoreColumns('section', 's.section_id')}
                        FROM land.section s LEFT JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = s.section_id, tile
                       WHERE s.geom && tile.box`,
+  },
+  // Only the cells that hold ground to stake, so that the map opens quickly.
+  'township-ground': {
+    minzoom: 3, maxzoom: 10, detailFrom: 11,
+    sql: (shape) => `SELECT * FROM (
+                       SELECT ${shape('t.geom')} AS geom, t.plss_id,
+                              ${groundColumns('app.township_ground w WHERE w.plss_id = t.plss_id', 'w.sections', 'w.doubtful * 2 >= w.sections', 'w.staked > 0')}
+                         FROM land.township t, tile WHERE t.geom && tile.box AND EXISTS (SELECT 1 FROM app.township_ground w WHERE w.plss_id = t.plss_id)) x`,
+  },
+  'section-ground': {
+    minzoom: 11, detailFrom: 11,
+    sql: (shape) => `SELECT * FROM (
+                       SELECT ${shape('s.geom')} AS geom, s.section_id,
+                              ${groundColumns('app.section_ground w WHERE w.section_id = s.section_id', 'w.evidence', 'w.doubtful', 'w.staked')}
+                         FROM land.section s, tile WHERE s.geom && tile.box) x WHERE x.ground IS NOT NULL`,
   },
   // Mineral records, with an attribute c_au, c_ag ... for each commodity it counts for, and n_ree ... where it is only shown.
   mrds: {

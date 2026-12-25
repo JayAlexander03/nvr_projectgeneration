@@ -84,9 +84,19 @@ test.beforeEach(async () => {
   await finishSync();
 });
 
+// Section 1 becomes ground to stake for fluorite, if fluorite counts as a metal.
+async function goodGround() {
+  await pool.query("INSERT INTO app.cell_mrds (grid_level, cell_id, commodity_code, points, score) VALUES ('section', 'NV210260N0480E0SN010', 'f', 9, 75)");
+  await pool.query(`INSERT INTO app.cell_land (grid_level, cell_id, avail_metal, avail_nonmetal, open_share, private_share, designation_share, withdrawn_share, withdrawn_nonmetal_share, claimed_share)
+    VALUES ('section', 'NV210260N0480E0SN010', 90, 0, 90, 10, 0, 0, 100, 0)`);
+  await pool.query('SELECT app.rebuild_township_ground()');
+}
+const noGround = () => pool.query('TRUNCATE app.cell_mrds, app.cell_land, app.township_ground');
+
 test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_ut', 'UT', 'X', 'hardrock', ${box(-117, 39, 0.01)})`);
   await pool.query("INSERT INTO geo.sample (sample_key, medium, cu, cu_rank, geom) VALUES ('t', 'soil', 40, 80, ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
+  await goodGround();
   for (const [name, layer] of Object.entries(LAYERS)) {
     const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));
     const [, x, y] = tileAt(-116.997, 39.003, z);
@@ -97,6 +107,7 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
     assert.ok(tile.includes(Buffer.from(name)), name + ' names its layer');
   }
   await pool.query('TRUNCATE land.mineral_estate, geo.sample');
+  await noGround();
   const [z, x, y] = tileAt(-116.997, 39.003, 12);
   const claims = Buffer.from(await (await fetch(`${base}/tiles/claims/${z}/${x}/${y}.pbf`)).arrayBuffer());
   assert.ok(claims.includes(Buffer.from('GOLD BAR 1')));
@@ -200,6 +211,18 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
   assert.deepEqual(place.geochem.samples.au.nearest.map((x) => [x.id, x.rank]), [['a', 91]]);
   assert.deepEqual(place.geochem.samples.f.nearest[0].values, [{ element: 'f', ppm: 1200, more: true }]);
   const tile = async (name, z) => { const [, x, y] = tileAt(-116.997, 39.003, z); return Buffer.from(await (await fetch(`${base}/tiles/${name}/${z}/${x}/${y}.pbf?v=${version}`)).arrayBuffer()); };
+  // Ground to stake: only where there is some, with its marks.
+  await goodGround();
+  for (const [layer, z] of [['township-ground', 10], ['section-ground', 12]]) {
+    const t = await tile(layer, z);
+    assert.ok(t.includes('w_f') && t.includes('x_f') && !t.includes('w_au') && !t.includes('k_f'), layer);
+  }
+  assert.deepEqual((await readSetup(pool)).ground, { evidence: 60, open: 50, found: [{ code: 'f', sections: 1, townships: 1, doubtful: 1 }] });
+  await noGround();
+  await finishSync();
+  const [z, x, y] = tileAt(-116.997, 39.003, 12);
+  const empty = await fetch(`${base}/tiles/section-ground/${z}/${x}/${y}.pbf?v=${(await readSetup(pool)).version}`);
+  assert.equal(empty.status, 204, 'nothing where there is none');
   const townships = await tile('township-scores', 10);
   assert.ok(townships.includes('g_au') && !townships.includes('g_cu'), 'too few samples is not a figure');
   assert.ok((await tile('section-scores', 12)).includes('s_metal'));

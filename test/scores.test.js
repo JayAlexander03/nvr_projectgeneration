@@ -251,6 +251,65 @@ test('prospectivity needs the mineral records, and says when an input failed', a
   assert.match(run.message, /failed; this uses the copy before it/);
 });
 
+test('ground to stake is strong evidence on ground likely open, and staking is only marked', async () => {
+  for (const i of [1, 2, 3]) await mineral('1000000' + i, -116.985, 39.005, ['Gold', 'Fluorine-Fluorite']);
+  await syncAvailability(db);
+  await syncProspectivity(db);
+  const good = () => rows('SELECT section_id, commodity_code AS code, evidence, open, doubtful, staked FROM app.section_ground ORDER BY 1, 2');
+  const townships = () => rows('SELECT commodity_code AS code, sections, doubtful, staked FROM app.township_ground ORDER BY 1');
+  assert.deepEqual(await good(), [
+    { section_id: S2, code: 'au', evidence: 100, open: 100, doubtful: false, staked: false },
+    { section_id: S2, code: 'f', evidence: 100, open: 100, doubtful: false, staked: false },
+  ], 'section 1 has the evidence and is open for an eighth only');
+  assert.deepEqual(await townships(), [{ code: 'au', sections: 1, doubtful: 0, staked: 0 }, { code: 'f', sections: 1, doubtful: 0, staked: 0 }]);
+
+  // Section 2 closed except to metals: certain for gold, in doubt for fluorite. And a claim entered lately in section 1.
+  await db.query(`UPDATE land.withdrawal SET geom = ${box(-117, 39, 0.02)} WHERE case_number = 'W2'`);
+  await claim('NEW', box(-117, 39, 0.005), { days: 5 });
+  await syncAvailability(db);
+  await syncProspectivity(db);
+  assert.deepEqual((await good()).map((g) => [g.code, g.doubtful, g.staked]), [['au', false, true], ['f', true, true]]);
+  assert.deepEqual(await townships(), [{ code: 'au', sections: 1, doubtful: 0, staked: 1 }, { code: 'f', sections: 1, doubtful: 1, staked: 1 }]);
+  const place = (await send('/api/explorer/place?lon=-116.985&lat=39.005')).data;
+  assert.deepEqual(place.scores.commodities.map((c) => [c.code, c.ground]).filter(([, g]) => g),
+    [['au', { open: 100, staked: true, doubtful: false }], ['f', { open: 100, staked: true, doubtful: true }]]);
+
+  // Ground the grid holds twice counts once; a section of a township the grid does not hold counts where it lies.
+  await db.query("INSERT INTO land.section (section_id, plss_id, state, label, division_type, is_surveyed, geom) SELECT 'TWICE', 'NOT-HELD', state, label, 'UP', is_surveyed, geom FROM land.section WHERE section_id = $1", [S2]);
+  for (const table of ['cell_mrds', 'cell_land', 'cell_staking']) {
+    await db.query(`INSERT INTO app.${table} SELECT (jsonb_populate_record(c, '{"cell_id": "TWICE"}')).* FROM app.${table} c WHERE grid_level = 'section' AND cell_id = $1`, [S2]);
+  }
+  const once = await townships();
+  await db.query('SELECT app.rebuild_township_ground()');
+  assert.equal((await good()).length, 4);
+  assert.deepEqual(await townships(), once);
+  // Two rebuilds at once wait for each other.
+  const other = await pool.connect();
+  try {
+    await other.query('BEGIN');
+    await other.query('SELECT app.rebuild_township_ground()');
+    const second = db.query('SELECT app.rebuild_township_ground()');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await other.query('COMMIT');
+    await second;
+  } finally { other.release(); }
+  assert.deepEqual(await townships(), once);
+
+  // The counts follow the decision on metals, and an edit of the names, without a sync.
+  const doubt = (await rows("SELECT metals_doubt FROM app.commodity WHERE code = 'f'"))[0].metals_doubt;
+  try {
+    const before = (await rows('SELECT changed_at FROM app.score_state'))[0].changed_at;
+    await db.query("UPDATE app.commodity SET is_metal = false, metals_doubt = NULL WHERE code = 'f'");
+    assert.deepEqual((await townships()).map((t) => t.code), ['au']);
+    assert.ok((await rows('SELECT changed_at FROM app.score_state'))[0].changed_at > before, 'the map is told');
+  } finally {
+    await db.query("UPDATE app.commodity SET is_metal = true, metals_doubt = $1 WHERE code = 'f'", [doubt]);
+  }
+  assert.deepEqual((await townships()).map((t) => t.code), ['au', 'f']);
+  assert.equal((await send('/api/commodities/au', 'PUT', { mrdsPercent: 60, mrdsFull: 1000, aliases: ['Gold'] })).status, 200);
+  assert.deepEqual((await townships()).map((t) => t.code), ['f']);
+});
+
 // Stands in for the USGS service.
 const usgs = (points, commodities, { lost = 0 } = {}) => {
   const of = (url) => (/points/.test(url) ? points : commodities);

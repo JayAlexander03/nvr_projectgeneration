@@ -133,7 +133,8 @@ function draw() {
   $('how-prospect').textContent = 'Prospectivity, 0 to 100, blends two parts: mineral records of the commodity, and claims BLM entered in the last ' + d.days +
     ' days, both in the township or section or within ' + d.nearbyKm + ' km of its edge. A claim counts ' + d.tiers.large + ' for a large tracked company, ' +
     d.tiers.tracked + ' for another tracked company, ' + d.tiers.untracked + ' for an untracked claimant and ' + d.tiers.private +
-    ' for private individuals; ' + d.stakingFull + ' or more nearby gives the full staking part. Claims name no commodity, so that part is the same for all.';
+    ' for private individuals; ' + d.stakingFull + ' or more nearby gives the full staking part. Claims name no commodity, so that part is the same for all. ' +
+    'Ground to stake on the Explorer goes by the mineral records alone, so the shares set below do not change it.';
   $('how-available').textContent = 'Availability, 0 to 100, is the share of the ground that is BLM or Forest Service land and under no closing designation, withdrawal or open claim. ' +
     'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and for rare earths and fluorite also the newer USGS and state records. ' +
     'Records that are shown but do not count, such as the placers of Idaho\'s own list and fluorine in phosphate rock, are left out of the numbers below.';
