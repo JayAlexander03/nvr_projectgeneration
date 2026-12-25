@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Falling open</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="map-page">
+<header class="bar">
+  <span class="brand">NV Resources</span>
+  <nav aria-label="Pages">
+    <a href="/explorer.html">Explorer</a>
+    <a href="/activity.html">Activity</a>
+    <a href="/falling-open.html" aria-current="page">Falling open</a>
+    <a href="/companies.html">Companies</a>
+    <a href="/data-health.html">Data health</a>
+  </nav>
+</header>
+
+<main class="explorer activity">
+  <aside id="panel" aria-label="What the map counts">
+    <h1>Falling open</h1>
+    <p id="summary" role="status">Reading the claims.</p>
+
+    <form id="filters" autocomplete="off">
+      <fieldset>
+        <legend>List</legend>
+        <label class="layer"><input type="radio" name="list" value="closed" checked> Closed by BLM</label>
+        <label class="layer"><input type="radio" name="list" value="overdue"> Payment overdue, may lapse</label>
+      </fieldset>
+
+      <div id="closed-box">
+        <fieldset>
+          <legend>Closed about</legend>
+          <label class="layer"><input type="radio" name="when" value="recent" checked> <span id="when-recent">The last 90 days</span></label>
+          <label class="layer"><input type="radio" name="when" value="alt"> <span id="when-alt">The last 12 months</span></label>
+          <label class="layer"><input type="radio" name="when" value="all"> <span id="when-all">All that is stored</span></label>
+        </fieldset>
+        <div id="month-bars" aria-hidden="true"></div>
+        <label class="layer"><input type="checkbox" id="ground"> Only ground no open claim covers now</label>
+        <p class="note">BLM publishes no closing date and no reason. The date used is the day BLM last changed the record, which arrives in large batches, so it is approximate. <span id="closed-note"></span></p>
+      </div>
+
+      <div id="overdue-box" hidden>
+        <label for="tier">Lead holder's tier</label>
+        <select id="tier">
+          <option value="">Any</option>
+          <option value="large">Large tracked company</option>
+          <option value="tracked">Tracked company</option>
+          <option value="untracked">Untracked</option>
+          <option value="private">Private Individuals</option>
+        </select>
+        <p class="note">Open claims whose maintenance fee date, as the state listing gives it, has passed. BLM has not closed them, and a listing can be weeks behind a payment, so these may lapse, not will. <span id="overdue-note"></span></p>
+      </div>
+
+      <label for="type">Claim type</label>
+      <select id="type"><option value="">Any</option></select>
+
+      <label for="state">State</label>
+      <select id="state"><option value="">All the app covers</option></select>
+    </form>
+
+    <h2 class="small" id="key-title">Closed claims per township</h2>
+    <ul class="key">
+      <li><span class="swatch heat1"></span>1 to 4</li>
+      <li><span class="swatch heat2"></span>5 to 19</li>
+      <li><span class="swatch heat3"></span>20 to 49</li>
+      <li><span class="swatch heat4"></span>50 to 199</li>
+      <li><span class="swatch heat5"></span>200 and more</li>
+    </ul>
+
+    <h2 class="small">Townships with the most</h2>
+    <ol id="hotspots"></ol>
+    <p id="mix" class="note"></p>
+    <p class="note">This page looks at claims only. Whether the land itself is open to location (withdrawals, wilderness, surface manager) is shown in the Explorer.</p>
+  </aside>
+
+  <div id="map-wrap">
+    <div id="map" role="application" aria-label="Map of closed or overdue claims per township" tabindex="-1"></div>
+    <p id="map-problem" role="alert" hidden></p>
+  </div>
+
+  <section id="report" aria-labelledby="report-title" hidden>
+    <div class="report-head">
+      <h2 id="report-title" tabindex="-1"></h2>
+      <button id="report-close" class="plain" type="button" aria-label="Close the township report">Close</button>
+    </div>
+    <div id="report-body"></div>
+  </section>
+</main>
+<script type="module" src="/falling-open.js"></script>
+</body>
+</html>

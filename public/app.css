@@ -231,3 +231,9 @@ textarea { padding: 8px 10px; resize: vertical; }
 #hotspots button span:first-of-type { flex: 1; }
 #panel[aria-busy] #summary { opacity: .6; }
 @media (max-width: 600px) { #report-close { width: auto; } }
+
+/* -------------------------------------------------------- Falling open */
+
+#month-bars { display: flex; align-items: flex-end; gap: 2px; height: 44px; margin: 8px 0; }
+#month-bars span { flex: 1; background: var(--contour); opacity: .8; }
+#month-bars[hidden] { display: none; }

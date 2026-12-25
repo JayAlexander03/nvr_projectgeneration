@@ -25,6 +25,15 @@ const LAYERS = {
                        FROM claims.township_claims n JOIN land.township t USING (plss_id), tile
                       WHERE t.geom && tile.box`,
   },
+  // Every township that holds an open or a closed claim, for the Falling open map.
+  'claim-townships': {
+    minzoom: 3, maxzoom: 9, detailFrom: 10,
+    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${townshipName('t.label')} AS label
+                       FROM land.township t, tile
+                      WHERE t.geom && tile.box
+                        AND (EXISTS (SELECT 1 FROM claims.township_claims n WHERE n.plss_id = t.plss_id)
+                          OR EXISTS (SELECT 1 FROM claims.township_closed k WHERE k.plss_id = t.plss_id))`,
+  },
   claims: {
     minzoom: 10, detailFrom: 10,
     sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.serial_number, c.claim_name, c.claim_type

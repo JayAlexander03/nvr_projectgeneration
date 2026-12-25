@@ -1,0 +1,222 @@
+// The Falling open page: ground that has lost its claim, or may soon.
+//
+// Two lists, kept apart:
+//   closed  - claims BLM has closed (claims.closed_claim). BLM gives no closing
+//             date, so the day it last changed the record stands in for it.
+//             Each is measured against the open claims: ground no open claim
+//             covers now is likely open, as far as claims go.
+//   overdue - open claims whose maintenance fee date, as the state listing
+//             gives it, has passed. BLM has not closed them; they may lapse.
+// Only the states the app covers are shown. Land status (withdrawals, surface
+// manager) is not checked here.
+'use strict';
+
+const { getSetting } = require('./sync/run');
+const { townshipName } = require('./tiles');
+const { TIERS, TYPES } = require('./activity');
+
+const TODAY = "(now() AT TIME ZONE 'UTC')::date";
+const LISTS = ['closed', 'overdue'];
+// Share of a closed claim's shape under open claims: below the first it counts
+// as uncovered, from the second as covered again.
+const OPEN_BELOW = 0.1;
+const CLAIMED_FROM = 0.9;
+const GROUND = `CASE WHEN k.open_share IS NULL THEN 'unknown' WHEN k.open_share < ${OPEN_BELOW} THEN 'open'
+                     WHEN k.open_share < ${CLAIMED_FROM} THEN 'partly' ELSE 'claimed' END`;
+
+const refuse = (message) => Object.assign(new Error(message), { status: 400 });
+
+async function context(db) {
+  const days = Number(await getSetting(db, 'activity_window_days'));
+  const altDays = Number(await getSetting(db, 'activity_window_alt_days'));
+  const states = (await getSetting(db, 'states')).split(',').map((s) => s.trim());
+  const today = (await db.query(`SELECT to_char(${TODAY}, 'YYYY-MM-DD') AS today`)).rows[0].today;
+  return { days, altDays, states, today };
+}
+
+// The filters of a request, checked. `query` is Express's req.query.
+function readFilters(query, { days, altDays, states }) {
+  const one = (name) => (typeof query[name] === 'string' && query[name] !== '' ? query[name] : null);
+  const f = { list: one('list') ?? 'closed', days, type: one('type'), state: one('state'), tier: one('tier'), ground: one('ground') };
+  if (!LISTS.includes(f.list)) throw refuse('That is not a list the page offers.');
+  const when = one('when') ?? 'recent';
+  if (when === 'alt') f.days = altDays;
+  else if (when === 'all') f.days = null;
+  else if (when !== 'recent') throw refuse('That is not a period the page offers.');
+  if (f.type !== null && !TYPES.includes(f.type)) throw refuse('That is not a claim type.');
+  if (f.state !== null && !states.includes(f.state)) throw refuse('That is not a state the app covers.');
+  if (f.tier !== null && !TIERS.includes(f.tier)) throw refuse('That is not a tier.');
+  if (f.ground !== null && f.ground !== 'open') throw refuse('That is not a choice the page offers.');
+  // Each list has its own choices; the others are ignored, not refused, so a switch of list keeps the address valid.
+  if (f.list === 'closed') f.tier = null;
+  else Object.assign(f, { days: null, ground: null });
+  f.when = f.list === 'overdue' ? null : f.days === null ? 'all' : f.days === days ? 'recent' : 'alt';
+  return f;
+}
+
+// FROM, WHERE and parameters for one list. Closed claims are `k`; overdue
+// claims are `c` with owner row `o`. Both give `plss_id`.
+function source(f, ctx) {
+  const params = [ctx.states];
+  const add = (value) => '$' + params.push(value);
+  if (f.list === 'closed') {
+    const where = [
+      'k.geo_state = ANY ($1)',
+      // A claim back in the open layer is not closed, whatever was stored.
+      'NOT EXISTS (SELECT 1 FROM claims.claim c WHERE c.serial_number = k.serial_number AND c.is_open)',
+    ];
+    if (f.days !== null) where.push(`k.closed_about >= ${TODAY} - ${add(f.days)}::int`);
+    if (f.type) where.push(`k.claim_type = ${add(f.type)}`);
+    if (f.state) where.push(`k.geo_state = ${add(f.state)}`);
+    if (f.ground === 'open') where.push(`k.open_share < ${OPEN_BELOW}`);
+    return { from: 'claims.closed_claim k', where: where.join(' AND '), params, plss: 'k.plss_id', state: 'k.geo_state', type: 'k.claim_type' };
+  }
+  const where = ['c.is_open', 'c.geo_state = ANY ($1)', `o.next_payment_due < ${TODAY}`];
+  if (f.type) where.push(`c.claim_type = ${add(f.type)}`);
+  if (f.state) where.push(`c.geo_state = ${add(f.state)}`);
+  if (f.tier === 'none') where.push('o.tier IS NULL');
+  else if (f.tier) where.push(`o.tier = ${add(f.tier)}`);
+  return {
+    from: `claims.claim c JOIN claims.claim_owner o USING (serial_number)
+           LEFT JOIN claims.claim_township t USING (serial_number)`,
+    where: where.join(' AND '), params, plss: 't.plss_id', state: 'c.geo_state', type: 'c.claim_type',
+  };
+}
+
+async function readFallingOpen(db, query) {
+  const ctx = await context(db);
+  const f = readFilters(query, ctx);
+  const s = source(f, ctx);
+  const closed = f.list === 'closed';
+  const found = (
+    await db.query(
+      `WITH base AS MATERIALIZED (
+         SELECT ${s.plss} AS plss_id, ${s.state} AS state, ${s.type} AS claim_type,
+                ${closed ? `${GROUND} AS ground, to_char(k.closed_about, 'YYYY-MM') AS bucket, NULL::text AS tier`
+                         : `NULL::text AS ground, to_char(o.next_payment_due, 'YYYY-MM-DD') AS bucket, o.tier`}
+           FROM ${s.from} WHERE ${s.where}
+       ), per AS (
+         SELECT plss_id, count(*)::int AS n FROM base WHERE plss_id IS NOT NULL GROUP BY plss_id
+       )
+       SELECT (SELECT count(*)::int FROM base) AS total,
+              (SELECT count(*)::int FROM base WHERE plss_id IS NULL) AS unmapped,
+              (SELECT coalesce(json_agg(json_build_array(plss_id, n)), '[]') FROM per) AS townships,
+              (SELECT coalesce(json_agg(x ORDER BY x.n DESC, x.plss_id), '[]')
+                 FROM (SELECT per.plss_id, per.n, ${townshipName('w.label')} AS label, w.state,
+                              round(ST_X(ST_PointOnSurface(w.geom))::numeric, 4)::float8 AS lon,
+                              round(ST_Y(ST_PointOnSurface(w.geom))::numeric, 4)::float8 AS lat
+                         FROM (SELECT * FROM per ORDER BY n DESC, plss_id LIMIT 20) per
+                         JOIN land.township w USING (plss_id)) x) AS top,
+              (SELECT coalesce(json_agg(x ORDER BY x.n DESC, x.state), '[]')
+                 FROM (SELECT state, count(*)::int AS n FROM base GROUP BY state) x) AS states,
+              (SELECT coalesce(json_object_agg(coalesce(claim_type, 'not known'), n), '{}')
+                 FROM (SELECT claim_type, count(*)::int AS n FROM base GROUP BY claim_type) x) AS types,
+              (SELECT coalesce(json_object_agg(ground, n), '{}')
+                 FROM (SELECT ground, count(*)::int AS n FROM base WHERE ground IS NOT NULL GROUP BY ground) x) AS ground,
+              (SELECT coalesce(json_object_agg(coalesce(tier, 'none'), n), '{}')
+                 FROM (SELECT tier, count(*)::int AS n FROM base GROUP BY tier) x) AS tiers,
+              (SELECT coalesce(json_agg(json_build_array(bucket, n) ORDER BY ${closed ? 'bucket' : 'n DESC, bucket DESC'}), '[]')
+                 FROM (SELECT bucket, count(*)::int AS n FROM base GROUP BY bucket) x) AS buckets`,
+      s.params
+    )
+  ).rows[0];
+  if (closed) delete found.tiers; else delete found.ground;
+  return {
+    list: f.list, when: f.when, days: f.days, today: ctx.today,
+    since: f.days === null ? null : new Date(Date.parse(ctx.today) - f.days * 86400000).toISOString().slice(0, 10),
+    ...found,
+  };
+}
+
+// The last holder a listing named for a claim, current or not.
+const LAST_HOLDER = (serial) => `LEFT JOIN LATERAL (
+    SELECT a.is_masked, coalesce(co.name, a.name_norm) AS name
+      FROM claims.claim_holder h JOIN claims.claimant a ON a.id = h.claimant_id
+      LEFT JOIN claims.company co ON co.id = a.company_id
+     WHERE h.serial_number = ${serial} AND h.basis = 'source'
+     ORDER BY h.last_seen DESC, h.is_current DESC, a.is_masked, name LIMIT 1) holder ON true`;
+
+// One township under the same filters: the claims, latest first.
+async function readFallingTownship(db, plssId, query) {
+  const ctx = await context(db);
+  const f = readFilters(query, ctx);
+  const township = (
+    await db.query(
+      `SELECT plss_id, ${townshipName('label')} AS label, state,
+              round(ST_X(ST_PointOnSurface(geom))::numeric, 4)::float8 AS lon,
+              round(ST_Y(ST_PointOnSurface(geom))::numeric, 4)::float8 AS lat,
+              coalesce((SELECT open_claims FROM claims.township_claims n WHERE n.plss_id = w.plss_id), 0) AS "openClaims"
+         FROM land.township w WHERE plss_id = $1`,
+      [plssId]
+    )
+  ).rows[0];
+  if (!township) return null;
+  const s = source(f, ctx);
+  const here = `${s.where} AND ${s.plss} = $${s.params.length + 1}`;
+  const args = [...s.params, plssId];
+  const masked = await getSetting(db, 'masked_claimant_label');
+  const label = '$' + (args.length + 1);
+  const claims = f.list === 'closed'
+    ? await db.query(
+      `SELECT k.serial_number AS serial, k.claim_name AS name, k.claim_type AS type, k.acres::float8 AS acres,
+              to_char(k.closed_about, 'YYYY-MM-DD') AS closed, k.closed_basis AS basis, ${GROUND} AS ground,
+              CASE WHEN holder.is_masked THEN ${label} ELSE holder.name END AS holder
+         FROM ${s.from} ${LAST_HOLDER('k.serial_number')}
+        WHERE ${here} ORDER BY k.closed_about DESC, k.serial_number DESC LIMIT 50`,
+      [...args, masked]
+    )
+    : await db.query(
+      `SELECT c.serial_number AS serial, c.claim_name AS name, c.claim_type AS type,
+              to_char(o.next_payment_due, 'YYYY-MM-DD') AS due, to_char(o.location_date, 'YYYY-MM-DD') AS located,
+              o.tier, o.is_inferred AS inferred,
+              CASE WHEN a.is_masked THEN ${label} ELSE coalesce(co.name, a.name_norm) END AS holder
+         FROM ${s.from}
+         LEFT JOIN claims.claimant a ON a.id = o.claimant_id
+         LEFT JOIN claims.company co ON co.id = o.company_id
+        WHERE ${here} ORDER BY o.next_payment_due, c.serial_number LIMIT 50`,
+      [...args, masked]
+    );
+  const totals = (
+    await db.query(
+      `SELECT count(*)::int AS total${f.list === 'closed' ? `, count(*) FILTER (WHERE k.open_share < ${OPEN_BELOW})::int AS uncovered` : ''}
+         FROM ${s.from} WHERE ${here}`,
+      args
+    )
+  ).rows[0];
+  return { township, ...totals, claims: claims.rows };
+}
+
+// What the page needs before its first question.
+async function readFallingSetup(db) {
+  const ctx = await context(db);
+  const extent = (
+    await db.query(
+      `SELECT ST_XMin(e) AS west, ST_YMin(e) AS south, ST_XMax(e) AS east, ST_YMax(e) AS north
+         FROM (SELECT ST_Extent(geom) AS e FROM land.state WHERE code = ANY ($1)) AS x`,
+      [ctx.states]
+    )
+  ).rows[0];
+  const stored = (
+    await db.query(
+      `SELECT count(*)::int AS closed, to_char(min(closed_about), 'YYYY-MM-DD') AS "closedFrom",
+              count(*) FILTER (WHERE NOT (geo_state = ANY ($1)) OR geo_state IS NULL)::int AS elsewhere
+         FROM claims.closed_claim`,
+      [ctx.states]
+    )
+  ).rows[0];
+  // The day the closed list and the listings were last copied.
+  const synced = (
+    await db.query(
+      `SELECT to_char(max(finished_at) FILTER (WHERE source_code = 'blm_claims_closed') AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS closed,
+              to_char(max(finished_at) FILTER (WHERE source_code LIKE 'claims\\_%' AND source_code NOT IN ('claims_inferred', 'claims_on_grid', 'claims_historic'))
+                      AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS listings
+         FROM meta.sync_run WHERE status IN ('ok', 'warning')`
+    )
+  ).rows[0];
+  return {
+    days: ctx.days, altDays: ctx.altDays, types: TYPES, states: ctx.states, stored, synced,
+    extent: extent.west === null ? null : [extent.west, extent.south, extent.east, extent.north],
+  };
+}
+
+module.exports = { readFallingOpen, readFallingTownship, readFallingSetup, readFilters, OPEN_BELOW, CLAIMED_FROM };

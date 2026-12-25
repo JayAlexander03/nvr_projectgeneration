@@ -9,6 +9,7 @@ const { readSetup, readPlace, readClaim, findClaims } = require('./explorer');
 const { createTiles } = require('./tiles');
 const { createCompanies } = require('./companies/companies');
 const { readActivity, readTownship, readActivitySetup } = require('./activity');
+const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./falling-open');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -86,6 +87,23 @@ function createApp({ db, sync, tileDb = db }) {
 
   app.get('/api/activity/township/:plss', async (req, res) => {
     const found = /^[A-Z0-9]{5,40}$/.test(req.params.plss) ? await readTownship(db, req.params.plss, req.query) : null;
+    if (!found) return res.status(404).json({ error: 'No township with that number.' });
+    res.set('cache-control', 'no-store').json(found);
+  });
+
+  // --------------------------------------------------------- Falling open
+
+  app.get('/api/falling-open/setup', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readFallingSetup(db));
+  });
+
+  // Closed or overdue claims per township: ?list=closed|overdue&when=recent|alt|all&type=&state=&ground=open&tier=
+  app.get('/api/falling-open', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readFallingOpen(db, req.query));
+  });
+
+  app.get('/api/falling-open/township/:plss', async (req, res) => {
+    const found = /^[A-Z0-9]{5,40}$/.test(req.params.plss) ? await readFallingTownship(db, req.params.plss, req.query) : null;
     if (!found) return res.status(404).json({ error: 'No township with that number.' });
     res.set('cache-control', 'no-store').json(found);
   });

@@ -10,6 +10,7 @@ const { syncGrid } = require('./grid');
 const { syncSurface, syncDesignation } = require('./land-status');
 const { syncWithdrawals } = require('./withdrawals');
 const { syncClaimsOnGrid } = require('./claims-on-grid');
+const { syncClosedClaims } = require('./closed-claims');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue. `after` names the steps a derived step
@@ -37,6 +38,8 @@ const STEPS = {
   grid: { source: 'blm_plss', once: true, run: syncGrid },
   // Reads only what the claims, names and grid steps stored, so it comes last.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
+  // After the open claims and the grid: it measures each closed claim against both.
+  'closed-claims': { source: 'blm_claims_closed', run: syncClosedClaims },
 };
 
 // The steps a plain sync runs. Data loaded once is skipped, unless it is

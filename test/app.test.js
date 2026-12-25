@@ -63,8 +63,10 @@ test('an empty database reports nothing loaded and everything due', async () => 
 
 test('claims are placed on the grid after everything they are placed from', async () => {
   const order = await stepsToRun(pool);
-  assert.equal(order.at(-1), 'claims-on-grid');
-  assert.ok(order.includes('grid'));
+  const at = order.indexOf('claims-on-grid');
+  for (const input of ['grid', 'claims', 'names-nv', 'inferred-owners']) assert.ok(order.indexOf(input) < at && order.includes(input), input);
+  // Closed claims are measured against the open claims and the grid.
+  assert.ok(['claims', 'grid'].every((input) => order.indexOf(input) < order.indexOf('closed-claims')));
 });
 
 test('inferred owners run after the claims and every listing', async () => {
