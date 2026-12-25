@@ -24,7 +24,7 @@ export const cellLayers = [
   { id: 'cells-line', type: 'line', source: 'cells', paint: { 'line-color': '#1c2018', 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.3, 14, 1] } },
 ];
 
-export function createOutline({ map, el, ask, send, commodity, setCommodity, onMode, onSaved }) {
+export function createOutline({ map, el, ask, send, commodity, setCommodity, refusal, onMode, onSaved }) {
   const $ = (id) => document.getElementById(id);
   const count = (n) => new Intl.NumberFormat('en-US').format(n);
   const plural = (n, one, many = one + 's') => count(n) + ' ' + (n === 1 ? one : many);
@@ -42,6 +42,8 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
   const stateOf = (c) => (commodity().is_metal ? c.metal : c.nonMetal);
   const sectionName = (c) => { const s = c.sectionRow; if (!s) return 'the township, which has no sections'; return /^\d+$/.test(s.label || '') ? 'section ' + Number(s.label) : 'section ' + (s.label || c.section.slice(-3)); };
   const say = (text, bad = false) => { $('outline-say').textContent = text; $('outline-say').className = 'said' + (bad ? ' bad' : ''); };
+  // Why the commodity on show cannot be outlined, or ''. A saved candidate may keep its own.
+  const refused = () => (editing?.commodity === commodity().code ? '' : refusal());
   const list = () => [...picked].map((id) => cells.get(id));
   const stuck = () => list().filter((c) => !PICKABLE.includes(stateOf(c)));
 
@@ -65,11 +67,12 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
     const acres = chosen.reduce((sum, x) => sum + x.acres, 0);
     const mean = (value) => chosen.reduce((sum, x) => sum + x.acres * value(x), 0) / acres;
     $('outline-title').textContent = (editing ? 'Change ' + editing.name : 'New candidate') + ', ' + c.name.toLowerCase();
-    if (chosen.length === 0) $('outline-sum').textContent = 'No cell picked yet.';
+    if (refused()) $('outline-sum').textContent = refused() + ' Pick another commodity to go on.';
+    else if (chosen.length === 0) $('outline-sum').textContent = 'No cell picked yet.';
     else {
       const open = Math.round(100 * mean((x) => (c.is_metal ? x.availMetal : x.availNonMetal)));
       const scored = chosen.every((x) => x.sectionRow?.scores);
-      const notes = [];
+      const notes = c.holding_note ? [c.holding_note] : [];
       if (chosen.some((x) => x.private >= 0.01)) notes.push('Includes private land: possible, not recommended.');
       if (chosen.some((x) => x.split >= 0.01)) notes.push('Includes private land over federal minerals: special rules apply, and it is not counted as likely open.');
       if (chosen.some((x) => x.unshown >= 0.1)) notes.push('Includes federal land where the mineral map shows no federal minerals open to claims: check the Master Title Plat.');
@@ -83,7 +86,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
     const bad = stuck().length;
     $('outline-fix').hidden = bad === 0;
     $('outline-fix').textContent = 'Take out the ' + (bad === 1 ? 'cell' : count(bad) + ' cells') + ' that cannot be picked';
-    $('outline-save').disabled = busy || chosen.length === 0 || bad > 0;
+    $('outline-save').disabled = busy || chosen.length === 0 || bad > 0 || Boolean(refused());
     $('outline-save').textContent = editing ? 'Save the outline' : 'Save candidate';
     $('outline-clear').disabled = busy || chosen.length === 0;
     $('outline-cancel').disabled = saving;
@@ -166,6 +169,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
 
   // A new outline where the map is.
   function startHere() {
+    if (refusal()) { sayOutside(refusal()); return; }
     enter();
     loadMiddle();
   }
@@ -179,6 +183,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
 
   // A new outline on the ground of a closed claim.
   async function startOnClosed(serial) {
+    if (refusal()) { sayOutside(refusal()); return; }
     enter();
     await load({ closed: serial }, (answer) => {
       const free = answer.picked.filter((id) => cells.has(id) && PICKABLE.includes(stateOf(cells.get(id))));
@@ -192,10 +197,14 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
     });
   }
 
-  function giveUp(message) {
-    leave();
+  function sayOutside(message) {
     $('outline-saved').textContent = message;
     $('outline-saved').hidden = false;
+  }
+
+  function giveUp(message) {
+    leave();
+    sayOutside(message);
   }
 
   // The outline of a saved candidate.
@@ -214,7 +223,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
     }
     if (mine !== turn) return;
     // The pane shows whose outline it is while it loads; without its cells a save would replace the outline.
-    editing = { id: c.id, name: c.name };
+    editing = { id: c.id, name: c.name, commodity: c.commodity };
     $('outline-name-box').hidden = true;
     setCommodity(c.commodity);
     const answered = await load({ candidate: c.id }, (answer) => {
@@ -272,7 +281,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
 
   async function save(event) {
     event.preventDefault();
-    if (busy || picked.size === 0) return;
+    if (busy || picked.size === 0 || refused()) return;
     const name = $('outline-name').value.trim();
     if (!editing && !name) { say('Give the candidate a name.', true); $('outline-name').focus(); return; }
     const mine = turn;

@@ -181,6 +181,14 @@ function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retrie
     res.json(await commodities.reorder(req.body));
   });
 
+  app.post('/api/commodities', body, async (req, res) => {
+    res.status(201).json(await commodities.add(req.body));
+  });
+
+  app.delete('/api/commodities/:code', async (req, res) => {
+    res.json(await commodities.remove(req.params.code));
+  });
+
   app.put('/api/commodities/:code', body, async (req, res) => {
     res.json(await commodities.save(req.params.code, req.body));
   });

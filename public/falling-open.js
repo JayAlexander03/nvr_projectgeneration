@@ -351,7 +351,7 @@ async function showTownship(plssId, known) {
       el('li', {}, plural(place.openClaims, 'open claim') + ' in this township in all.'),
       t.scores ? el('li', {}, 'Prospectivity for ' + t.scores.name.toLowerCase() + ': ' + t.scores.prospectivity + ' of 100, with ' + plural(t.scores.points, 'mineral record') + ' in or near the township.' +
         (t.scores.availability === null ? '' : ' About ' + t.scores.availability + '% of the township is likely open.' +
-          (t.scores.metalsOnly >= 1 ? ' That includes ' + t.scores.metalsOnly + '% closed except to metals. ' + t.scores.metalsDoubt : ''))) : null),
+          (t.scores.metalsOnly >= 1 ? ' That includes ' + t.scores.metalsOnly + '% closed except to metals. ' + t.scores.metalsDoubt : '')) + (t.scores.holdingNote ? ' ' + t.scores.holdingNote : '')) : null),
     el('p', {}, el('a', { href: '/explorer.html#11.5/' + place.lat + '/' + place.lon }, 'Open this township in the Explorer'),
       ' to see the open claims and the land status, or ', el('a', { href: outlineLink('', '#12/' + place.lat + '/' + place.lon) }, 'outline a candidate here'), '.'),
     ...(t.total === 0 ? [el('p', {}, 'No claim here under these choices.')] : [

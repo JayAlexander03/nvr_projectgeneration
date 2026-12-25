@@ -63,7 +63,7 @@ async function readCellScores(db, level, id) {
               c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
               ${level === 'section' ? `(SELECT jsonb_build_object('open', g.open, 'doubtful', g.doubtful, 'staked', g.staked) FROM app.section_ground g
                 WHERE g.section_id = $1 AND g.commodity_code = c.code)` : 'NULL::jsonb'} AS ground
-         FROM app.commodity c ${scoreJoins(level, '$1')} ORDER BY c.priority, c.code`,
+         FROM app.commodity_shown c ${scoreJoins(level, '$1')} ORDER BY c.priority, c.code`,
       [id]
     )
   ).rows;
@@ -75,25 +75,44 @@ async function readCellScores(db, level, id) {
 
 // ---------------------------------------------------------- Commodities page
 
+const MAX_FOLLOWED = 25; // each one adds to the work of every sync and to the map
+
+// How many records nearby give a full score, until the owner changes it: fewer for a rarer mineral, by the curve
+// through the figures set by hand for gold (30), copper (20), fluorite (10) and rare earths (8).
+const fullFor = (records) => Math.max(3, Math.round(0.645 * records ** 0.347));
+
 async function readCommodities(db) {
   const commodities = (
     await db.query(
-      `SELECT c.code, c.name, c.is_metal AS "isMetal", c.metals_doubt AS "metalsDoubt", c.is_critical AS "isCritical", c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
+      `SELECT c.code, c.name, c.is_metal AS "isMetal", c.metals_doubt AS "metalsDoubt", c.is_critical AS "isCritical", n.holding, n.holding_note AS "holdingNote",
+              (SELECT count(*)::int FROM app.candidate d WHERE d.commodity_code = c.code) AS candidates, c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
               c.mrds_aliases AS aliases, c.mrds_full AS "mrdsFull",
               coalesce(r.records, 0) AS records
-         FROM app.commodity c LEFT JOIN (
+         FROM app.commodity c JOIN app.mineral n USING (code) LEFT JOIN (
            -- The rule of countsFor, written to be read from the names: far quicker than testing every record.
            SELECT o.code, count(DISTINCT coalesce(m.duplicate_of, m.dep_id))::int AS records
              FROM (SELECT code, unnest(mrds_aliases) AS name FROM app.commodity) o
              JOIN geo.mrds_commodity x ON x.name = o.name JOIN geo.mrds m USING (dep_id)
             WHERE NOT m.is_district AND x.counts
-            GROUP BY o.code) r USING (code) ORDER BY c.priority, c.code`
+            GROUP BY o.code) r USING (code) WHERE c.removed_at IS NULL ORDER BY c.priority, c.code`
     )
   ).rows;
   const names = (await db.query('SELECT name, count(*)::int AS n FROM geo.mrds_commodity GROUP BY name ORDER BY name')).rows;
+  // What can be added: every mineral not followed that has records, and how it was scored before if it was removed.
+  const offered = (
+    await db.query(
+      `SELECT n.code, n.name, n.is_critical AS "isCritical", n.holding, n.holding_note AS "holdingNote", c.code IS NOT NULL AS returns, r.records,
+              (SELECT count(*)::int FROM app.candidate d WHERE d.commodity_code = n.code) AS candidates
+         FROM app.mineral n LEFT JOIN app.commodity c USING (code)
+         JOIN (SELECT o.code, count(DISTINCT coalesce(m.duplicate_of, m.dep_id))::int AS records
+                 FROM (SELECT code, unnest(record_names) AS name FROM app.mineral) o
+                 JOIN geo.mrds_commodity x ON x.name = o.name AND x.counts JOIN geo.mrds m USING (dep_id) WHERE NOT m.is_district GROUP BY o.code) r USING (code)
+        WHERE c.code IS NULL OR c.removed_at IS NOT NULL ORDER BY n.name`
+    )
+  ).rows;
   const setting = async (key) => Number(await getSetting(db, key));
   return {
-    commodities, names, at: await scoredAt(db),
+    commodities, offered, maxFollowed: MAX_FOLLOWED, names, at: await scoredAt(db),
     nearbyKm: await setting('nearby_km'), days: await setting('activity_window_days'), stakingFull: await setting('staking_full_weight'),
     tiers: {
       large: await setting('tier_weight_large'), tracked: await setting('tier_weight_tracked'),
@@ -139,7 +158,7 @@ function createCommodities(pool) {
   function save(code, body) {
     const f = commodityFields(body);
     return edit(async (db) => {
-      const old = (await db.query('SELECT mrds_aliases, mrds_full FROM app.commodity WHERE code = $1', [code])).rows[0];
+      const old = (await db.query('SELECT mrds_aliases, mrds_full FROM app.commodity WHERE code = $1 AND removed_at IS NULL', [code])).rows[0];
       if (!old) throw refuse(404, 'There is no such commodity.');
       // A name the USGS does not use would count for nothing, without a word.
       const known = new Set((await db.query('SELECT DISTINCT name FROM geo.mrds_commodity WHERE name = ANY ($1)', [f.names])).rows.map((r) => r.name));
@@ -155,12 +174,57 @@ function createCommodities(pool) {
     });
   }
 
-  // `codes`: every commodity, first to last.
+  // Follows a mineral of the list, or takes one back that was removed, as the last in priority.
+  function add(body) {
+    const code = body?.code;
+    if (typeof code !== 'string') throw refuse(400, 'No mineral was named.');
+    return edit(async (db) => {
+      const mineral = (await db.query('SELECT * FROM app.mineral WHERE code = $1', [code])).rows[0];
+      if (!mineral) throw refuse(404, 'That mineral is not on the list.');
+      const old = (await db.query('SELECT removed_at FROM app.commodity WHERE code = $1', [code])).rows[0];
+      if (old && old.removed_at === null) throw refuse(409, mineral.name + ' is followed already.');
+      const { n, last } = (await db.query('SELECT count(*)::int AS n, coalesce(max(priority), 0) AS last FROM app.commodity WHERE removed_at IS NULL')).rows[0];
+      if (n >= MAX_FOLLOWED) throw refuse(409, 'No more than ' + MAX_FOLLOWED + ' commodities can be followed. Remove one first.');
+      if (old) {
+        // Its scores were kept up to date by every sync.
+        await db.query('UPDATE app.commodity SET removed_at = NULL, priority = $2 WHERE code = $1', [code, last + 1]);
+        return { code, name: mineral.name, returned: true };
+      }
+      const { names, records } = (
+        await db.query(
+          `SELECT array_agg(DISTINCT x.name) AS names, count(DISTINCT coalesce(m.duplicate_of, m.dep_id))::int AS records
+             FROM geo.mrds_commodity x JOIN geo.mrds m USING (dep_id) WHERE x.name = ANY ($1) AND x.counts AND NOT m.is_district`,
+          [mineral.record_names]
+        )
+      ).rows[0];
+      if (records === 0) throw refuse(409, 'No mineral record names ' + mineral.name.toLowerCase() + ', so there is nothing to score it by.');
+      await db.query(
+        `INSERT INTO app.commodity (code, name, mrds_aliases, is_critical, priority, is_metal, metals_doubt, mrds_full) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [code, mineral.name, names, mineral.is_critical, last + 1, mineral.is_metal, mineral.metals_doubt, fullFor(records)]
+      );
+      await rebuildMrdsPart(db, [code]);
+      return { code, name: mineral.name, returned: false };
+    });
+  }
+
+  // Stops following one. Nothing is deleted: its candidates keep it, and it can come back as it was.
+  function remove(code) {
+    return edit(async (db) => {
+      const all = (await db.query('SELECT code, name FROM app.commodity WHERE removed_at IS NULL')).rows;
+      const one = all.find((c) => c.code === code);
+      if (!one) throw refuse(404, 'That commodity is not followed.');
+      if (all.length === 1) throw refuse(409, 'At least one commodity must be followed.');
+      await db.query('UPDATE app.commodity SET removed_at = now() WHERE code = $1', [code]);
+      return { code, name: one.name };
+    });
+  }
+
+  // `codes`: every commodity followed, first to last.
   function reorder(body) {
     const codes = body?.codes;
     if (!Array.isArray(codes) || codes.some((c) => typeof c !== 'string')) throw refuse(400, 'The order could not be read.');
     return edit(async (db) => {
-      const all = (await db.query('SELECT code FROM app.commodity')).rows.map((r) => r.code);
+      const all = (await db.query('SELECT code FROM app.commodity WHERE removed_at IS NULL')).rows.map((r) => r.code);
       if (codes.length !== all.length || new Set(codes).size !== all.length || !all.every((c) => codes.includes(c))) {
         throw refuse(400, 'The order must name every commodity once.');
       }
@@ -169,7 +233,7 @@ function createCommodities(pool) {
     });
   }
 
-  return { list: () => readCommodities(pool), save, reorder };
+  return { list: () => readCommodities(pool), save, reorder, add, remove };
 }
 
 module.exports = { createCommodities, commodityFields, readCellScores, countsFor, whyNotFor, showsUncounted, scoreJoins, PROSPECTIVITY, scoredAt };

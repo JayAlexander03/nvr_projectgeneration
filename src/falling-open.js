@@ -35,7 +35,10 @@ async function context(db) {
   const today = (await db.query(`SELECT to_char(${TODAY}, 'YYYY-MM-DD') AS today`)).rows[0].today;
   // Until ground is scored there is nothing to rank by but the claims.
   const scored = (await scoredAt(db)).prospectivity !== null;
-  const commodities = !scored ? [] : (await db.query('SELECT code, name, is_metal AS "isMetal" FROM app.commodity ORDER BY priority, code')).rows;
+  const commodities = !scored ? [] : (await db.query(
+    // Leased or sold ground is not staked, so nothing falls open there.
+    `SELECT c.code, c.name, c.is_metal AS "isMetal" FROM app.commodity c JOIN app.mineral m USING (code)
+      WHERE c.removed_at IS NULL AND m.holding IN ('claim', 'depends') ORDER BY c.priority, c.code`)).rows;
   return { days, altDays, states, today, commodities };
 }
 
@@ -204,6 +207,7 @@ async function readFallingTownship(db, plssId, query) {
     await db.query(
       `SELECT c.name, round(${PROSPECTIVITY})::int AS prospectivity, coalesce(m.points, 0) AS points,
               round(CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END)::int AS availability,
+              (SELECT n.holding_note FROM app.mineral n WHERE n.code = c.code) AS "holdingNote",
               c.metals_doubt AS "metalsDoubt", CASE WHEN c.metals_doubt IS NOT NULL THEN round(l.avail_metal - l.avail_nonmetal)::int END AS "metalsOnly"
          FROM app.commodity c ${scoreJoins('township', '$2')}
          LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = $2 WHERE c.code = $1`,

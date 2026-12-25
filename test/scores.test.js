@@ -382,6 +382,36 @@ test('the Commodities page edits weights, names and order, and the map follows',
   assert.equal((await tiles.get('states', 0, 0, 0, () => true, 'another')).length > 0, true);
   await send('/api/commodities/order', 'PUT', { codes: ['au', 'ag', 'cu', 'ree', 'f'] });
 
+  // Adding and removing.
+  await mineral('10000003', -116.95, 39.005, ['Tungsten', 'Coal']);
+  let now = (await send('/api/commodities')).data;
+  assert.deepEqual(now.offered.map((m) => [m.code, m.records, m.isCritical, m.holding, m.returns]), [['coal', 1, false, 'lease', false], ['w', 1, true, 'claim', false]], 'only what the records name');
+  assert.deepEqual(now.commodities.map((c) => c.isCritical), [false, true, true, true, true]);
+  assert.equal((await send('/api/commodities', 'POST', { code: 'sn' })).status, 409, 'nothing to score it by');
+  assert.equal((await send('/api/commodities', 'POST', { code: 'nope' })).status, 404);
+  assert.equal((await send('/api/commodities', 'POST', {})).status, 400);
+  assert.equal((await send('/api/commodities', 'POST', { code: 'au' })).status, 409);
+  assert.equal((await send('/api/commodities', 'POST', { code: 'w' })).status, 201);
+  assert.equal((await rows("SELECT points FROM app.cell_mrds WHERE commodity_code = 'w' AND cell_id = $1", [S1]))[0].points, 1, 'scored at once');
+  const codes = async (path) => (await send(path)).data.commodities.map((c) => c.code);
+  assert.deepEqual(await codes('/api/explorer'), ['au', 'ag', 'cu', 'ree', 'f', 'w']);
+  assert.equal((await send('/api/commodities', 'POST', { code: 'coal' })).status, 201);
+  await db.query("UPDATE app.cell_mrds SET score = 100 WHERE commodity_code IN ('w', 'coal')");
+  assert.equal((await rows("SELECT count(*)::int AS n FROM app.section_ground WHERE commodity_code = 'coal'"))[0].n, 0, 'leased: no ground to stake');
+  assert.ok(!(await codes('/api/falling-open/setup')).includes('coal'));
+  assert.match((await send('/api/candidates', 'POST', { name: 'Coal', commodity: 'coal', cells: ['x'] })).data.error, /leased from BLM/);
+
+  assert.equal((await send('/api/commodities/w', 'DELETE')).status, 200);
+  assert.equal((await send('/api/commodities/w', 'DELETE')).status, 404);
+  assert.equal((await send('/api/commodities/w', 'PUT', { ...good, aliases: ['Tungsten'] })).status, 404);
+  assert.deepEqual(await codes('/api/explorer'), ['au', 'ag', 'cu', 'ree', 'f', 'coal']);
+  await db.query("INSERT INTO app.candidate (name, commodity_code, acres, geom) VALUES ('Kept', 'w', 0, ST_GeomFromText('MULTIPOLYGON EMPTY', 4326))");
+  assert.deepEqual((await send('/api/explorer')).data.commodities.map((c) => [c.code, c.followed]).at(-1), ['w', false], 'shown for its candidate');
+  assert.ok(!(await codes('/api/commodities')).includes('w'));
+  assert.deepEqual((await send('/api/commodities', 'POST', { code: 'w' })).data, { code: 'w', name: 'Tungsten', returned: true });
+  await db.query('DELETE FROM app.candidate');
+  for (const code of ['w', 'coal']) await send('/api/commodities/' + code, 'DELETE');
+
   await db.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);
   assert.equal((await send('/api/commodities/au', 'PUT', good)).status, 409);
   await db.query('SELECT pg_advisory_unlock($1)', [LOCK_KEY]);
@@ -425,7 +455,7 @@ test('Falling open ranks townships by prospectivity, or by number of claims', as
   assert.deepEqual(await top('rank=claims'), [[T, 2, null], [other, 1, null]]);
   assert.equal((await send('/api/falling-open?rank=lead')).status, 400);
   const township = (await send('/api/falling-open/township/' + T + '?rank=ag')).data;
-  assert.deepEqual(township.scores, { name: 'Silver', prospectivity: 30, points: 1, availability: 1, metalsDoubt: null, metalsOnly: null });
+  assert.deepEqual(township.scores, { name: 'Silver', prospectivity: 30, points: 1, availability: 1, holdingNote: null, metalsDoubt: null, metalsOnly: null });
   const fluorite = (await send('/api/falling-open/township/' + T + '?rank=f')).data.scores;
   const land = (await rows("SELECT avail_metal AS metal, avail_nonmetal AS nonmetal FROM app.cell_land WHERE grid_level = 'township' AND cell_id = $1", [T]))[0];
   assert.deepEqual([fluorite.availability, fluorite.metalsOnly, /nonmetallic/.test(fluorite.metalsDoubt)], [Math.round(land.metal), Math.round(land.metal - land.nonmetal), true]);

@@ -233,6 +233,7 @@ function drawFacts(c) {
         c.sections.map((s) => row((s.township ? s.township + ' ' : '') + 'sec. ' + sectionText(s.label || s.id.slice(-3)), num(count(Math.round(s.acres))), num(String(Math.round(s.prospectivity))), num(count(s.records)), num(count(Math.round(s.claims)))))));
   }
 
+  if (c.holdingNote) body.push(note(c.holdingNote));
   body.push(el('h3', {}, 'Land status'), c.surface.length === 0 ? note('No surface manager is on record.')
     : table(['Surface manager', 'Counts as', { text: 'Share', n: true }], c.surface.map((s) => row(AGENCIES[s.agency] || s.agency, LAND[s.class], num(percent(s.share))))));
   body.push(c.designations.length === 0 ? note('No designation covers it.')

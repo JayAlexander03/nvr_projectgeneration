@@ -51,6 +51,13 @@ async function commodityOf(db, code) {
   return c;
 }
 
+// A new candidate, or one moved to another commodity, is for ground that can be staked, and for a commodity still followed.
+async function requireStakeable(db, code) {
+  const c = (await db.query('SELECT c.name, c.removed_at, m.holding, m.holding_note FROM app.commodity c JOIN app.mineral m USING (code) WHERE c.code = $1', [code])).rows[0];
+  if (c.removed_at) throw refuse(400, c.name + ' is no longer followed. Add it again on the Commodities page first.');
+  if (['lease', 'sale'].includes(c.holding)) throw refuse(400, c.holding_note);
+}
+
 const stateOf = (facts, commodity) => (commodity.is_metal ? facts.metal : facts.nonMetal);
 // Ground that is open to the commodity only if it counts as a metal, which is not certain.
 const inDoubt = (facts, commodity) => commodity.metals_doubt !== null && facts.metals_only >= 0.01;
@@ -105,6 +112,7 @@ const CONFLICTS = (id) => `
 
 const COLUMNS = `
   d.id, d.name, d.status, d.status_since AS "statusSince", d.commodity_code AS commodity, k.name AS "commodityName", k.is_metal AS "isMetal", k.metals_doubt AS "metalsDoubt",
+  (SELECT n.holding_note FROM app.mineral n WHERE n.code = k.code) AS "holdingNote",
   d.acres::float8 AS acres, d.created_at AS created, d.updated_at AS updated, d.outlined_at AS outlined, d.checked_at AS checked,
   d.prospectivity::float8 AS "prospectivitySaved", d.availability::float8 AS "availabilitySaved", d.availability_now::float8 AS availability,
   d.in_study_area AS "inStudyArea", d.has_private AS "hasPrivate", d.has_split AS "hasSplit", d.has_unshown AS "hasUnshown", d.has_metals_only AS "hasMetalsOnly", ${CONFLICTS('d.id')},
@@ -125,7 +133,7 @@ async function list(db) {
          FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code ORDER BY d.id`
     )
   ).rows;
-  const commodities = (await db.query('SELECT code, name FROM app.commodity ORDER BY priority, code')).rows;
+  const commodities = (await db.query('SELECT code, name, followed FROM app.commodity_shown ORDER BY followed DESC, priority, code')).rows;
   return { statuses: STATUSES, candidates, commodities, scored, asOf: await claimsAsOf(db) };
 }
 
@@ -275,6 +283,7 @@ function createCandidates(pool) {
     const name = text(sent(body).name, 120, 'A name');
     const ids = outlineOf(body);
     const commodity = await commodityOf(db, body.commodity);
+    await requireStakeable(db, commodity.code);
     const cells = await judged(db, ids, commodity);
     const { id } = (
       await db.query(
@@ -298,6 +307,7 @@ function createCandidates(pool) {
     const moved = body.commodity !== undefined && body.commodity !== old.commodity_code;
     if (body.cells !== undefined || moved) {
       const commodity = await commodityOf(db, body.commodity ?? old.commodity_code);
+      if (moved) await requireStakeable(db, commodity.code);
       const ids = body.cells !== undefined ? outlineOf(body)
         : (await db.query('SELECT qq_id FROM app.candidate_cell WHERE candidate_id = $1', [id])).rows.map((r) => r.qq_id);
       await writeOutline(db, id, await judged(db, ids, commodity), commodity);

@@ -35,26 +35,79 @@ async function ask(url, method = 'GET', body) {
 }
 
 let data = null;
+let criticalOnly = false;
+let chosen = ''; // the mineral picked in the list of those to add
+const opened = new Set(); // the commodities whose settings are open
 const drafts = new Map(); // code -> what was typed and not saved, kept when the page is drawn again
 
-// Runs one edit with every button off, then reads the page again. What it says stands beside the form it came from.
-async function change(code, waiting, work) {
-  const said = () => document.querySelector('#c-' + code + ' .said');
+let changing = false;
+
+// Runs one edit with every button off, then reads the page again. What it says stands beside the form it came from,
+// or once done beside `then`, when that form is gone.
+async function change(code, waiting, work, then = code) {
+  if (changing) return;
+  changing = true;
+  let where = code;
+  const said = () => document.querySelector('#c-' + where + ' .said');
   const tell = (message, bad = false) => { said().textContent = message; said().classList.toggle('bad', bad); };
   const buttons = [...document.querySelectorAll('main button')].filter((b) => !b.disabled);
-  const fields = [...document.querySelectorAll('main input')];
+  const fields = [...document.querySelectorAll('main input, main select')].filter((f) => !f.disabled);
   [...buttons, ...fields].forEach((b) => { b.disabled = true; });
   tell(waiting);
   try {
     const message = await work();
     data = await ask('/api/commodities');
     draw();
+    where = then;
     tell(message);
+    if (then !== code) { said().tabIndex = -1; said().focus(); }
   } catch (err) {
     tell(err.message, true);
     [...buttons, ...fields].forEach((b) => { b.disabled = false; });
+  } finally {
+    changing = false;
   }
 }
+
+const HOLDING = [['claim', 'Staked with a claim'], ['depends', 'Depends on the kind: some claimed, some leased or sold'], ['lease', 'Leased from BLM, not staked'], ['sale', 'Sold by BLM, not staked']];
+const critical = () => el('span', { className: 'tag', title: 'On the 2025 list of critical minerals of the U.S. Geological Survey' }, 'critical mineral');
+
+// The list of minerals to add, with what is worth knowing before.
+function addForm() {
+  const list = data.offered.filter((m) => !criticalOnly || m.isCritical);
+  if (!list.some((m) => m.code === chosen)) chosen = '';
+  const full = data.commodities.length >= data.maxFollowed;
+  const about = el('p', { className: 'note wide' });
+  const button = el('button', { type: 'submit' }, 'Add');
+  const pick = el('select', { required: true }, el('option', { value: '' }, 'Pick one of ' + list.length), ...HOLDING.map(([holding, label]) => {
+    const some = list.filter((m) => m.holding === holding);
+    return some.length === 0 ? null : el('optgroup', { label }, ...some.map((m) => el('option', { value: m.code, selected: m.code === chosen }, m.name + ' · ' + count(m.records) + (m.records === 1 ? ' record' : ' records') + (m.isCritical ? ' · critical' : ''))));
+  }));
+  const tell = () => {
+    const m = list.find((x) => x.code === pick.value);
+    chosen = m?.code ?? '';
+    button.disabled = !m || full;
+    about.textContent = full ? 'No more than ' + data.maxFollowed + ' commodities can be followed. Remove one first.'
+      : !m ? 'These are the minerals named in the mineral records.'
+      : [m.holdingNote, m.returns ? 'It was followed before and comes back with the settings it had.' : null,
+        m.records < 100 ? 'Few records name it, so its map will be mostly blank.' : null,
+        'Its records are USGS MRDS, up to 2011.'].filter(Boolean).join(' ');
+  };
+  pick.addEventListener('change', tell);
+  tell();
+  const only = el('input', { type: 'checkbox', checked: criticalOnly, onchange: () => { criticalOnly = only.checked; drawAdd(); } });
+  const form = el('form', { className: 'company-form' }, el('label', {}, 'Mineral', pick), el('label', { className: 'check' }, only, 'Critical minerals only'), about,
+    el('div', { className: 'actions wide' }, button), el('p', { className: 'said', role: 'status' }));
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    change('add', 'Adding. Every township and section is scored for it, which can take half a minute.', async () => {
+      const r = await ask('/api/commodities', 'POST', { code: pick.value });
+      return r.name + (r.returned ? ' is followed again, last in the list.' : ' added, last in the list.');
+    });
+  });
+  return [el('h2', { id: 'add-title' }, 'Add a commodity'), form];
+}
+const drawAdd = () => $('c-add').replaceChildren(...addForm());
 
 function card(c, place) {
   const draft = drafts.get(c.code);
@@ -105,8 +158,7 @@ function card(c, place) {
     el('div', { className: 'actions wide' },
       el('button', { type: 'button', className: 'quiet', onclick: add }, 'Add name'),
       el('button', { type: 'submit' }, 'Save')),
-    unsaved,
-    said);
+    unsaved);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     change(c.code, 'Saving. New names or a new number of records are scored again, which can take half a minute.', async () => {
@@ -118,12 +170,18 @@ function card(c, place) {
 
   return el('section', { id: 'c-' + c.code, ariaLabel: c.name },
     el('div', { className: 'card-head' },
-      el('h2', {}, (place + 1) + '. ' + c.name, c.isCritical ? el('span', { className: 'tag', title: 'On the USGS list of critical minerals' }, 'critical mineral') : null),
+      el('h2', {}, (place + 1) + '. ' + c.name, c.isCritical ? critical() : null),
       el('button', { type: 'button', className: 'quiet', disabled: place === 0, ariaLabel: 'Move ' + c.name + ' up', onclick: () => move(-1) }, 'Up'),
-      el('button', { type: 'button', className: 'quiet', disabled: place === data.commodities.length - 1, ariaLabel: 'Move ' + c.name + ' down', onclick: () => move(1) }, 'Down')),
-    el('p', { className: 'note' }, count(c.records) + ' mineral records. ' + (c.metalsDoubt ? 'Land closed except to metals counts as open to it, with a warning. ' + c.metalsDoubt : c.isMetal
+      el('button', { type: 'button', className: 'quiet', disabled: place === data.commodities.length - 1, ariaLabel: 'Move ' + c.name + ' down', onclick: () => move(1) }, 'Down'),
+      el('button', { type: 'button', className: 'quiet', disabled: data.commodities.length === 1, ariaLabel: 'Remove ' + c.name, onclick: () => change(c.code, 'Removing ' + c.name + '.', async () => {
+        await ask('/api/commodities/' + c.code, 'DELETE');
+        drafts.delete(c.code);
+        return c.name + ' is no longer followed. ' + (c.candidates > 0 ? 'Its candidates stay, and it stays on the Explorer for them. ' : '') + 'Its settings are kept: add it again here whenever you like.';
+      }, 'add') }, 'Remove')),
+    el('p', { className: 'note' }, count(c.records) + ' mineral records. ' + (c.holdingNote ? c.holdingNote + ' ' : '') + (['lease', 'sale'].includes(c.holding) ? '' : c.metalsDoubt ? 'Land closed except to metals counts as open to it, with a warning. ' + c.metalsDoubt : c.isMetal
       ? 'A metal: land closed except to metals is open to it.' : 'Not a metal: land closed except to metals is closed to it.')),
-    form);
+    said,
+    el('details', { open: opened.has(c.code) || Boolean(draft), ontoggle: (event) => { if (event.target.open) opened.add(c.code); else opened.delete(c.code); } }, el('summary', {}, 'How it is scored'), form));
 }
 
 function draw() {
@@ -136,9 +194,10 @@ function draw() {
     ' for private individuals; ' + d.stakingFull + ' or more nearby gives the full staking part. Claims name no commodity, so that part is the same for all. ' +
     'Ground to stake on the Explorer goes by the mineral records alone, so the shares set below do not change it.';
   $('how-available').textContent = 'Availability, 0 to 100, is the share of the ground that is BLM or Forest Service land and under no closing designation, withdrawal or open claim. ' +
-    'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and for rare earths and fluorite also the newer USGS and state records. ' +
+    'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and for rare earths and fluorite also the newer USGS and state records. The other minerals have MRDS alone. ' +
     'Records that are shown but do not count, such as the placers of Idaho\'s own list and fluorine in phosphate rock, are left out of the numbers below.';
   $('mrds-names').replaceChildren(...d.names.map((n) => el('option', { value: n.name })));
+  drawAdd();
   $('list').replaceChildren(...d.commodities.map(card));
 }
 

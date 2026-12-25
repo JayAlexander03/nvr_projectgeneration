@@ -271,7 +271,16 @@ function applyVisibility(group, only) {
   }
 }
 
+// The commodities the geochemical samples were read for.
+const isSampled = (c) => ['au', 'ag', 'cu', 'ree', 'f'].includes(c.code);
+// Leased or sold by BLM: no ground to stake.
+const isStaked = (c) => !['lease', 'sale'].includes(c.holding);
+
+// Why no new candidate can be outlined for it, or ''.
+const refusal = (c = commodity()) => (!isStaked(c) ? c.holding_note : c.followed ? '' : c.name + ' is no longer followed. Add it again on the Commodities page.');
+
 function groundNote(c) {
+  if (!isStaked(c)) return c.holding_note;
   const found = setup.ground.found.find((g) => g.code === c.code);
   const name = c.name.toLowerCase();
   const near = map.getZoom() >= CELL_ZOOM;
@@ -281,7 +290,7 @@ function groundNote(c) {
     ': evidence of ' + setup.ground.evidence + ' or more from mineral records there or within ' + setup.nearbyKm + ' km, and at least ' + setup.ground.open + '% likely open. ' +
     'Blank ground can also be unexplored: the records only show where it is already known.' +
     (map.getZoom() < 11 ? ' A township not divided into sections counts as one.' : '') +
-    (found?.doubtful ? ' ' + plural(found.doubtful, 'section') + (found.doubtful === 1 ? ' is' : ' are') + ' open only if ' + name + ' counts as a metal, and drawn paler' + (map.getZoom() < 11 ? ', as is a township where that is half of them or more. ' : '. ') + c.metals_doubt : '');
+    (found?.doubtful ? ' ' + plural(found.doubtful, 'section') + (found.doubtful === 1 ? ' is' : ' are') + ' open only if ' + name + ' counts as a metal, and drawn paler' + (map.getZoom() < 11 ? ', as is a township where that is half of them or more. ' : '. ') + c.metals_doubt : '') + (c.holding_note ? ' ' + c.holding_note : '');
 }
 
 // Which cells of the grid ground to stake is drawn on at this zoom.
@@ -326,12 +335,13 @@ function applyScores() {
     $('score-note').textContent = {
       ground: groundNote(c),
       prospectivity: 'How promising the ground is for ' + name + ', claimed or not. Zero has no colour.',
-      availability: 'Likely open to ' + name + ': open land under no closure or open claim. Zero has no colour. The Forest Service publishes few of its withdrawals in California, so its land there can look more open than it is.',
+      availability: (isStaked(c) ? 'Likely open to ' + name + ': open land' : c.holding_note + ' The colours show open land') + ' under no closure or open claim. Zero has no colour. The Forest Service publishes few of its withdrawals in California, so its land there can look more open than it is.',
       split: 'Private land over federal minerals, under no closure or open claim for ' + name + '. Special rules apply; it is never counted as likely open. Mapped for ' + setup.mineralStates.join(', ') + ' only: no colour elsewhere means not mapped.',
-      geochem: c.code === 'f' ? 'There is no township figure for fluorite: fluorine was measured in too few samples. Tick Geochemical samples to see them.'
+      geochem: !isSampled(c) ? 'No geochemical samples are loaded for ' + name + ': only for gold, silver, copper, rare earth elements and fluorite.' : c.code === 'f' ? 'There is no township figure for fluorite: fluorine was measured in too few samples. Tick Geochemical samples to see them.'
         : 'How high the ' + (c.code === 'ree' ? 'lanthanum, cerium and yttrium' : name) + ' of sediment and soil samples stands among all samples in the eleven states. No colour means not enough samples, not a low figure. It is not part of prospectivity, and ordinary rock such as granite can give a high figure.',
     }[state.colour];
     if (c.metals_doubt && ['availability', 'split'].includes(state.colour)) $('score-note').textContent += ' Ground closed except to metals is counted in. ' + c.metals_doubt;
+    if (c.holding_note && (state.colour === 'availability' ? isStaked(c) : ['prospectivity', 'split'].includes(state.colour))) $('score-note').textContent += ' ' + c.holding_note;
     if (!scoredFor(state.colour)) $('score-note').textContent = 'Not scored yet: run a sync from Data health.';
     else $('score-note').textContent += state.colour === 'ground' ? ' Claims and withdrawals are drawn as outlines; surface managers, designations and mineral ownership are left out. Who owns the minerals is not checked here: see the report. In California land can look more open than it is: the Forest Service publishes few of its withdrawals there.'
       : ' Claims are drawn as outlines and surface managers are left out while the grid is coloured.';
@@ -345,11 +355,11 @@ function applyScores() {
   for (const id of ['township-ground-fill', 'section-ground-fill', 'section-near-ground-fill', 'cell-ground-fill', 'cell-line', 'cell-line-approximate']) map.setLayoutProperty(id, 'visibility', inGround() ? 'visible' : 'none');
   $('score-note').hidden = !steps;
   const shown = inGround();
-  $('staked-box').hidden = !shown;
-  $('score-title').hidden = !shown;
+  $('staked-box').hidden = !shown || !isStaked(c);
+  $('score-title').hidden = !shown || !isStaked(c);
   $('staked-key').textContent = 'Claims entered in the last ' + setup.days + ' days there or nearby, for any mineral. From zoom 7';
   $('score-title').textContent = { township: 'Good sections in each township', section: 'Evidence of ' + c.name.toLowerCase() + ' in each section, 0 to 100', cell: 'Evidence of ' + c.name.toLowerCase() + ' in each 40-acre cell, 0 to 100' }[groundLevel()];
-  $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && c.code === 'f') || outlining();
+  $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && (c.code === 'f' || !isSampled(c))) || (ground && !isStaked(c)) || outlining();
   if (steps && outlining()) $('score-note').textContent = 'The grid is not coloured while a candidate is outlined.';
   for (const group of ['claims', 'placed', 'surface', 'estate', 'designations', 'withdrawals', 'staked']) applyVisibility(group);
   groundCells?.refresh();
@@ -371,6 +381,8 @@ function applyCommodity() {
   $('minerals-key').textContent = c.name + ' mines and occurrences, USGS MRDS up to 2011' + (newer ? ' and newer USGS and state records' : '') + ', from zoom 8';
   $('uncounted-key').hidden = !newer;
   drawSamples(c);
+  $('outline-start').disabled = Boolean(refusal());
+  $('outline-start').title = refusal();
   applyScores();
   if (outline) outline.redraw();
   if (lastPlace) drawReport(lastPlace);
@@ -381,9 +393,9 @@ function drawSamples(c) {
   const [field, high, top] = c.code === 'f' ? ['v_f', 1000, 5000] : ['r_' + c.code, 80, 95];
   map.setFilter('samples', ['has', field]);
   map.setPaintProperty('samples', 'circle-color', ['step', ['coalesce', ['get', field], 0], '#b9b3a5', high, '#d08a1e', top, '#8c1c13']);
-  const texts = c.code === 'f' ? ['Fluorine under 1,000 ppm', '1,000 to 4,999 ppm', '5,000 ppm and more']
+  const texts = !isSampled(c) ? ['No samples are loaded for ' + c.name.toLowerCase()] : c.code === 'f' ? ['Fluorine under 1,000 ppm', '1,000 to 4,999 ppm', '5,000 ppm and more']
     : [c.name + ': like most samples of its kind and method', 'Higher than 80% of them', 'Higher than 95% of them'];
-  ['low', 'high', 'top'].forEach((id, i) => { $('sample-' + id).textContent = texts[i]; });
+  ['low', 'high', 'top'].forEach((id, i) => { $('sample-' + id).textContent = texts[i] ?? ''; $('sample-' + id).closest('li').hidden = texts[i] === undefined; });
 }
 
 // Blue stripes on nothing, to lie over any colour.
@@ -459,12 +471,13 @@ function cellBlock(cell) {
   const closed = [[shares.designation, 'in a closing designation'], [shares.withdrawn, 'withdrawn'], [c.is_metal ? 0 : shares.nonmetal, 'closed except to metals'], [shares.other, 'under another manager or none on record'],
     [shares.split ?? 0, 'private land over federal minerals (possible under special rules, not counted as likely open)'], [shares.private - (shares.split ?? 0), 'private']]
     .filter(([n]) => n >= 1).map(([n, text]) => n + '% ' + text);
-  const short = [found.score < setup.ground.evidence ? 'evidence ' + found.score + ' of 100, ' + setup.ground.evidence + ' needed' : null,
+  const short = !isStaked(c) ? [c.holding_note.replace(/\.$/, '')] : [found.score < setup.ground.evidence ? 'evidence ' + found.score + ' of 100, ' + setup.ground.evidence + ' needed' : null,
     cell.claims > 0 ? plural(cell.claims, 'open claim lies', 'open claims lie') + ' on it' : null,
     cell.claims === 0 && cell.placed > 0 ? plural(cell.placed, 'open claim') + ' without a shape ' + (cell.placed === 1 ? 'lies' : 'lie') + ' somewhere in its section, so the whole section counts as claimed' : null,
     cell.claims === 0 && cell.open[kind] < setup.ground.open ? cell.open[kind] + '% likely open, ' + setup.ground.open + '% needed'
       : cell.claims === 0 && cell.state[kind] === 'closed' ? 'half of it or more is closed' : null].filter(Boolean);
   const notes = [closed.length > 0 ? closed.join(', ') : null,
+    good && c.holding_note ? c.holding_note.replace(/\.$/, '') : null,
     good === 'doubt' ? 'open only if ' + name + ' counts as a metal' : null,
     shares.study >= 1 ? 'in a Wilderness Study Area: open, with stricter surface rules' : null,
     cell.unshown >= 10 ? 'no federal minerals are shown under ' + cell.unshown + '% of it: check the Master Title Plat' : null].filter(Boolean);
@@ -486,13 +499,13 @@ function scoreBlock(place) {
   if (at.prospectivity && at.availability && land) {
     const evidence = Math.round(s.mrds);
     const open = Math.round(c.is_metal ? land.metal : land.nonMetal);
-    const short = [evidence < setup.ground.evidence ? 'evidence ' + evidence + ' of 100, ' + setup.ground.evidence + ' needed' : null,
+    const short = !isStaked(c) ? [c.holding_note] : [evidence < setup.ground.evidence ? 'evidence ' + evidence + ' of 100, ' + setup.ground.evidence + ' needed' : null,
       open < setup.ground.open ? open + '% likely open, ' + setup.ground.open + '% needed' : null].filter(Boolean);
     // Federal land where the map shows no federal minerals: null where they are not mapped.
     const unshown = Math.round(place.estate?.under?.unshown ?? 0);
     rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 ? 'Yes, not certain' : 'Yes') : 'No'),
       s.ground ? 'Evidence ' + evidence + ' of 100 from mineral records, and ' + open + '% likely open' + (s.ground.doubtful ? ', but only if it counts as a metal' : '') + (s.ground.staked ? '. Claims were entered here or nearby in the last ' + days + ' days' : '') +
-        (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '')
+        (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (c.holding_note ? '. ' + c.holding_note : '')
         : short.join('; ')));
   }
   if (at.prospectivity) {
@@ -546,6 +559,7 @@ function geochemBlock(place) {
   const f = figures.find((x) => x.code === c.code);
   const near = samples[c.code] ?? { total: 0, nearest: [] };
   const what = c.code === 'ree' ? 'lanthanum, cerium and yttrium' : c.code === 'f' ? 'fluorine' : c.name.toLowerCase();
+  if (!isSampled(c)) return block('Geochemistry', el('p', { className: 'note' }, 'No geochemical samples are loaded for ' + what + '.'));
   const figure = c.code === 'f' ? 'Fluorine was measured in too few samples for a figure of the township.'
     : f && f.score !== null ? 'The township stands at ' + Math.round(f.score) + ' of 100 for ' + what + ', from ' + plural(f.sites, 'sediment and soil site') + (f.blanks > 0 ? ' and ' + count(f.blanks) + ' more where a crude method found nothing, counted as ordinary' : '') + '. Around 50 is ordinary.'
     : 'Not enough samples in the township for a figure: ' + plural(f?.sites ?? 0, 'site') + ' with a usable value, ' + minSites + ' needed.';
@@ -575,6 +589,13 @@ function drawReport(place) {
   lastPlace = place;
   const { section } = place;
   const c = commodity();
+  // This page was opened before the commodity was removed on the Commodities page.
+  if (place.section && !place.scores.commodities.some((x) => x.code === c.code)) {
+    $('report-title').textContent = c.name + ' is no longer followed';
+    $('report-sub').textContent = 'Reload the page to see the commodities followed now.';
+    $('report-body').replaceChildren();
+    return;
+  }
   const where = place.state ? place.state.name : 'Outside the United States';
   if (section) {
     $('report-title').textContent = (/^\d+$/.test(section.label || '') ? 'Section ' + Number(section.label) : section.label || 'Section') +
@@ -824,7 +845,7 @@ function pickCommodity(code) {
 // The outline mode, and a link that asks for it: ?outline=new, &closed=serial number, or ?outline=12 for a saved one.
 function startOutline() {
   outline = createOutline({
-    map, el, ask, send, commodity, setCommodity: pickCommodity, onSaved: drawCandidates,
+    map, el, ask, send, commodity, setCommodity: pickCommodity, refusal: () => refusal(), onSaved: drawCandidates,
     onMode: (on) => {
       if (on) closeReport();
       map.getCanvas().style.cursor = on ? 'crosshair' : '';
@@ -854,7 +875,7 @@ async function start() {
     return;
   }
   if (!setup.commodities.some((c) => c.code === state.commodity)) state.commodity = setup.commodities[0]?.code ?? null;
-  $('commodity').replaceChildren(...setup.commodities.map((c) => el('option', { value: c.code, selected: c.code === state.commodity }, c.name)));
+  $('commodity').replaceChildren(...setup.commodities.map((c) => el('option', { value: c.code, selected: c.code === state.commodity }, c.name + (c.followed ? '' : ' (no longer followed)') + ({ lease: ' (leased, not staked)', sale: ' (sold, not staked)' }[c.holding] ?? ''))));
   for (const box of document.querySelectorAll('#panel input[data-group]')) box.checked = isOn(box.dataset.group);
   $('colour').value = state.colour;
   $('estate-states').textContent = setup.mineralStates.length === 0 ? 'Not loaded yet.' : 'Mapped for ' + setup.mineralStates.join(', ') + ', from zoom 8. Elsewhere it is not known.';
@@ -893,7 +914,7 @@ async function start() {
     drawZoomNote();
     drawCandidates();
     groundCells = createGroundCells({
-      map, ask, send, commodity, wanted: () => inGround() && map.getZoom() >= CELL_ZOOM,
+      map, ask, send, commodity, wanted: () => inGround() && isStaked(commodity()) && map.getZoom() >= CELL_ZOOM,
       onLoaded: (townships) => {
         withCells = townships;
         applyStaked();

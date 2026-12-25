@@ -16,7 +16,7 @@ const MIN_OVERLAP = 25;
 
 async function readSetup(db) {
   const covered = (await getSetting(db, 'states')).split(',').map((s) => s.trim());
-  const commodities = await db.query('SELECT code, name, is_metal, metals_doubt, is_critical FROM app.commodity ORDER BY priority');
+  const commodities = await db.query('SELECT code, name, is_metal, metals_doubt, is_critical, holding, holding_note, followed FROM app.commodity_shown ORDER BY followed DESC, priority, code');
   const extent = (
     await db.query(
       `SELECT ST_XMin(e) AS west, ST_YMin(e) AS south, ST_XMax(e) AS east, ST_YMax(e) AS north
@@ -125,9 +125,9 @@ async function nearbyMinerals(db, sectionId, km) {
         WHERE s.section_id = $1 AND NOT m.is_district
      )
 , rated AS (
-       SELECT c.code AS commodity, NULL AS "whyNot", m.* FROM found m JOIN app.commodity c ON ${countsFor('m', 'c')}
+       SELECT c.code AS commodity, NULL AS "whyNot", m.* FROM found m JOIN app.commodity_shown c ON ${countsFor('m', 'c')}
        UNION ALL
-       SELECT c.code, ${whyNotFor('m', 'c')}, m.* FROM found m JOIN app.commodity c ON ${showsUncounted('m', 'c')}
+       SELECT c.code, ${whyNotFor('m', 'c')}, m.* FROM found m JOIN app.commodity_shown c ON ${showsUncounted('m', 'c')}
      )
      SELECT commodity, "whyNot", dep_id AS id, site_name AS name, dev_status AS status, url, note, km::float8 AS km,
             (SELECT s.title FROM meta.source s WHERE s.code = r.source_code) AS source,

@@ -90,6 +90,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/export.js` | A candidate as KML, GeoJSON or zipped Shapefile, written by hand, no library |
 | `src/sync/candidates.js` | Step `candidates`: judges every saved candidate again, marks cells in conflict and raises the alert |
 | `db/migrations/026_usfs_withdrawals.sql` to `029_geochemistry.sql`, `030_phase5_review.sql`, `031_forest_service_answers.sql` | Phase 5: the withdrawal kinds and their draft rules, the sources beside MRDS, mineral ownership, samples and township figures; 030 holds what the review changed, 031 the geologist's answers on the Forest Service rules |
+| `db/migrations/034_minerals.sql` | `app.mineral` (the 76 minerals that can be followed: names in the records, on the 2025 critical list or not, how held on federal land), `app.commodity.removed_at`, the view `app.commodity_shown` |
 | `db/migrations/032_ground_to_stake.sql`, `033_ground_counts.sql` | Ground to stake: the view `app.section_ground`, the counts `app.township_ground` with `app.rebuild_township_ground()`, and the settings `ground_min_evidence` (60) and `ground_min_open` (50) |
 | `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
 | `src/sync/mines.js` | Steps `mines-*`: records of rare earths and fluorite from the USGS and nine states, and `markMineRepeats`, so that a mine counts once |
@@ -717,7 +718,7 @@ The proposal, in steps, stopping after each for the owner to look:
 
 1. **Ground to stake** (owner: "Build step 1"). Built 26 December 2026, see below.
 2. **40-acre cells when zooming in** (owner: "Do step 2 … copying a township's cells from BLM once"). Built 26 December 2026, see below.
-3. Adding and removing commodities, from the names already in the mineral records, with the government's 2025 list of 60 critical minerals marked, and potash, phosphate and coal marked "leased, not staked". Removing hides a commodity and keeps its candidates.
+3. **Adding and removing commodities.** Built 26 December 2026, see below. As planned: from the names already in the mineral records, with the government's 2025 list of 60 critical minerals marked, and potash, phosphate and coal marked "leased, not staked". Removing hides a commodity and keeps its candidates.
 4. Prices on the Commodities page. They never change the geology score.
 5. Better geology later: rock types, faults, more samples.
 
@@ -741,6 +742,17 @@ The proposal, in steps, stopping after each for the owner to look:
 - The hatch of recent staking is that of the section. Dashed cells are approximate. A click gives the cell's own answer above the section's report.
 - Judged when asked for (1.3 to 3.6 seconds a township, one at a time), then held in memory until a sync finishes or a score changes. Nothing new is stored but BLM's cells.
 - Townships without sections in the grid are not judged by cell, as they are not by section.
+
+**Step 3, adding and removing commodities.** On the Commodities page. Not in Phase 5's data: nothing new is copied.
+
+- **What can be added:** 76 minerals of `app.mineral`, grouped from the names in the mineral records; one with no record is not offered. At most 25 are followed at once (each adds to every sync; 20 were measured and cost little). Adding takes about 5 to 10 seconds.
+- **Only MRDS, up to 2011,** gives evidence for the new ones. The newer USGS and state records were read for rare earths and fluorite alone, so the lithium map, for one, misses the finds since 2011 (326 sections in 52 townships).
+- **How it is held** (`holding`): staked with a claim, depends on the kind, leased, or sold by BLM. Leased and sold ones have no ground to stake, no outline and no ranking on Falling open, and say why. From BLM's pages and 43 CFR 3501.5 and 3830.12, read 26 December 2026. **A first reading, for the geologist to check.**
+- **Metals:** the owner's rule, that whatever is claimed counts as a metal, is applied to the new ones too, with the same kind of warning as for rare earths where no ruling was found (lithium, beryllium, arsenic) or the mineral is plainly nonmetallic (barite, graphite, gemstones). Metals such as lead and uranium carry none.
+- **Critical** marks the USGS list of 6 November 2025. Of the first five: silver, copper, rare earths and fluorite, not gold (corrected). Coal is not marked, since only metallurgical coal is listed; its note says so.
+- **Removing** sets `removed_at`. Settings, scores and candidates stay, and syncs keep the scores fresh, so adding it again is immediate. It stays on the Explorer, marked, while a candidate is for it. No new candidate can be made for it.
+- **Records for a full score** start from a curve through the four figures set by hand (gold 30, copper 20, fluorite 10, rare earths 8) and can be edited.
+- Smelters and refineries with a name of their own in MRDS (`Aluminum, Contained or Metal`) are left out. Plants under the plain name still count, as before.
 
 ## 11. Open items
 

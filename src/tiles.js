@@ -14,7 +14,7 @@ const townshipName = (column) => `CASE WHEN ${column} ~ '^T' THEN regexp_replace
 // The scores of a cell as tile attributes: p_au, p_ag ... for prospectivity, a_metal and a_nonmetal for availability,
 // s_metal and s_nonmetal for private land over federal minerals (missing where minerals are not mapped).
 const scoreColumns = (level, id) => `
-  (SELECT jsonb_object_agg('p_' || c.code, round(${PROSPECTIVITY}::numeric)::int) FROM app.commodity c ${scoreJoins(level, id)}) AS scores,
+  (SELECT jsonb_object_agg('p_' || c.code, round(${PROSPECTIVITY}::numeric)::int) FROM app.commodity_shown c ${scoreJoins(level, id)}) AS scores,
   round(l.avail_metal)::int AS a_metal, round(l.avail_nonmetal)::int AS a_nonmetal,
   (SELECT jsonb_build_object('s_metal', round(e.split_metal)::int, 's_nonmetal', round(e.split_nonmetal)::int)
      FROM app.cell_minerals e WHERE e.grid_level = '${level}' AND e.cell_id = ${id}) AS minerals`;
@@ -130,8 +130,8 @@ const LAYERS = {
     sql: (shape) => `SELECT ${shape('m.geom')} AS geom, m.dep_id, m.site_name, m.dev_status, x.shown
                        FROM geo.mrds m CROSS JOIN tile CROSS JOIN LATERAL (
                          SELECT jsonb_object_agg(y.kind || y.code, true) AS shown FROM (
-                           SELECT 'c_' AS kind, c.code FROM app.commodity c WHERE ${countsFor('m', 'c')}
-                           UNION ALL SELECT 'n_', c.code FROM app.commodity c WHERE ${showsUncounted('m', 'c')}) y) x
+                           SELECT 'c_' AS kind, c.code FROM app.commodity_shown c WHERE ${countsFor('m', 'c')}
+                           UNION ALL SELECT 'n_', c.code FROM app.commodity_shown c WHERE ${showsUncounted('m', 'c')}) y) x
                       WHERE m.geom && tile.box AND x.shown IS NOT NULL`,
   },
   // Who owns the minerals. Only the states of src/sync/mineral-estate.js have any.

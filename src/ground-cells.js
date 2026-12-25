@@ -64,7 +64,7 @@ function createGroundCells(pool, cells) {
          FROM (SELECT s.plss_id, min(ST_Distance(s.geom, ST_Centroid(v.box))) AS away
                  FROM (SELECT ST_MakeEnvelope($1, $2, $3, $4, 4326) AS box) v
                  JOIN land.section s ON ST_Intersects(s.geom, v.box)
-                 JOIN app.commodity c ON c.code = $5
+                 JOIN app.commodity_shown c ON c.code = $5 AND c.holding IN ('claim', 'depends')
                  JOIN app.cell_mrds m ON m.grid_level = 'section' AND m.cell_id = s.section_id AND m.commodity_code = c.code AND round(m.score::numeric) >= $6
                  JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = s.section_id AND CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END > 0
                 GROUP BY s.plss_id) x
@@ -104,7 +104,7 @@ function createGroundCells(pool, cells) {
                 (SELECT count(DISTINCT p.serial_number)::int FROM claims.claim_placement p JOIN claims.claim k USING (serial_number)
                   WHERE k.is_open AND p.section_id = q.section_id) AS placed
            FROM land.quarter_quarter q LEFT JOIN land.section s USING (section_id) WHERE q.plss_id = $1 ORDER BY q.section_id, q.qq_id`, [plss]),
-      pool.query('SELECT code, is_metal, metals_doubt IS NOT NULL AS doubt FROM app.commodity'),
+      pool.query('SELECT code, is_metal, metals_doubt IS NOT NULL AS doubt FROM app.commodity_shown WHERE holding IN (\'claim\', \'depends\')'),
       readEvidence(pool, plss, km),
     ]);
     const ids = stored.rows.map((c) => c.id);
