@@ -1,1 +1,0 @@
-{ "name": "nvresources-projectgeneration", "version": "0.2.0", "description": "BLM/USFS claim candidate finder for project generation", "private": true, "main": "server.js", "scripts": { "start": "node server.js", "watchlist": "node watchlist.js" }, "dependencies": { "express": "^4.19.2", "node-fetch": "^2.7.0" }, "engines": { "node": ">=22.5.0" } }

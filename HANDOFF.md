@@ -107,7 +107,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
 | `docs/Services.docx` | The owner's original list of candidate services |
-| `legacy/v0.2/` | First prototype (Express, SQLite, Leaflet). Reference only; see section 9 |
+| `legacy/v0.2/` | Removed on 26 December 2026. The first prototype (Express, SQLite, Leaflet) is in git history up to commit `5990c28`; see section 9 |
 
 ## 3. Database: running
 
@@ -224,7 +224,7 @@ claimant names, so it belongs with Phase 2.
 | Alerts | In-app only. Four triggers (owner, 25 December 2026): a tracked company stakes; a burst of new claims in one township; ground falls open; a Notice or Plan of Operations is new or leaves BLM's list. Everything in the 11 states, no watch list. An alert stays until dismissed |
 | Deposit types | Not modelled |
 | Later inputs | Phase 5: newer mine records for rare earths and fluorite count in the score, except the placers of Idaho's own list, which are only shown; those in MRDS keep counting (owner, 26 December 2026). Geochemistry is a township figure beside the score (owner, 25 December 2026; [docs/phase-5-survey.md](docs/phase-5-survey.md)) |
-| Prototype | Rebuilt cleanly; v0.2 kept in `legacy/v0.2` |
+| Prototype | Rebuilt cleanly; v0.2 is only in git history (owner, 26 December 2026) |
 
 ## 6. Pages
 
@@ -692,7 +692,7 @@ All four parts are loaded into the real database (migrations 026 to 030), review
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md).
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.
 - [ ] Owner decisions on defaults of Phase 5: Wyoming's trace code `T` (6 records, not counted) and rare earths in phosphate rock (30 records, counted).
-- [ ] The folder `legacy/v0.2` was missing from the disk on 26 December 2026; git still has it. Ask the owner whether to restore it or to commit the deletion.
+- [x] The folder `legacy/v0.2` stays deleted (owner, 26 December 2026); git history still has it.
 - [ ] Owner decision, not asked yet: may probably-private land in California, now stored as undetermined, be picked as a candidate?
 - [x] Database up on the owner's PC with PostGIS; migrations applied (section 3).
 - [x] `git init`, first commit and push to GitHub.

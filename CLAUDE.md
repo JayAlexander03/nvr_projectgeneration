@@ -15,7 +15,7 @@ agreed decision, the data audit, the current state and the next steps.
   This covers background tiles too: OpenStreetMap is the only background.
   One exception (owner, 25 December 2026): the 40-acre cells of a township are copied
   from BLM the first time the geologist outlines there, then kept.
-- `legacy/v0.2` is reference only. Do not reuse its data access code.
+- The v0.2 prototype was removed; git history has it (`legacy/v0.2`, up to commit `5990c28`). Do not reuse its data access code.
 
 ## Commands
 

@@ -26,7 +26,6 @@ Phases 1 to 5 are built; the state of each is in [HANDOFF.md](HANDOFF.md).
 | `scripts/` | Command-line tools (`migrate.js`, `sync.js`) |
 | `test/` | Tests (`npm test`) |
 | `docs/` | Setup guide, the withdrawal rules review, the brief given to the parallel claimant session (a record) and the original list of services |
-| `legacy/v0.2/` | The first prototype, kept for reference; not used by the app |
 | `CONTEXT.md` | Glossary of the terms the app uses |
 
 ## Getting started
