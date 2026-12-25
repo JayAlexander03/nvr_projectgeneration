@@ -38,7 +38,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
-| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 5 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 019, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page. Next is step 6, in-app alerts, which needs the owner to say what should trigger one. See section 10, Phase 2 |
+| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes on the data of 24 December; run it again after the weekly sync due 31 December. See section 10, Phase 2 |
 | Availability and prospectivity | Left to Phase 3 by the owner's decision of 25 December 2026; `app.cell_score` is empty. The section report gives the facts and no score |
 | Other pages | Not started |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
@@ -71,10 +71,12 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/closed-claims.js`, `src/falling-open.js`, `public/falling-open.html`, `public/falling-open.js` | Step `closed-claims`, which copies BLM's closed claims and keeps them, and the Falling open page: closed claims and overdue payments per township |
 | `src/sync/operations.js` | Steps `notices` and `plans`: BLM's open Notices and Plans of Operations into `claims.operation`; the Activity page shows them (`readOperations` in `src/activity.js`) |
 | `db/migrations/017_closed_claims.sql`, `018_operations.sql`, `019_operation_case_numbers.sql` | `claims.closed_claim` and `claims.township_closed`; more columns on `claims.operation`; 019 empties that table once so the cases are stored again under BLM's full case number |
+| `src/sync/alerts.js`, `src/alerts.js`, `public/alerts.html`, `public/alerts.js`, `public/alerts-badge.js` | Step `alerts`, run last, which raises the alerts; the Alerts page and its routes; the count beside "Alerts" in the bar of every page |
+| `db/migrations/020_alerts.sql`, `021_alert_memory.sql` | `app.alert` and `app.alert_item` (what the runs remember), and the alert settings |
 | `db/migrations/016_claim_township.sql` | `claims.claim_township`, one township per open claim, filled by the `claims-on-grid` step; and the index of 015 remade with the claim type |
 | `db/migrations/015_claim_monitor_index.sql` | An index so the ranking never reads the claim shapes |
 | `src/companies/review-file.js`, `scripts/load-company-review.js` | `npm run companies:load`: loads `docs/claimant-company-review.csv` as provisional companies and links the claimants it names. Safe to run again: it never changes what the owner set |
-| `src/sync/steps.js` | The 25 sync steps in running order; add new ones here |
+| `src/sync/steps.js` | The 26 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -82,7 +84,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 149 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 153 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -98,9 +100,9 @@ spatial index; 27 sources, 5 commodities, 13 settings.
 
 After migrations 003 to 010, the same day: 12 geometry columns, still all
 EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
-16 settings. Migrations 011 to 019, applied 25 December 2026, make it 14 geometry
+16 settings. Migrations 011 to 021, applied 25 December 2026, make it 14 geometry
 columns, 32 sources and 29 active. This database applied 007 and 008 before 006, and 010 before 009,
-because 006 and 009 arrived from the parallel session. The tests apply all nineteen
+because 006 and 009 arrived from the parallel session. The tests apply all twenty-one
 in name order on an empty database, and pass.
 
 - No passwords for now. The container uses trust authentication and is bound
@@ -139,8 +141,8 @@ both for the geologist:
    This is the Phase 1 acceptance check (section 8).
 
 Phase 2 (section 8) started on 25 December 2026; its build order and step 1
-are in section 10, "Phase 2, claim monitoring". Steps 1 to 5 are built; next is
-in-app alerts, once the owner says what should trigger one.
+are in section 10, "Phase 2, claim monitoring". Steps 1 to 6 are built, and the two acceptance checks pass on the data of 24 December; they are to be
+run again after the weekly sync due 31 December, the first with a week between two copies.
 Its sync side was partly done already: claimant
 names and inferred owners are loaded.
 
@@ -195,7 +197,7 @@ claimant names, so it belongs with Phase 2.
 | Company table | Starts from `docs/claimant-company-review.csv`, loaded as provisional and tracked; the owner corrects it in the app, and a reload never undoes the owner (owner, 25 December 2026) |
 | Market capitalization | Typed by hand with its date, starting from the review file. Yahoo Finance has no official API and is not open data; SEC EDGAR is open but gives shares, not price, and only for SEC filers; free tiers of commercial feeds were not tested for Toronto, Vancouver or Sydney listings. A feed can be added later: the owner would open a free account and the app be tested on 20 tickers (25 December 2026) |
 | Falling open | Two lists kept apart: "Closed by BLM", from BLM's closed-claims layer, dated "about" by its last-modified date; and "Payment overdue, may lapse", from the listings. Both worded as likely (owner, 25 December 2026) |
-| Alerts | In-app only |
+| Alerts | In-app only. Four triggers (owner, 25 December 2026): a tracked company stakes; a burst of new claims in one township; ground falls open; a Notice or Plan of Operations is new or leaves BLM's list. Everything in the 11 states, no watch list. An alert stays until dismissed |
 | Deposit types | Not modelled |
 | Later inputs | USMIN and the geochemistry database |
 | Prototype | Rebuilt cleanly; v0.2 kept in `legacy/v0.2` |
@@ -506,6 +508,29 @@ Step 2 of Phase 2, built, reviewed by three independent readers and checked in t
 - Checked against the real data by a reviewer's own SQL: all 3,069 stakers, the totals, ten profiles and all 605,411 claim owners agree. Of the 18,752 claims BLM entered in the last 90 days, 4,657 have no holder known yet.
 - Not done: no link from a claim on this page to the Explorer (the Explorer takes no address for a claim yet); tiers are not coloured on the Explorer map; market capitalization is typed one company at a time.
 
+### Alerts, 25 December 2026
+
+Step 6 of Phase 2, built, reviewed twice by independent readers and checked in the browser.
+
+- **The step (`alerts`, a few seconds, last in the order)** reads only what the other steps stored and writes `app.alert`. One alert stands for a company, a township or a case, never for one claim. The Alerts page (`/alerts.html`) lists them by the day they were raised; the bar of every page shows how many are waiting; the owner dismisses one, or all those shown, and can bring a dismissed one back.
+- **The four triggers:**
+  - *Tracked company stakes:* open claims whose current holder (listed or inferred) belongs to a tracked company, not yet alerted on for that company. A new claim has no named holder for two to four weeks (of the claims BLM entered in the last 7 days none has a listed one), so the memory is per claim and company: the alert comes when the holder becomes known, for as long as BLM entered the claim within `alert_company_days` (120). The alert says how many of the holders are inferred. A name the owner links to a company later is not news: the holder must be new to the app.
+  - *Staking burst:* `alert_burst_claims` (20) or more open claims entered by BLM in one township within `alert_burst_days` (14), when at least one is new to the runs. Counted over the days, not within one run, because BLM keys a block over several days. No second alert for a township within 14 days unless the new claims are a burst by themselves.
+  - *Ground likely open:* claims newly in `claims.closed_claim` with under 10% of their shape under open claims, per township. Closed claims without a shape cannot be judged; the run's message counts them.
+  - *Notice or Plan:* a case new to BLM's list, whenever BLM made it, and a case that has left the list.
+- **Nothing alerts twice.** `app.alert_item` remembers what a run has looked at. The first run alerts on the last 7 days only (`alert_first_run_days`) and takes everything older as known. A later run looks back 30 days (`alert_lookback_days`) plus the days since the state the last run worked from, so a pause, or a source that failed for weeks, loses nothing.
+- **First run, 25 December 2026:** 25 alerts. 2 companies (Barrick Mining Corporation 99 claims in T2S R37E, Headwater Gold Inc 32; all inferred holders), 16 bursts (the largest 272 claims in T25N R8E, Idaho, no holder known yet), 3 for ground likely open, 4 new Notices. A second run straight after raised none. A reviewer recomputed all 25 from the base tables: no difference.
+- **What the reviews found and what was changed:** the first version remembered a claim the day BLM entered it, before any holder was known, so most company staking would never have alerted; it counted a burst within one run; it missed a case listed long after BLM made it, a claim closing a second time, and anything older than 30 days after a pause. All are corrected and tested (migration 021 empties the alerts of the first version). On the page: dismissing several takes only those shown; inferred holders are said to be inferred; a case shows its number; the keyboard stays in place after a dismissal.
+- **Known limits:** a block staked across a township line is counted per township; a block spread over more than 14 days may not reach the threshold; a claim that reopens and closes again between two runs does not alert; `app.alert_item` grows by about 6,000 rows a week and is never pruned; a company alert can follow its staking by weeks, since it waits for a holder.
+- Routes: `GET /api/alerts`, `GET /api/alerts/count`, `POST /api/alerts/:id/dismiss`, `POST /api/alerts/:id/restore`, `POST /api/alerts/dismiss` (the ids shown).
+
+### Acceptance checks of Phase 2, 25 December 2026
+
+Step 7. Both pass on the copy of 24 December. They should be run again after the sync due 31 December, the first with a week of history.
+
+- **A week's new claims match BLM's service.** Counts asked of BLM's open-claims service (count only) against `claims.claim`: BLM entered 1,948 claims from 14 to 20 December and 2,328 from 7 to 13 December, 352 since 21 December, 605,411 open in all. The database holds the same four numbers.
+- **Top 20 stakers match a separate tally.** A tally written apart from the app's code (every open claim counted for each company, or untagged claimant, among its current holders) gives the same 20 names in the same order with the same counts as the Companies page, both by open claims (Nevada Gold Mines 28,927 to KGHM 2,886) and by claims entered in 90 days (RARE EARTH WORKS 1,108 to Guardian Metal Resources 169). It is a second computation, not the owner's hand tally: the owner may still check a few names against BLM's own reports.
+
 ### Falling open page and closed-claims sync, 25 December 2026
 
 Step 4 of Phase 2, built, reviewed by three independent readers and checked in the browser.
@@ -580,7 +605,7 @@ the Oregon service lie in Washington.
 - [ ] The geologist's hand check of 20 sample sections in the Explorer: the Phase 1 acceptance check (section 3).
 - [ ] Availability (Phase 3): `app.cell_score` cannot hold it alone. Prospectivity is required on every row and the table is keyed by commodity, while availability differs only between metals and non-metals. It needs its own table or a change to that one. Count placed claims (`claims.claim_placement`) as claimed ground, by their whole section rather than their quarters (section 10).
 - [ ] Explorer, later: colour claims by claimant tier (Phase 2); colour the grid by score (Phase 3); quarter-quarters and candidate outlining (Phase 4); an optional layer for the withdrawals that do not close land.
-- [ ] In-app alerts are agreed (section 5) and are step 6 of Phase 2. What triggers one, where it shows and whether it stays until dismissed are not yet decided.
+- [ ] Alerts are built (section 10). The thresholds are settings the owner may change: 20 claims make a burst (`alert_burst_claims`), within 14 days (`alert_burst_days`); one newly closed claim on likely open ground makes an alert (`alert_open_min_claims`). After a few weekly runs, say whether the list is too long or too short.
 - [ ] Withdrawal cases that close land but have no shape (105): place them from their land description, or show them as a count.
 - [x] Areas of Critical Environmental Concern: the owner confirmed on 24 December 2026 that all stay excluded. Excluding all is the cautious default; many remain legally open, and 5,749 claims have been made in them since 2024.
 - [ ] Wilderness Study Areas are open by the owner's decision although their surface limits are stricter than most ACECs. Flagged to the owner; no change requested.

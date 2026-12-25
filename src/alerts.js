@@ -4,7 +4,7 @@
 const KINDS = ['company_stakes', 'township_burst', 'ground_open', 'operation_new', 'operation_gone'];
 const refuse = (message, status = 400) => Object.assign(new Error(message), { status });
 
-const COLUMNS = `a.id::int, a.kind, a.sync_run_id::int AS run, to_char(a.raised_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS raised,
+const COLUMNS = `a.id::int, a.kind, a.sync_run_id::int AS run, a.raised_at AS raised,
   a.company_id AS "companyId", a.plss_id AS plss, a.case_number AS "caseNumber", a.geo_state AS state, a.n, a.detail,
   a.dismissed_at IS NOT NULL AS dismissed`;
 
@@ -32,15 +32,15 @@ async function readAlerts(db, query) {
   ).rows;
   const lastRun = (
     await db.query(
-      `SELECT to_char(finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, message FROM meta.sync_run
+      `SELECT finished_at AS at, message FROM meta.sync_run
         WHERE source_code = 'alerts' AND status IN ('ok', 'warning') ORDER BY id DESC LIMIT 1`
     )
   ).rows[0] ?? null;
   const settings = Object.fromEntries((
-    await db.query("SELECT key, value FROM meta.setting WHERE key IN ('alert_burst_claims', 'alert_open_min_claims', 'alert_lookback_days')")
+    await db.query("SELECT key, value FROM meta.setting WHERE key IN ('alert_burst_claims', 'alert_burst_days', 'alert_company_days')")
   ).rows.map((r) => [r.key, Number(r.value)]));
   const matching = (await db.query(`SELECT count(*)::int AS n FROM app.alert a WHERE ${where.join(' AND ')}`, params)).rows[0].n;
-  return { open: await openCount(db), show, kind, matching, counts, lastRun, burst: settings.alert_burst_claims, lookbackDays: settings.alert_lookback_days, alerts };
+  return { open: await openCount(db), show, kind, matching, counts, lastRun, burst: settings.alert_burst_claims, burstDays: settings.alert_burst_days, companyDays: settings.alert_company_days, alerts };
 }
 
 // Dismisses one alert, or brings it back.
@@ -54,17 +54,14 @@ async function setDismissed(db, id, dismissed) {
   return { open: await openCount(db) };
 }
 
-// Dismisses every open alert, or those of one kind. `upTo` is the highest id
-// the page was showing, so an alert raised since is not swept away unseen.
+// Dismisses the alerts the page names: those it was showing, and no other, so
+// that nothing raised since, or beyond what the page lists, goes unseen.
 async function dismissMany(db, body) {
-  const kind = body && body.kind !== undefined && body.kind !== null && body.kind !== '' ? body.kind : null;
-  if (kind !== null && !KINDS.includes(kind)) throw refuse('That is not a kind of alert.');
-  const upTo = body ? body.upTo : undefined;
-  if (!Number.isInteger(upTo) || upTo < 0) throw refuse('The page did not say which alerts it was showing.');
-  const done = await db.query(
-    `UPDATE app.alert SET dismissed_at = now() WHERE dismissed_at IS NULL AND id <= $1 AND ($2::text IS NULL OR kind = $2)`,
-    [upTo, kind]
-  );
+  const ids = body ? body.ids : undefined;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((id) => Number.isInteger(id) && id > 0)) {
+    throw refuse('The page did not say which alerts it was showing.');
+  }
+  const done = await db.query('UPDATE app.alert SET dismissed_at = now() WHERE dismissed_at IS NULL AND id = ANY ($1::bigint[])', [ids]);
   return { dismissed: done.rowCount, open: await openCount(db) };
 }
 

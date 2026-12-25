@@ -3,7 +3,10 @@ const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const count = (n) => number.format(n);
+const localFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const date = (iso) => (iso ? dateFormat.format(new Date(iso + 'T00:00:00Z')) : '');
+// BLM's days are UTC days; the moments of this app's own runs read in this PC's time, as on Data health.
+const localDay = (instant) => localFormat.format(new Date(instant));
 const plural = (n, one, many = one + 's') => count(n) + ' ' + (n === 1 ? one : many);
 const days = (from, to) => (from === to ? 'on ' + date(from) : 'from ' + date(from) + ' to ' + date(to));
 
@@ -43,47 +46,56 @@ const KINDS = {
   operation_gone: 'No longer listed',
 };
 const CASE = { notice: 'Notice', plan: 'Plan of Operations' };
-const at = (p, zoom = 9) => '#' + zoom + '/' + p.lat + '/' + p.lon;
+const at = (p, zoom = 9) => (p && p.lon !== null && p.lon !== undefined ? '#' + zoom + '/' + p.lat + '/' + p.lon : '');
 const place = (p) => p.label + ', ' + p.state;
 const explorer = (p, text) => el('a', { href: '/explorer.html' + at(p, 11.5) }, text);
+// An alert stays until it is dismissed, so its links ask for the longer period of the page they lead to.
+const activity = (query, p, zoom) => '/activity.html?when=alt' + (query ? '&' + query : '') + at(p, zoom);
+const inferredNote = (inferred, n) => (!inferred ? ''
+  : ' The holder is inferred from claims of the same name nearby' + (inferred < n ? ' for ' + count(inferred) + ' of them' : '') + '; no listing names it yet.');
 
 // What one alert says, and where it leads. The wording is the page's; the facts are as stored when it was raised.
 function describe(a) {
   const d = a.detail;
   if (a.kind === 'company_stakes') {
     const where = d.places.map((p) => place(p) + ' (' + count(p.n) + ')').join('; ');
+    const spread = d.townships === 0 ? '' : ', in ' + plural(d.townships, 'township') + ': ' + where + (d.townships > d.places.length ? ' and others' : '');
+    const unplaced = !d.unplaced ? '' : ' ' + (d.unplaced === a.n ? (a.n === 1 ? 'Its' : 'Their') + ' township is not known yet.' : count(d.unplaced) + ' of them ' + (d.unplaced === 1 ? 'has' : 'have') + ' no township known yet.');
     return {
-      text: d.company + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) + ', in ' + plural(d.townships, 'township') +
-        (where ? ': ' + where + (d.townships > d.places.length ? ' and others' : '') : '') + '.',
+      text: d.company + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) + spread + '.' + unplaced + inferredNote(d.inferred, a.n),
       links: [
         a.companyId ? el('a', { href: '/companies.html?company=' + a.companyId }, 'Company profile') : null,
-        a.companyId ? el('a', { href: '/activity.html?company=' + a.companyId + (d.places[0] ? at(d.places[0]) : '') }, 'Its new claims on the Activity map') : null,
+        a.companyId ? el('a', { href: activity('company=' + a.companyId, d.places[0]) }, 'Its new claims on the Activity map') : null,
       ],
     };
   }
   if (a.kind === 'township_burst') {
-    const who = (d.holders || []).map((h) => (h.name || 'no holder known yet') + ' ' + count(h.n)).join('; ');
+    const who = (d.holders || []).map((h) => (h.name || 'no holder known yet') + ' ' + count(h.n) + (!h.inferred ? '' : h.inferred < h.n ? ' (' + count(h.inferred) + ' of them inferred)' : ' (inferred)')).join('; ');
     return {
-      text: place(d) + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) + '.' + (who ? ' Lead holders: ' + who + '.' : ''),
-      links: [el('a', { href: '/activity.html' + at(d) }, 'Activity map'), explorer(d, 'Explorer')],
+      text: place(d) + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) +
+        (d.fresh < a.n ? ', ' + count(d.fresh) + ' of them since the last run' : '') + '.' + (who ? ' Lead holders: ' + who + '.' : ''),
+      links: [el('a', { href: activity('', d) }, 'Activity map'), explorer(d, 'Explorer')],
     };
   }
   if (a.kind === 'ground_open') {
     return {
-      text: place(d) + ': ' + plural(a.n, 'claim') + ' closed by BLM about ' + days(d.from, d.to).replace(/^on /, '') +
+      text: place(d) + ': ' + plural(a.n, 'claim') + ' closed by BLM ' + (d.from === d.to ? 'about ' + date(d.from) : 'between about ' + date(d.from) + ' and ' + date(d.to)) +
         ', on ground likely open: no open claim is recorded on it' + (d.acres ? ' (' + count(d.acres) + ' acres on record)' : '') + '. ' +
         plural(d.openClaims, 'open claim') + ' in the township. Land status is not checked.',
-      links: [el('a', { href: '/falling-open.html?ground=open' + at(d) }, 'Falling open map'), explorer(d, 'Explorer, for the land status')],
+      links: [el('a', { href: '/falling-open.html?when=alt&ground=open' + at(d) }, 'Falling open map'), explorer(d, 'Explorer, for the land status')],
     };
   }
   const what = CASE[d.kind] || 'Case';
-  const facts = [d.name, d.operator, d.commodity, a.state, d.acres ? count(d.acres) + ' acres' : null].filter(Boolean).join(', ');
+  const located = d.lon !== null && d.lon !== undefined;
+  const facts = [d.name, 'case ' + a.caseNumber, d.operator, d.commodity, a.state, d.acres ? count(d.acres) + ' acres' : null].filter(Boolean).join(', ');
   return {
-    text: a.kind === 'operation_new'
-      ? 'New ' + what + ', ' + (d.disposition || 'status not given').toLowerCase() + ', entered by BLM on ' + date(d.entered) + ': ' + facts + '.'
-      : what + ' no longer in BLM\'s list of open cases, first missed on ' + date(d.gone) + ': ' + facts + '. BLM gives no reason: it may be closed, expired or withdrawn.',
-    links: [d.lon !== null && d.lon !== undefined ? el('a', { href: '/activity.html' + at(d, 10) }, 'Activity map') : null,
-      d.lon !== null && d.lon !== undefined ? explorer(d, 'Explorer') : null],
+    text: (a.kind === 'operation_new'
+      ? 'New ' + what + ' in BLM\'s list, ' + (d.disposition || 'status not given').toLowerCase() + ', entered by BLM on ' + date(d.entered) + ': ' + facts + '.'
+      : what + ' no longer in BLM\'s list of open cases, first missed on ' + date(d.gone) + ': ' + facts + '. BLM gives no reason: it may be closed, expired or withdrawn.') +
+      (located ? '' : ' BLM gives it no shape, so it is not on the map.'),
+    // The Activity map draws the cases BLM lists, so a case that left the list has only its place to show.
+    links: !located ? [] : a.kind === 'operation_new' ? [el('a', { href: activity('', d, 10) }, 'Activity map'), explorer(d, 'Explorer')]
+      : [explorer(d, 'Where it was, on the Explorer')],
   };
 }
 
@@ -99,12 +111,13 @@ const changed = (open) => document.dispatchEvent(new CustomEvent('alerts-changed
 function draw() {
   const d = latest;
   $('summary').textContent = d.open === 0 ? 'No alert is waiting.' : plural(d.open, 'alert') + ' not dismissed.';
-  $('about').textContent = (d.lastRun ? 'Alerts were last worked out on ' + date(d.lastRun.day) + ', after a sync. ' : 'No alerts have been worked out yet: they follow each sync. ') +
+  $('about').textContent = (d.lastRun ? 'Alerts were last worked out on ' + localDay(d.lastRun.at) + ', after a sync. ' : 'No alerts have been worked out yet: they follow each sync. ') +
     'One alert stands for a company, a township or a case, never for a single claim. A burst is ' + d.burst +
-    ' or more new claims in one township in one run. New goes by the day BLM entered the claim or case.';
+    ' or more new claims in one township within ' + d.burstDays + ' days. New goes by the day BLM entered the claim. ' +
+    'A new claim has no named holder for some weeks, so a company\'s alert can follow its staking by up to ' + d.companyDays + ' days.';
   const shownOpen = d.alerts.filter((a) => !a.dismissed);
   $('dismiss-all').hidden = shownOpen.length === 0;
-  $('dismiss-all').textContent = 'Dismiss all ' + (d.kind ? 'of this kind' : 'alerts') + ' (' + count(shownOpen.length) + ')';
+  $('dismiss-all').textContent = 'Dismiss ' + (d.matching > d.alerts.length ? 'the ' + count(shownOpen.length) + ' shown' : 'all ' + (d.kind ? 'of this kind' : 'alerts') + ' (' + count(shownOpen.length) + ')');
 
   if (d.alerts.length === 0) {
     $('list').replaceChildren(el('p', {}, d.show === 'all' ? 'No alert has been raised' + (d.kind ? ' of this kind' : '') + ' yet.'
@@ -113,9 +126,9 @@ function draw() {
   }
   // Grouped by the day they were raised, newest first.
   const byDay = new Map();
-  for (const a of d.alerts) byDay.set(a.raised, [...(byDay.get(a.raised) || []), a]);
+  for (const a of d.alerts) { const day = localDay(a.raised); byDay.set(day, [...(byDay.get(day) || []), a]); }
   $('list').replaceChildren(...[...[...byDay].flatMap(([day, alerts]) => [
-    el('h2', {}, 'Raised on ' + date(day)),
+    el('h2', {}, 'Raised on ' + day),
     el('ul', { className: 'alert-list' }, ...alerts.map((a) => {
       const { text, links } = describe(a);
       const kept = links.filter(Boolean);
@@ -123,9 +136,9 @@ function draw() {
         el('div', {},
           el('span', { className: 'tag kind ' + a.kind }, KINDS[a.kind]),
           a.dismissed ? el('span', { className: 'tag' }, 'dismissed') : null,
-          el('p', {}, text),
+          el('p', { id: 'alert-' + a.id }, text),
           kept.length > 0 ? el('p', { className: 'links' }, ...kept.flatMap((link, i) => (i === 0 ? [link] : [' · ', link]))) : null),
-        el('button', { type: 'button', className: 'plain', onclick: () => toggle(a) }, a.dismissed ? 'Bring back' : 'Dismiss'));
+        el('button', { type: 'button', className: 'plain', 'data-alert': a.id, 'aria-describedby': 'alert-' + a.id, onclick: () => toggle(a) }, a.dismissed ? 'Bring back' : 'Dismiss'));
     })),
   ]), d.matching > d.alerts.length ? el('p', { className: 'note' }, 'The newest ' + count(d.alerts.length) + ' of ' + count(d.matching) + ' are shown.') : null].filter(Boolean));
 }
@@ -152,6 +165,8 @@ async function refresh() {
 }
 
 async function toggle(a) {
+  const buttons = [...$('list').querySelectorAll('button[data-alert]')];
+  const position = buttons.findIndex((b) => b.dataset.alert === String(a.id));
   try {
     await send('/api/alerts/' + a.id + (a.dismissed ? '/restore' : '/dismiss'));
     said(a.dismissed ? 'Brought back.' : 'Dismissed. Tick "Show dismissed alerts too" to see it again.');
@@ -159,19 +174,28 @@ async function toggle(a) {
     said(err.message, true);
   }
   await refresh();
+  // The list was drawn again: keep the keyboard where it was, on this alert or the one that took its place.
+  const now = [...$('list').querySelectorAll('button[data-alert]')];
+  const next = now.find((b) => b.dataset.alert === String(a.id)) || now[Math.min(position, now.length - 1)];
+  if (next) next.focus(); else { $('summary').tabIndex = -1; $('summary').focus(); }
 }
 
 $('dismiss-all').addEventListener('click', async () => {
   const shown = latest ? latest.alerts.filter((a) => !a.dismissed) : [];
   if (shown.length === 0) return;
   try {
-    // Only what this page was showing: an alert raised since stays.
-    const done = await send('/api/alerts/dismiss', { kind: $('kind').value || null, upTo: Math.max(...latest.alerts.map((a) => a.id)) });
+    // Only what this page was showing: an alert raised since, or beyond the list, stays.
+    const done = await send('/api/alerts/dismiss', { ids: shown.map((a) => a.id) });
     said(plural(done.dismissed, 'alert') + ' dismissed.');
   } catch (err) {
     said(err.message, true);
   }
   await refresh();
+  // The button goes when nothing is left to dismiss: keep the keyboard on the page's first alert, or its summary.
+  if ($('dismiss-all').hidden) {
+    const next = $('list').querySelector('button[data-alert]');
+    if (next) next.focus(); else { $('summary').tabIndex = -1; $('summary').focus(); }
+  }
 });
 
 const q = new URLSearchParams(location.search);
