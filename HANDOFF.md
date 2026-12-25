@@ -39,7 +39,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
 | Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes on the data of 24 December; run it again after the weekly sync due 31 December. See section 10, Phase 2 |
-| Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The geologist's hand check is still to come. See section 10, Phase 3 |
+| Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The owner confirmed the sample sections and the district list. See section 10, Phase 3 |
 | Other pages | Candidates (Phase 4) not started |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
 | Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
@@ -177,6 +177,7 @@ claimant names, so it belongs with Phase 2.
 | Prospectivity (v1) | 60% MRDS points matching the commodity (commod1 to commod3), 40% recent staking within 5 km. Weights are editable |
 | MRDS points | Those in the cell or within 5 km of its edge count, for townships and sections alike (owner, 25 December 2026) |
 | Recent staking | Lode and placer claims BLM entered in the last 90 days, in the cell or within 5 km of its edge (owner, 25 December 2026) |
+| No district bias | Ground is scored blind, from the loaded evidence only (owner, 25 December 2026). No list of known districts may feed a score, a weight or a ranking. `docs/known-districts.csv` is read only by `npm run check:districts`, a test run by hand after the scores exist |
 | Competitor staking | Raises prospectivity of neighbouring ground, weighted by claimant tier: large tracked company 3, other tracked company 2, untracked company 1, Private Individuals 0.5 |
 | Large company | Market capitalization above US$100 million |
 | Availability | Share of the cell that is open land and not covered by an active claim |
@@ -636,8 +637,8 @@ the Oregon service lie in Washington.
 - [x] The geologist answered the five questions on the draft rules ([docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md)).
 - [ ] The geologist's review of the rules those answers do not cover, due before Phase 1 ends (section 5): 92 of the 94 type rules and all 16 segregation wordings are still `reviewed = false`.
 - [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).
-- [ ] The geologist's hand check of 20 sample sections in the Explorer: the Phase 1 acceptance check (section 3), and now also of Phase 3. The 20 sections are drawn: `docs/sample-sections.csv`.
-- [ ] The geologist's look at `docs/known-districts.csv` (section 10, Phase 3): correct the list, then `npm run check:districts`.
+- [x] The 20 sample sections (`docs/sample-sections.csv`), the hand check of Phases 1 and 3: the owner confirmed on 25 December 2026 that the data is correct. The hand-check columns were left empty.
+- [x] `docs/known-districts.csv`: the owner confirmed on 25 December 2026 that the data is correct.
 - [ ] Defaults of Phase 3 to confirm or change: the number of records for a full score, 100 weighted claims for full staking, thorium left out of rare earths, and section scores kept without history.
 - [x] Availability (Phase 3): kept apart from prospectivity in `app.cell_land` (migration 023); placed claims count by their whole section.
 - [ ] Explorer, later: colour claims by claimant tier (Phase 2); quarter-quarters and candidate outlining (Phase 4); an optional layer for the withdrawals that do not close land.
