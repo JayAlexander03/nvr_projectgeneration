@@ -62,7 +62,7 @@ A 0 to 100 score for a grid cell and commodity: mineral records (MRDS) matching 
 The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for rare earths and fluorite it carries a warning.
 
 **Ground to stake**
-Sections with strong evidence of a commodity (mineral score 60 or more) that are at least 50% likely open. What the map opens on. Recent staking is marked on it and never ranks it. A township is coloured by how many such sections it holds.
+Sections with strong evidence of a commodity (mineral score 60 or more) that are at least 50% likely open. What the map opens on. Recent staking is marked on it and never ranks it. A township is coloured by how many such sections it holds; from zoom 13 each 40-acre cell is judged on its own.
 
 **Candidate**
 A set of quarter-quarter sections saved by the geologist for one commodity. It cannot be saved over an active claim or closed ground.

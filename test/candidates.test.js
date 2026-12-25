@@ -125,6 +125,71 @@ const scoreSections = async () => {
   await db.query(`INSERT INTO app.cell_mrds (grid_level, cell_id, commodity_code, points, score) VALUES ('section', '${S1}', 'au', 3, 100), ('section', '${S2}', 'au', 1, 50)`);
 };
 
+// Ground to stake by 40-acre cell. Gold records at the west edge of section 1, one of them repeated.
+const VIEW = '/api/explorer/ground-cells?west=-117.01&south=38.99&east=-116.98&north=39.02&commodity=';
+const readCells = (plss = T) => send('/api/explorer/ground-cells', 'POST', { plss });
+async function goodGround() {
+  await scoreSections();
+  await db.query("UPDATE app.commodity SET mrds_full = 3, mrds_aliases = CASE code WHEN 'au' THEN '{Gold}'::text[] WHEN 'f' THEN '{Fluorine-Fluorite}' ELSE mrds_aliases END");
+  await db.query('TRUNCATE geo.mrds CASCADE');
+  for (const [id, lon, twin] of [['1', -117.001], ['2', -117.002], ['3', -117.0545], ['4', -117.003, '1'], ['5', -117.2]]) {
+    await db.query('INSERT INTO geo.mrds (dep_id, site_name, geom, duplicate_of) VALUES ($1, $1, ST_SetSRID(ST_MakePoint($2, 39.005), 4326), $3)', [id, lon, twin ?? null]);
+    for (const [n, name] of ['Gold', 'Fluorine-Fluorite'].entries()) await db.query("INSERT INTO geo.mrds_commodity VALUES ($1, $2, $3, 'X', 'Primary')", [id, n + 1, name]);
+  }
+  await db.query(`INSERT INTO app.cell_land (grid_level, cell_id, avail_metal, avail_nonmetal, open_share, private_share, designation_share, withdrawn_share, withdrawn_nonmetal_share, claimed_share)
+    VALUES ('section', '${S1}', 40, 40, 80, 20, 0, 0, 0, 40), ('section', '${S2}', 0, 0, 0, 0, 0, 0, 0, 0) ON CONFLICT (grid_level, cell_id) DO UPDATE SET avail_metal = EXCLUDED.avail_metal`);
+}
+
+test('ground to stake by 40-acre cell: only townships with a good section in view, each copied once', async () => {
+  assert.equal((await readCells()).status, 409, 'not before the ground is scored');
+  assert.equal(blm.asked.length, 0);
+  await goodGround();
+  assert.deepEqual((await send(VIEW + 'au')).data, { townships: [{ plss: T, label: 'T26N R48E', stored: false }] });
+  assert.deepEqual((await send(VIEW + 'ag')).data, { townships: [] }, 'no evidence of silver');
+  assert.deepEqual((await send(VIEW.replace('-117.01', '-116.98').replace('east=-116.98', 'east=-116.97') + 'au')).data, { townships: [] }, 'section 2 has no open ground');
+  assert.equal(blm.asked.length, 0, 'asking what is worth reading copies nothing');
+  for (const wrong of ['?west=-117', VIEW.replace('-117.01', '-100').slice(26) + 'au', VIEW.replace('-117.01', '-160').slice(26) + 'au', '?west=&south=&east=&north=']) {
+    assert.equal((await send('/api/explorer/ground-cells' + wrong)).status, 400, wrong);
+  }
+  assert.equal((await readCells('NV999999N9999E9')).status, 404);
+  assert.equal((await readCells({ a: 1 })).status, 404);
+  assert.equal((await send('/api/explorer/ground-cells', 'POST', { plss: T }, {})).status, 403);
+  blm.fail = 'offline';
+  assert.equal((await readCells()).status, 424);
+  blm.fail = null;
+  blm.asked = [];
+
+  const [first, again] = await Promise.all([readCells(), readCells()]);
+  assert.deepEqual([first.status, again.status, blm.asked.length], [200, 200, 1]);
+  assert.deepEqual(first.data.cells, again.data.cells);
+  assert.equal((await readCells()).data.copied, false);
+  assert.equal((await send(VIEW + 'au')).data.townships[0].stored, true);
+  // A claim without a shape closes its whole section here, as in the section's score.
+  assert.ok(first.data.cells.filter((c) => c.section === '01').every((c) => c.placed === 1 && Object.keys(c.ground).length === 0));
+  await db.query('DELETE FROM claims.claim_placement');
+  await claim('NV2B', box(-117, 39, 2 * w, 2 * h));
+  const newSync = () => db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('blm_claims_open', 'ok', now())");
+  await newSync();
+  const { data: now } = await readCells();
+  const cells = new Map(now.cells.filter((c) => c.section === '01').map((c) => [c.label, c]));
+  assert.equal(first.data.cells.filter((c) => c.approximate).length, first.data.approximate);
+  // Record 3 is 5 km from the west edge only: the west column has it, the east one does not. The repeat never counts twice.
+  assert.deepEqual([cells.get('SWSW').evidence.au, cells.get('SESE').evidence.au], [{ points: 3, score: 100 }, { points: 2, score: 79 }]);
+  const good = (code) => [...cells.values()].filter((c) => c.ground[code]).map((c) => c.label + (c.ground[code] === 'doubt' ? '?' : '')).sort();
+  // Not the west column's top (private), the south west quarter and SENE (claimed), SESE (wilderness). SWSE is 60 percent open.
+  assert.deepEqual(good('au'), ['Lot 1', 'NENW', 'NESE', 'NWNE', 'NWSE', 'SENW', 'SWNE', 'SWSE']);
+  assert.deepEqual(good('f'), ['Lot 1', 'NENW', 'NESE', 'NWNE?', 'NWSE', 'SENW', 'SWNE', 'SWSE'], 'open only if fluorite counts as a metal');
+  assert.deepEqual(good('ag'), []);
+  assert.deepEqual([cells.get('SENE').claims, cells.get('SENE').state.metal, cells.get('NWNW').shares.private, cells.get('SWSE').open.metal], [1, 'claimed', 100, 60]);
+  // What can be picked for a candidate and what is coloured agree.
+  assert.equal((await save(good('au').filter((n) => n !== 'Lot 1'))).status, 201);
+
+  // A new claim shows once a sync has finished.
+  await claim('NV9', box(-117 + 2 * w, 39 + h, w, h));
+  await newSync();
+  assert.deepEqual((await readCells()).data.cells.find((c) => c.label === 'NWSE' && c.section === '01').ground, {});
+});
+
 test('a township is copied from BLM once, and ground without cells is cut into approximate ones', async () => {
   const [first, again] = await Promise.all([open(), open()]); // at the same time: one copy
   assert.equal(first.status, 200);

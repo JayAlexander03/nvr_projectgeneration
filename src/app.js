@@ -13,6 +13,7 @@ const { readActivity, readTownship, readActivitySetup, readOperations } = requir
 const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./falling-open');
 const { createArcgisClient } = require('./arcgis');
 const { createCells } = require('./cells');
+const { createGroundCells } = require('./ground-cells');
 const { createCandidates } = require('./candidates');
 const { exportCandidate } = require('./export');
 const { readAlerts, setDismissed, dismissMany, openCount } = require('./alerts');
@@ -23,7 +24,7 @@ const MAPLIBRE = path.dirname(require.resolve('maplibre-gl/package.json'));
 
 // `tileDb` is the pool the map tiles are built on, kept apart from `db` so a
 // map full of tiles cannot hold up the pages. `arcgis` is asked for one thing only,
-// the 40-acre cells of a township the geologist outlines in for the first time.
+// the 40-acre cells of a township the geologist outlines in, or zooms in to on Ground to stake, for the first time.
 function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retries: 1, timeoutMs: 25000 }) }) {
   const app = express();
   const tiles = createTiles(tileDb);
@@ -31,6 +32,7 @@ function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retrie
   const commodities = createCommodities(db);
   const cells = createCells(db, arcgis);
   const candidates = createCandidates(db);
+  const groundCells = createGroundCells(db, cells);
   app.disable('x-powered-by');
 
   // The app has no login, so it answers only to this PC's own address, and
@@ -69,6 +71,17 @@ function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retrie
       return res.status(400).json({ error: 'lon and lat are needed' });
     }
     res.set('cache-control', 'no-store').json(await readPlace(db, lon, lat));
+  });
+
+  // Ground to stake by 40-acre cell: which townships of a view are worth reading, then one at a time.
+  app.get('/api/explorer/ground-cells', async (req, res) => {
+    const [west, south, east, north] = ['west', 'south', 'east', 'north'].map((side) => (/^-?\d/.test(req.query[side]) ? Number(req.query[side]) : NaN));
+    res.set('cache-control', 'no-store').json(await groundCells.inView({ west, south, east, north, commodity: req.query.commodity }));
+  });
+
+  // Not a GET: it may copy the township from BLM and store it.
+  app.post('/api/explorer/ground-cells', express.json({ limit: '1kb' }), async (req, res) => {
+    res.set('cache-control', 'no-store').json(await groundCells.read(req.body?.plss));
   });
 
   app.get('/api/explorer/claims', async (req, res) => {

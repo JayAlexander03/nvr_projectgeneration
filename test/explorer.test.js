@@ -217,6 +217,7 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
     const t = await tile(layer, z);
     assert.ok(t.includes('w_f') && t.includes('x_f') && !t.includes('w_au') && !t.includes('k_f'), layer);
   }
+  assert.ok((await tile('section-ground', 13)).includes('plss_id'), 'the map hides the sections of a township whose cells it draws');
   assert.deepEqual((await readSetup(pool)).ground, { evidence: 60, open: 50, found: [{ code: 'f', sections: 1, townships: 1, doubtful: 1 }] });
   await noGround();
   await finishSync();

@@ -2,6 +2,7 @@
 // /tiles; only the background is fetched from OpenStreetMap.
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { cellLayers, createOutline } from '/outline.js';
+import { CELL_ZOOM, createGroundCells, groundCellSource } from '/ground-cells.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -36,7 +37,7 @@ async function ask(url, options) {
     throw new Error('The app is not answering. Start it with: npm start');
   }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(body.error || 'The app answered with an error (' + response.status + ').'), { cells: body.cells });
+  if (!response.ok) throw Object.assign(new Error(body.error || 'The app answered with an error (' + response.status + ').'), { cells: body.cells, status: response.status });
   return body;
 }
 const send = (url, method, body) => ask(url, { method, headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -103,7 +104,7 @@ const GROUPS = {
   withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
   minerals: ['minerals-uncounted', 'minerals'],
   samples: ['samples'],
-  staked: ['township-staked', 'section-staked'],
+  staked: ['township-staked', 'section-staked', 'section-near-staked', 'cell-staked'],
   estate: ['estate-fill'],
   candidates: ['candidates-casing', 'candidates-line', 'candidates-rejected', 'candidate-labels'],
   grid: ['townships-line', 'sections-line', 'township-labels', 'section-labels'],
@@ -131,6 +132,8 @@ const remember = () => {
 let setup = null;
 let map = null;
 let lastPlace = null;
+let lastCell = null; // the 40-acre cell the open report starts with
+let groundCells = null; // the 40-acre cells of ground to stake, once the map is up
 let outline = null; // the outline mode, once the map is up
 const outlining = () => outline !== null && outline.active;
 
@@ -146,6 +149,7 @@ function buildStyle() {
     selected: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     cells: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', tolerance: 0.1 },
     candidates: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+    'ground-cells': groundCellSource,
   };
   for (const layer of setup.layers) {
     // Past zoom 14 the same tiles are stretched: shapes are exact enough there.
@@ -177,9 +181,16 @@ function buildStyle() {
     { id: 'township-scores-fill', type: 'fill', ...from('township-scores'), maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
     { id: 'section-scores-fill', type: 'fill', ...from('section-scores'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
     { id: 'township-ground-fill', type: 'fill', ...from('township-ground'), maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
-    { id: 'section-ground-fill', type: 'fill', ...from('section-ground'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    { id: 'section-ground-fill', type: 'fill', ...from('section-ground'), minzoom: 11, maxzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    // Closer in: the 40-acre cells, and the sections of townships whose cells are not read yet.
+    { id: 'section-near-ground-fill', type: 'fill', ...from('section-ground'), minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    { id: 'cell-ground-fill', type: 'fill', source: 'ground-cells', minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
     { id: 'township-staked', type: 'fill', ...from('township-ground'), minzoom: 7, maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
-    { id: 'section-staked', type: 'fill', ...from('section-ground'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
+    { id: 'section-staked', type: 'fill', ...from('section-ground'), minzoom: 11, maxzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
+    { id: 'section-near-staked', type: 'fill', ...from('section-ground'), minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
+    { id: 'cell-staked', type: 'fill', source: 'ground-cells', minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
+    { id: 'cell-line', type: 'line', source: 'ground-cells', minzoom: CELL_ZOOM, filter: ['!', ['get', 'approximate']], layout: { visibility: 'none' }, paint: { 'line-color': COLOR.ink, 'line-opacity': 0.35, 'line-width': 0.6 } },
+    { id: 'cell-line-approximate', type: 'line', source: 'ground-cells', minzoom: CELL_ZOOM, filter: ['get', 'approximate'], layout: { visibility: 'none' }, paint: { 'line-color': COLOR.ink, 'line-opacity': 0.35, 'line-width': 0.6, 'line-dasharray': [4, 4] } },
 
     { id: 'density-fill', type: 'fill', ...from('claim-density'), maxzoom: 10,
       paint: { 'fill-color': DENSITY, 'fill-opacity': 0.7, 'fill-outline-color': 'rgba(255,255,255,0.5)' } },
@@ -261,12 +272,27 @@ function applyVisibility(group, only) {
 function groundNote(c) {
   const found = setup.ground.found.find((g) => g.code === c.code);
   const name = c.name.toLowerCase();
-  return (map.getZoom() < 11 ? 'Click a coloured township to see its sections. ' : 'Click a section for its report. ') +
+  const near = map.getZoom() >= CELL_ZOOM;
+  return (near ? 'Each 40-acre cell is judged on its own, and has no colour where an open claim lies on it or, without a shape, somewhere in its section. Click one for its report. '
+    : map.getZoom() < 11 ? 'Click a coloured township to see its sections. ' : 'Zoom in for 40-acre cells, or click a section for its report. ') +
     (found ? plural(found.sections, 'section') + ' in ' + plural(found.townships, 'township') + ' ' + (found.sections === 1 ? 'qualifies' : 'qualify') + ' for ' + name : 'No section qualifies for ' + name) +
     ': evidence of ' + setup.ground.evidence + ' or more from mineral records there or within ' + setup.nearbyKm + ' km, and at least ' + setup.ground.open + '% likely open. ' +
     'Blank ground can also be unexplored: the records only show where it is already known.' +
     (map.getZoom() < 11 ? ' A township not divided into sections counts as one.' : '') +
     (found?.doubtful ? ' ' + plural(found.doubtful, 'section') + (found.doubtful === 1 ? ' is' : ' are') + ' open only if ' + name + ' counts as a metal, and drawn paler' + (map.getZoom() < 11 ? ', as is a township where that is half of them or more. ' : '. ') + c.metals_doubt : '');
+}
+
+// Which cells of the grid ground to stake is drawn on at this zoom.
+const groundLevel = () => (map.getZoom() < 11 ? 'township' : map.getZoom() < CELL_ZOOM ? 'section' : 'cell');
+const GROUND_LAYERS = { township: ['township'], section: ['section', 'section-near', 'cell'] };
+let withCells = []; // the townships whose 40-acre cells are drawn
+
+function applyStaked() {
+  const staked = ['has', 'k_' + commodity().code];
+  const waiting = ['!', ['in', ['get', 'plss_id'], ['literal', withCells]]];
+  for (const layer of ['township', 'section', 'cell']) map.setFilter(layer + '-staked', staked);
+  map.setFilter('section-near-staked', ['all', staked, waiting]);
+  map.setFilter('section-near-ground-fill', waiting);
 }
 
 // Ground to stake, prospectivity or availability for the commodity picked, by township and from zoom 11 by section.
@@ -282,11 +308,12 @@ function applyScores() {
     // Paler where the ground is open only if the commodity counts as a metal.
     const strength = state.colour === 'ground' ? ['case', ['has', 'x_' + c.code], 0.45, 0.8] : 0.8;
     for (const level of ['township', 'section']) {
-      const id = level + fills;
-      map.setPaintProperty(id, 'fill-color', ['step', value, 'rgba(0,0,0,0)', ...levels[level].flatMap(([from, color]) => [from, color])]);
-      map.setPaintProperty(id, 'fill-opacity', ['step', value, 0, levels[level][0][0], strength]);
-      map.setFilter(level + '-staked', ['has', 'k_' + c.code]);
+      for (const id of (state.colour === 'ground' ? GROUND_LAYERS[level] : [level]).map((layer) => layer + fills)) {
+        map.setPaintProperty(id, 'fill-color', ['step', value, 'rgba(0,0,0,0)', ...levels[level].flatMap(([from, color]) => [from, color])]);
+        map.setPaintProperty(id, 'fill-opacity', ['step', value, 0, levels[level][0][0], strength]);
+      }
     }
+    applyStaked();
     $('score-key').replaceChildren(...steps.map(([, color, text]) => {
       const swatch = el('span', { className: 'swatch' });
       swatch.style.background = color;
@@ -313,16 +340,17 @@ function applyScores() {
   const ground = state.colour === 'ground';
   map.setLayoutProperty('township-scores-fill', 'visibility', steps && !ground && !outlining() ? 'visible' : 'none');
   map.setLayoutProperty('section-scores-fill', 'visibility', steps && !ground && !byTownship && !outlining() ? 'visible' : 'none');
-  for (const id of ['township-ground-fill', 'section-ground-fill']) map.setLayoutProperty(id, 'visibility', inGround() ? 'visible' : 'none');
+  for (const id of ['township-ground-fill', 'section-ground-fill', 'section-near-ground-fill', 'cell-ground-fill', 'cell-line', 'cell-line-approximate']) map.setLayoutProperty(id, 'visibility', inGround() ? 'visible' : 'none');
   $('score-note').hidden = !steps;
   const shown = inGround();
   $('staked-box').hidden = !shown;
   $('score-title').hidden = !shown;
   $('staked-key').textContent = 'Claims entered in the last ' + setup.days + ' days there or nearby, for any mineral. From zoom 7';
-  $('score-title').textContent = map.getZoom() < 11 ? 'Good sections in each township' : 'Evidence of ' + c.name.toLowerCase() + ' in each section, 0 to 100';
+  $('score-title').textContent = { township: 'Good sections in each township', section: 'Evidence of ' + c.name.toLowerCase() + ' in each section, 0 to 100', cell: 'Evidence of ' + c.name.toLowerCase() + ' in each 40-acre cell, 0 to 100' }[groundLevel()];
   $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && c.code === 'f') || outlining();
   if (steps && outlining()) $('score-note').textContent = 'The grid is not coloured while a candidate is outlined.';
   for (const group of ['claims', 'placed', 'surface', 'estate', 'designations', 'withdrawals', 'staked']) applyVisibility(group);
+  groundCells?.refresh();
 }
 
 // "Closed except to metals" closes ground for some commodities only.
@@ -417,6 +445,33 @@ function claimRows(claims, extra = () => null) {
   ));
 }
 const CLAIM_HEAD = ['Claim', 'Serial number', 'Type', 'Holder', 'Located'];
+
+// The 40-acre cell clicked, where its township has been read.
+function cellBlock(cell) {
+  const c = commodity();
+  const kind = c.is_metal ? 'metal' : 'nonMetal';
+  const name = c.name.toLowerCase();
+  const found = cell.evidence[c.code] ?? { score: 0, points: 0 };
+  const good = cell.ground[c.code];
+  const { shares } = cell;
+  const closed = [[shares.designation, 'in a closing designation'], [shares.withdrawn, 'withdrawn'], [c.is_metal ? 0 : shares.nonmetal, 'closed except to metals'], [shares.other, 'under another manager or none on record'],
+    [shares.split ?? 0, 'private land over federal minerals (possible under special rules, not counted as likely open)'], [shares.private - (shares.split ?? 0), 'private']]
+    .filter(([n]) => n >= 1).map(([n, text]) => n + '% ' + text);
+  const short = [found.score < setup.ground.evidence ? 'evidence ' + found.score + ' of 100, ' + setup.ground.evidence + ' needed' : null,
+    cell.claims > 0 ? plural(cell.claims, 'open claim lies', 'open claims lie') + ' on it' : null,
+    cell.claims === 0 && cell.placed > 0 ? plural(cell.placed, 'open claim') + ' without a shape ' + (cell.placed === 1 ? 'lies' : 'lie') + ' somewhere in its section, so the whole section counts as claimed' : null,
+    cell.claims === 0 && cell.open[kind] < setup.ground.open ? cell.open[kind] + '% likely open, ' + setup.ground.open + '% needed'
+      : cell.claims === 0 && cell.state[kind] === 'closed' ? 'half of it or more is closed' : null].filter(Boolean);
+  const notes = [closed.length > 0 ? closed.join(', ') : null,
+    good === 'doubt' ? 'open only if ' + name + ' counts as a metal' : null,
+    shares.study >= 1 ? 'in a Wilderness Study Area: open, with stricter surface rules' : null,
+    cell.unshown >= 10 ? 'no federal minerals are shown under ' + cell.unshown + '% of it: check the Master Title Plat' : null].filter(Boolean);
+  return block('40-acre cell ' + cell.label,
+    el('p', {}, el('strong', {}, 'Ground to stake for ' + name + ': ' + (good ? (good === 'doubt' || cell.unshown >= 50 ? 'Yes, not certain' : 'Yes') : 'No')),
+      '. ' + (good ? 'Evidence ' + found.score + ' of 100, from ' + plural(found.points, 'mineral record') + ' there or within ' + setup.nearbyKm + ' km, and ' + cell.open[kind] + '% likely open.' : (short.join('; ') || 'see below').replace(/^./, (a) => a.toUpperCase()) + '.') +
+      (notes.length > 0 ? ' Also: ' + notes.join('; ') + '.' : '')),
+    el('p', { className: 'note' }, count(Math.round(cell.acres)) + ' acres' + (cell.approximate ? ', approximate: BLM has no such cell here' : ', as BLM maps it') + '. The rest of this report is about the whole section.'));
+}
 
 // Both scores of the section for the commodity picked, with what they are made of.
 function scoreBlock(place) {
@@ -560,6 +615,9 @@ function drawReport(place) {
     ? el('li', {}, 'No open claim is on record on ' + scope + '.')
     : el('li', { className: 'bad' }, plural(claimCount, 'open claim covers', 'open claims cover') + ' part of ' + scope + '.'));
   for (const c of place.candidates) lines.push(el('li', {}, 'In candidate ', el('a', { href: '/candidates.html?id=' + c.id }, c.name), ' (' + c.commodity.toLowerCase() + ', ' + c.status.toLowerCase() + ').'));
+  const cell = inGround() && section && groundLevel() === 'cell' ? groundCells?.find(place.point.lon, place.point.lat) : null;
+  lastCell = cell;
+  if (cell) body.push(cellBlock(cell));
   body.push(el('ul', { className: 'facts' }, ...lines));
   if (section) body.push(scoreBlock(place));
 
@@ -619,7 +677,7 @@ function drawReport(place) {
   $('report-body').replaceChildren(...body);
   $('report').scrollTop = 0;
   map.getSource('selected').setData(section
-    ? { type: 'Feature', geometry: section.outline, properties: {} }
+    ? { type: 'FeatureCollection', features: [section.outline, ...(cell ? [cell.shape] : [])].map((geometry) => ({ type: 'Feature', geometry, properties: {} })) }
     : { type: 'Feature', geometry: { type: 'Point', coordinates: [place.point.lon, place.point.lat] }, properties: {} });
 }
 
@@ -831,13 +889,32 @@ async function start() {
     applyCommodity();
     drawZoomNote();
     drawCandidates();
+    groundCells = createGroundCells({
+      map, ask, send, commodity, wanted: () => inGround() && map.getZoom() >= CELL_ZOOM,
+      onLoaded: (townships) => {
+        withCells = townships;
+        applyStaked();
+        // A report opened before its cell was read gets it now.
+        if (!lastPlace?.section || lastCell || groundLevel() !== 'cell' || !inGround() || !groundCells.find(lastPlace.point.lon, lastPlace.point.lat)) return;
+        const { scrollTop } = $('report');
+        drawReport(lastPlace);
+        $('report').scrollTop = scrollTop;
+      },
+      say: (text, failed = false) => {
+        $('cells-note').textContent = text;
+        $('cells-note').className = 'note' + (failed ? ' bad' : '');
+        $('cells-retry').hidden = !failed;
+      },
+    });
     startOutline();
+    groundCells.refresh();
   });
+  map.on('moveend', () => groundCells?.refresh());
   let wasNear = null;
   map.on('zoomend', () => {
     drawZoomNote();
-    // The key of ground to stake is another one for townships than for sections.
-    const near = map.getZoom() >= 11;
+    // The key of ground to stake is another one for townships, sections and 40-acre cells.
+    const near = groundLevel();
     if (near !== wasNear && state.colour === 'ground' && map.getLayer('township-staked')) applyScores();
     wasNear = near;
   });
@@ -871,6 +948,7 @@ async function start() {
     applyScores();
     drawZoomNote();
   });
+  $('cells-retry').addEventListener('click', () => groundCells.retry());
   $('report-close').addEventListener('click', closeReport);
   $('find').addEventListener('submit', submitFind);
   $('find-text').addEventListener('input', () => {

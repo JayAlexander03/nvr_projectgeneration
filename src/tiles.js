@@ -120,7 +120,7 @@ const LAYERS = {
   'section-ground': {
     minzoom: 11, detailFrom: 11,
     sql: (shape) => `SELECT * FROM (
-                       SELECT ${shape('s.geom')} AS geom, s.section_id,
+                       SELECT ${shape('s.geom')} AS geom, s.section_id, s.plss_id,
                               ${groundColumns('app.section_ground w WHERE w.section_id = s.section_id', 'w.evidence', 'w.doubtful', 'w.staked')}
                          FROM land.section s, tile WHERE s.geom && tile.box) x WHERE x.ground IS NOT NULL`,
   },

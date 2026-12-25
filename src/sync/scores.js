@@ -336,4 +336,4 @@ async function rescoreStaking(db) {
   });
 }
 
-module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near, staleInputs, missingInputs, requireInputs, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS };
+module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near, scale, staleInputs, missingInputs, requireInputs, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS };

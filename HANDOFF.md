@@ -83,6 +83,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/scores.js`, `public/commodities.html`, `public/commodities.js` | Reads and blends the scores; the Commodities page: priority, weights, MRDS names |
 | `scripts/check-districts.js`, `scripts/sample-sections.js` | The Phase 3 acceptance checks: `npm run check:districts` (reads `docs/known-districts.csv`) and `npm run check:sections` (`-- --write` writes `docs/sample-sections.csv`) |
 | `db/migrations/025_candidates.sql` | `land.township_cells` (which townships have their cells) and more on `land.quarter_quarter`, `app.candidate`, `app.candidate_cell` and `app.alert`; the settings `cell_min_overlap_acres` and `cell_closed_percent` |
+| `src/ground-cells.js`, `public/ground-cells.js` | Ground to stake by 40-acre cell: which townships of a view are worth reading, each cell judged for every commodity, and drawing them on the Explorer |
 | `src/cells.js` | The 40-acre cells: copies a township from BLM once, cuts ground without BLM cells, and judges each cell free, partly closed, private, closed or claimed (`readFacts`) |
 | `src/candidates.js`, `public/candidates.html`, `public/candidates.js` | Saves, lists and reads candidates; the Candidates page |
 | `public/outline.js` | The outline mode of the Explorer |
@@ -103,7 +104,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 252 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 253 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -715,7 +716,7 @@ What the build lacked for this, measured the same day, before step 1 below:
 The proposal, in steps, stopping after each for the owner to look:
 
 1. **Ground to stake** (owner: "Build step 1"). Built 26 December 2026, see below.
-2. 40-acre cells when zooming in. Needs the owner's yes first: it copies a township's cells from BLM once, on the first zoom-in, which widens the exception in CLAUDE.md.
+2. **40-acre cells when zooming in** (owner: "Do step 2 … copying a township's cells from BLM once"). Built 26 December 2026, see below.
 3. Adding and removing commodities, from the names already in the mineral records, with the government's 2025 list of 60 critical minerals marked, and potash, phosphate and coal marked "leased, not staked". Removing hides a commodity and keeps its candidates.
 4. Prices on the Commodities page. They never change the geology score.
 5. Better geology later: rock types, faults, more samples.
@@ -732,13 +733,23 @@ The proposal, in steps, stopping after each for the owner to look:
 - Own tile layers `township-ground` and `section-ground` hold only the good ground: the opening map takes about 0.2 seconds a tile, against 1.5 with `township-scores`.
 - Reviewed independently; the confirmed findings are fixed (033 and the wording).
 
+**Step 2, 40-acre cells.** From zoom 13, Ground to stake is drawn by 40-acre cell.
+
+- Copied from BLM: only townships with a section in view that has enough evidence for the commodity picked and any open ground, nearest the middle first, one at a time, after the map has rested 0.6 seconds. Never twice. Until then, or when BLM fails, the sections stay and the panel says so, with a button to try again.
+- A cell's evidence is its own: mineral records there or within 5 km of its edge, counted as for a section. In good sections 5 to 40% of the cells fall below 60. The positions of old records are not good to 40 acres, so it is a finer cut of the same evidence, not a finer map of the ore.
+- Coloured only if at least 50% likely open with no open claim of 0.1 acre or more on it. A claim without a shape closes every cell of its section here, as in the section's score; outlining still counts only the quarter named.
+- The hatch of recent staking is that of the section. Dashed cells are approximate. A click gives the cell's own answer above the section's report.
+- Judged when asked for (1.3 to 3.6 seconds a township, one at a time), then held in memory until a sync finishes or a score changes. Nothing new is stored but BLM's cells.
+- Townships without sections in the grid are not judged by cell, as they are not by section.
+
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
 - [x] The geologist answered the 7 questions on the Forest Service withdrawal rules: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
 - [ ] Ask a BLM state office in writing whether rare earths count as metalliferous on ground closed except to metals. The app counts such ground as open, with a warning.
 - [x] Step 1 of the vision, Ground to stake (section 10, last part).
-- [ ] The owner's look at Ground to stake, then steps 2 to 5 of the vision. Step 2 needs a yes to copying BLM's 40-acre cells when zooming in.
+- [x] Step 2 of the vision, 40-acre cells when zooming in (section 10, last part).
+- [ ] Steps 3 to 5 of the vision. The owner said to go on after step 2 (26 December 2026).
 - [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md).
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.
