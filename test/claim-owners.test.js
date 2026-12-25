@@ -160,7 +160,7 @@ test('loads the file as provisional companies and never undoes the owner', async
   await db.query("UPDATE claims.company SET name = 'Small Metals', market_cap_usd = 1 WHERE name = 'Small Metals Ltd.'");
   await db.query("UPDATE claims.claimant SET company_id = NULL, company_basis = 'owner' WHERE id = $1", [big]);
   const again = await loadReviewFile(db, SHORT);
-  assert.deepEqual([again.added, again.updated, again.kept, again.claimantsLinked], [0, 2, 1, 3]);
+  assert.deepEqual([again.added, again.updated, again.kept, again.claimantsLinked], [0, 2, 1, 2]);
   assert.deepEqual(await rows('SELECT name, market_cap_usd::float8 AS cap, review_status AS s FROM claims.company ORDER BY id'), [
     { name: 'Big Gold (NYSE: BIG)', cap: 1, s: 'owner' },        // the owner's name and figure stay
     { name: 'Small Metals', cap: 17500000, s: 'provisional' },   // a provisional one keeps its name and follows the file
@@ -236,6 +236,7 @@ test('a claim counts once, at the highest tier among its holders', async () => {
   await holds('NV11', a.line, { due: '3035-09-01' });  // a mistyped year is not kept
   await holds('NV12', a.busy, { due: '2026-09-01' });
   await db.query("INSERT INTO claims.claim_holder (serial_number, claimant_id, basis, first_seen, last_seen) VALUES ('NV12', $1, 'historic', '2020-01-01', '2020-01-01')", [a.major]);
+  await db.query("UPDATE claims.claimant SET company_basis = 'review_file' WHERE name_raw = 'MAJOR SUB'");
   const twin = await claimant('major sub');           // a new spelling of a linked name follows its company
   await db.query("UPDATE claims.claimant SET name_norm = 'MAJOR SUB' WHERE id = $1", [twin]);
   const ruled = await claimant('junior sub');          // unless the owner has said it has no company

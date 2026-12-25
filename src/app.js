@@ -7,6 +7,7 @@ const { explain } = require('./db');
 const { readHealth, currentRun, lastRunAt } = require('./health');
 const { readSetup, readPlace, readClaim, findClaims } = require('./explorer');
 const { createTiles } = require('./tiles');
+const { createCompanies } = require('./companies/companies');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -17,6 +18,7 @@ const MAPLIBRE = path.dirname(require.resolve('maplibre-gl/package.json'));
 function createApp({ db, sync, tileDb = db }) {
   const app = express();
   const tiles = createTiles(tileDb);
+  const companies = createCompanies(db);
   app.disable('x-powered-by');
 
   // The app has no login, so it answers only to this PC's own address, and
@@ -70,6 +72,41 @@ function createApp({ db, sync, tileDb = db }) {
   // The map library, from node_modules: nothing is fetched from outside.
   app.use('/vendor/maplibre-gl', express.static(path.join(MAPLIBRE, 'dist'), { immutable: true, maxAge: '7d' }));
 
+  // ------------------------------------------------------------ Companies
+
+  const body = express.json({ limit: '20kb' });
+  const whole = (value) => (/^\d{1,9}$/.test(value) ? Number(value) : NaN);
+
+  app.get('/api/companies', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await companies.stakers());
+  });
+
+  // The profile of one staker: a company (?company=12) or a claimant name linked to none (?name=...).
+  app.get('/api/companies/staker', async (req, res) => {
+    const { company, name } = req.query;
+    const found = typeof company === 'string'
+      ? (Number.isNaN(whole(company)) ? null : await companies.company(whole(company)))
+      : typeof name === 'string' && name.length <= 300 && !name.includes('\0') ? await companies.name(name) : null;
+    if (!found) return res.status(404).json({ error: 'No company or claimant like that. It may have been tagged or deleted since.' });
+    res.set('cache-control', 'no-store').json(found);
+  });
+
+  app.post('/api/companies', body, async (req, res) => {
+    res.status(201).json(await companies.addCompany(req.body));
+  });
+
+  app.put('/api/companies/:id', body, async (req, res) => {
+    res.json(await companies.saveCompany(whole(req.params.id), req.body));
+  });
+
+  app.delete('/api/companies/:id', async (req, res) => {
+    res.json(await companies.deleteCompany(whole(req.params.id)));
+  });
+
+  app.put('/api/claimants/company', body, async (req, res) => {
+    res.json(await companies.tagName(req.body));
+  });
+
   // ---------------------------------------------------------- Data health
 
   app.get('/api/health', async (req, res) => {
@@ -104,6 +141,10 @@ function createApp({ db, sync, tileDb = db }) {
 
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
+    // Refusals the page shows as they are: a wrong value, a company that is gone, a sync in the way.
+    if (err.status >= 400 && err.status < 500) {
+      return res.status(err.status).json({ error: err.type ? 'What was sent could not be read.' : err.message });
+    }
     console.error(err.message);
     res.status(503).json({ error: explain(err) || 'Something went wrong: ' + err.message });
   });

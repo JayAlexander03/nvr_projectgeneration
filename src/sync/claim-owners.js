@@ -29,29 +29,48 @@ const TIER_SQL = `CASE WHEN a.is_masked THEN 'private'
 const count = (n) => Number(n).toLocaleString('en-US');
 
 // Rebuilds claims.claim_owner. Call it inside a transaction.
-async function rebuildClaimOwners(db) {
+// With `claimantIds`, only the claims those claimants hold are worked out
+// again: enough after a company or a claimant's link was edited.
+async function rebuildClaimOwners(db, { claimantIds = null } = {}) {
   const large = Number(await getSetting(db, 'large_company_usd'));
-  // A new spelling or customer number of a name that is linked to one company
-  // follows it. Names the owner has ruled on ('owner') are left alone.
-  await db.query(
-    `UPDATE claims.claimant a SET company_id = known.company_id, company_basis = 'same_name'
-       FROM (SELECT name_norm, min(company_id) AS company_id FROM claims.claimant
-              WHERE company_id IS NOT NULL AND NOT is_masked GROUP BY name_norm
-             HAVING count(DISTINCT company_id) = 1) known
-      WHERE a.name_norm = known.name_norm AND a.company_basis IS NULL AND NOT a.is_masked`
-  );
-  await db.query('DELETE FROM claims.claim_owner');
+  const only = claimantIds
+    ? 'serial_number IN (SELECT serial_number FROM claims.claim_holder WHERE claimant_id = ANY($3::int[]))'
+    : 'true';
+  if (!claimantIds) {
+    // A new spelling or customer number of a name the owner has ruled on takes
+    // the same ruling: that company, or none.
+    await db.query(
+      `UPDATE claims.claimant a SET company_id = ruled.company_id, company_basis = 'owner'
+         FROM (SELECT name_norm, min(company_id) AS company_id FROM claims.claimant
+                WHERE company_basis = 'owner' AND NOT is_masked GROUP BY name_norm
+               HAVING count(DISTINCT coalesce(company_id, 0)) = 1) ruled
+        WHERE a.name_norm = ruled.name_norm AND a.company_basis IS DISTINCT FROM 'owner' AND NOT a.is_masked`
+    );
+    // Else one of a name that is linked to one company follows it.
+    await db.query(
+      `UPDATE claims.claimant a SET company_id = known.company_id, company_basis = 'same_name'
+         FROM (SELECT name_norm, min(company_id) AS company_id FROM claims.claimant
+                WHERE company_id IS NOT NULL AND NOT is_masked GROUP BY name_norm
+               HAVING count(DISTINCT company_id) = 1) known
+        WHERE a.name_norm = known.name_norm AND a.company_basis IS NULL AND NOT a.is_masked`
+    );
+  }
+  await db.query('DELETE FROM claims.claim_owner WHERE ' + only.replace('$3', '$1'), claimantIds ? [claimantIds] : []);
   await db.query(
     `INSERT INTO claims.claim_owner (serial_number, location_date, next_payment_due, holders, is_inferred,
                                      has_masked, claimant_id, company_id, tier)
-     WITH holder AS (
+     WITH current AS (
+       SELECT * FROM claims.claim_holder WHERE is_current AND basis IN ('source', 'inferred')
+     ), held AS (
+       SELECT claimant_id, count(*) AS held FROM current GROUP BY claimant_id
+     ), holder AS (
        SELECT h.serial_number, h.claimant_id, h.basis, h.location_date, h.next_payment_due,
-              a.is_masked, CASE WHEN NOT a.is_masked THEN a.company_id END AS company_id, ${TIER_SQL} AS tier,
-              count(*) OVER (PARTITION BY h.claimant_id) AS held
-         FROM claims.claim_holder h
+              a.is_masked, CASE WHEN NOT a.is_masked THEN a.company_id END AS company_id, ${TIER_SQL} AS tier, n.held
+         FROM current h
+         JOIN held n USING (claimant_id)
          JOIN claims.claimant a ON a.id = h.claimant_id
          LEFT JOIN claims.company co ON co.id = a.company_id
-        WHERE h.is_current AND h.basis IN ('source', 'inferred')
+        WHERE ${only.replace('serial_number', 'h.serial_number')}
      ), per_claim AS (
        SELECT serial_number, min(location_date) AS location_date,
               -- A listing holds the odd mistyped year (3035): a date over five years ahead is not kept.
@@ -64,9 +83,11 @@ async function rebuildClaimOwners(db) {
      SELECT c.serial_number, p.location_date, p.next_payment_due, coalesce(p.holders, 0),
             coalesce(p.is_inferred, false), coalesce(p.has_masked, false),
             (p.lead->>0)::int, (p.lead->>1)::int, p.lead->>2
-       FROM claims.claim c LEFT JOIN per_claim p USING (serial_number)`,
-    [large, TIERS]
+       FROM claims.claim c LEFT JOIN per_claim p USING (serial_number)
+      WHERE ${only.replace('serial_number', 'c.serial_number')}`,
+    claimantIds ? [large, TIERS, claimantIds] : [large, TIERS]
   );
+  if (claimantIds) return null;
   const tally = (
     await db.query(
       `SELECT count(*)::int AS claims, count(*) FILTER (WHERE o.holders = 0)::int AS unheld,

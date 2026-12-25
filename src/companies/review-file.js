@@ -172,7 +172,9 @@ async function loadReviewFile(db, csvText) {
       for (const norm of c.claimants) {
         const linked = await db.query(
           `UPDATE claims.claimant SET company_id = $1, company_basis = 'review_file'
-            WHERE name_norm = $2 AND NOT is_masked AND company_basis IS DISTINCT FROM 'owner'`,
+            WHERE name_norm = $2 AND NOT is_masked
+              -- The owner's word on a name covers every spelling of it, also one that arrived later.
+              AND NOT EXISTS (SELECT 1 FROM claims.claimant o WHERE o.name_norm = $2 AND o.company_basis = 'owner')`,
           [id, norm]
         );
         result.claimantsLinked += linked.rowCount;

@@ -160,3 +160,49 @@ button.plain:hover:not(:disabled) { filter: none; background: var(--wood); }
   #report { border-left: 0; border-top: 1px solid var(--line); }
   #find-results button { width: 100%; }
 }
+
+/* ----------------------------------------------------------- Companies */
+
+.companies .status { grid-template-columns: 1fr; }
+#back { margin-bottom: 6px; }
+#notice.bad { color: var(--red); }
+small { display: block; color: var(--muted); font-size: 13px; }
+td .tag:first-of-type { margin-left: 8px; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; margin: 12px 0; }
+.controls label, .company-form label { display: grid; gap: 4px; font-weight: 600; font-size: 15px; }
+.controls select, .controls input[type="search"], .controls input[list] { width: auto; min-width: 220px; }
+.controls .choice { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; min-height: 40px; }
+.controls .choice legend { float: left; margin: 0 4px 0 0; }
+.controls .choice label { display: flex; gap: 6px; align-items: center; font-weight: 400; cursor: pointer; }
+input[type="radio"], input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--contour); margin: 0; flex: none; }
+#private-line { margin: 12px 0 0; padding: 10px 14px; background: var(--wood); border-radius: 4px; max-width: none; }
+#stakers td:nth-child(2) { min-width: 240px; }
+#stakers a { font-weight: 600; }
+#more { margin-top: 12px; }
+
+button.quiet { background: none; color: inherit; border: 1px solid var(--muted); font-weight: 400; }
+button.quiet:hover:not(:disabled) { filter: none; background: var(--wood); }
+td button.quiet { min-height: 32px; padding: 0 12px; }
+
+.company-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 24px; margin-top: 14px; max-width: 900px; }
+.company-form .wide { grid-column: 1 / -1; }
+.company-form label.check { display: flex; gap: 8px; align-items: center; font-weight: 400; cursor: pointer; }
+.company-form small { font-weight: 400; }
+.company-form .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+input[type="text"], input[type="number"], input[type="date"], input[list], textarea {
+  font: inherit; width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid var(--muted); border-radius: 4px;
+  background: var(--paper); color: var(--ink);
+}
+textarea { padding: 8px 10px; resize: vertical; }
+#by-year { max-width: 720px; }
+#by-year td:first-child { white-space: nowrap; width: 9em; }
+
+@media (max-width: 600px) {
+  .controls label, .controls select, .controls input { width: 100%; min-width: 0; }
+  #by-year .count { display: grid; }
+}
+.said { flex-basis: 100%; font-weight: 600; }
+.said:empty { display: none; }
+.said.bad { color: var(--red); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

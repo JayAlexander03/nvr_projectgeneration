@@ -38,7 +38,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
-| Phase 2, claim monitoring | Started 25 December 2026. Step 1 of 7 is built: the company table, the review file loaded as 195 provisional companies, and the owner and tier of every claim (migrations 013 and 014, step `claim-owners`). No page yet. See section 10, Phase 2 |
+| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 and 2 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 015, step `claim-owners`), and the Companies page. Next is step 3, the Activity page. See section 10, Phase 2 |
 | Availability and prospectivity | Left to Phase 3 by the owner's decision of 25 December 2026; `app.cell_score` is empty. The section report gives the facts and no score |
 | Other pages | Not started |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
@@ -66,6 +66,8 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/inferred-owners.js` | A probable owner for open claims no listing names, from claims with the same name stem in the same township. Reads only the local database |
 | `src/sync/claims-on-grid.js` | Places open claims without a shape on the section BLM's land description or their listing names, and counts open claims per township. Reads only the local database; runs last |
 | `src/sync/claim-owners.js` | Step `claim-owners`: the lead holder and tier of every claim, a co-held claim counted once at its highest tier. `rebuildClaimOwners` is the part to call after a company is edited |
+| `src/companies/companies.js`, `public/companies.html`, `public/companies.js` | The Companies page: stakers ranked, a profile per staker, and the owner's edits (the app's first data-changing routes besides starting a sync) |
+| `db/migrations/015_claim_monitor_index.sql` | An index so the ranking never reads the claim shapes |
 | `src/companies/review-file.js`, `scripts/load-company-review.js` | `npm run companies:load`: loads `docs/claimant-company-review.csv` as provisional companies and links the claimants it names. Safe to run again: it never changes what the owner set |
 | `src/sync/steps.js` | The 22 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
@@ -75,7 +77,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 129 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 136 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -91,9 +93,9 @@ spatial index; 27 sources, 5 commodities, 13 settings.
 
 After migrations 003 to 010, the same day: 12 geometry columns, still all
 EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
-16 settings. Migrations 011 to 014, applied 25 December 2026, make it 13 geometry
+16 settings. Migrations 011 to 015, applied 25 December 2026, make it 13 geometry
 columns, 32 sources and 29 active. This database applied 007 and 008 before 006, and 010 before 009,
-because 006 and 009 arrived from the parallel session. The tests apply all fourteen
+because 006 and 009 arrived from the parallel session. The tests apply all fifteen
 in name order on an empty database, and pass.
 
 - No passwords for now. The container uses trust authentication and is bound
@@ -132,7 +134,8 @@ both for the geologist:
    This is the Phase 1 acceptance check (section 8).
 
 Phase 2 (section 8) started on 25 December 2026; its build order and step 1
-are in section 10, "Phase 2, claim monitoring". Next is the Companies page.
+are in section 10, "Phase 2, claim monitoring". Steps 1 and 2 are built; next is
+the Activity page.
 Its sync side was partly done already: claimant
 names and inferred owners are loaded.
 
@@ -485,6 +488,18 @@ Foundations built:
 - A reload finds a company by the file's key, not its name, so a renamed or confirmed company stays the owner's, and a deleted one (its key in `claims.company_review_dropped`) does not come back.
 - Derived steps now follow their inputs: `inferred-owners`, `claim-owners` and `claims-on-grid` are due whenever a step they are worked out from is due (`after` in `src/sync/steps.js`).
 - For the owner to correct on the Companies page, found by the review: 44 private entries with no figure and a few that are not companies ("Undisclosed private buyer", "Private family company", Best Friends Animal Society) are tracked and lift some 45,000 claims to the tracked tier; private groups plainly over US$100 million (Waterton, Graymont, Electrum, Koch) are not flagged large; "Rio Tinto 55%" (Resolution Copper) is apart from Rio Tinto; San Rafael Resources carries another company's ticker; NEDEEL's proposed parent appears linked to NV Resources itself.
+
+### Companies page, 25 December 2026
+
+Step 2 of Phase 2, built, reviewed by three independent readers and checked in the browser.
+
+- **A staker** is a parent company with the claimant names linked to it, or a claimant name linked to none. Private Individuals are one line outside the ranking. The ranking is by new claims (last 90 days or 12 months, by the day BLM entered them, whole days in UTC), by open claims or by market capitalization; it can show all stakers, tracked companies, companies to check (provisional) or untracked claimants not yet looked at. A claim held by two stakers counts for both; within one staker it counts once. The rank is a staker's place among all stakers, whatever filter is on.
+- **A profile** (`/companies.html?company=12` or `?name=...`) shows the claimant names with their spellings and BLM customer numbers, open claims by state, open claims by year located (location date), and the 25 claims BLM entered most recently.
+- **Edits:** add, save or delete a company; tag every spelling of a claimant name to a company; record that a name has no parent company. Saving a company makes it the owner's (`review_status = 'owner'`). Routes: `POST /api/companies`, `PUT` and `DELETE /api/companies/:id`, `PUT /api/claimants/company`. Each edit is one transaction on one connection, takes the sync lock (so it is refused while a sync runs, and two edits queue), and works out again the owner and tier of only the claims its claimants hold (`rebuildClaimOwners(db, { claimantIds })`, checked equal to a full rebuild).
+- **The owner's word covers a name, not a row:** a spelling that arrives later takes the owner's ruling in the weekly step, a reload of the review file never relinks a name the owner ruled on, and deleting a company leaves the names the owner had tagged to it as "no parent company".
+- The ranking reads every holder (about 1.5 seconds), so the server keeps it until the next sync or edit.
+- Checked against the real data by a reviewer's own SQL: all 3,069 stakers, the totals, ten profiles and all 605,411 claim owners agree. Of the 18,752 claims BLM entered in the last 90 days, 4,657 have no holder known yet.
+- Not done: no link from a claim on this page to the Explorer (the Explorer takes no address for a claim yet); tiers are not coloured on the Explorer map; market capitalization is typed one company at a time.
 
 ### Explorer, 25 December 2026
 
