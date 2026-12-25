@@ -8,7 +8,7 @@ const { readHealth, currentRun, lastRunAt } = require('./health');
 const { readSetup, readPlace, readClaim, findClaims } = require('./explorer');
 const { createTiles } = require('./tiles');
 const { createCompanies } = require('./companies/companies');
-const { readActivity, readTownship, readActivitySetup } = require('./activity');
+const { readActivity, readTownship, readActivitySetup, readOperations } = require('./activity');
 const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./falling-open');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
@@ -83,6 +83,11 @@ function createApp({ db, sync, tileDb = db }) {
   // New claims per township: ?when=recent|alt|year&year=2024&tier=&type=&company=12 or &name=...
   app.get('/api/activity', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readActivity(db, req.query));
+  });
+
+  // Notices and Plans of Operations, each marked new or not for the same period.
+  app.get('/api/activity/operations', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readOperations(db, req.query));
   });
 
   app.get('/api/activity/township/:plss', async (req, res) => {

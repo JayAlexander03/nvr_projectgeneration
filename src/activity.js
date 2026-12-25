@@ -17,6 +17,7 @@
 
 const { getSetting } = require('./sync/run');
 const { townshipName } = require('./tiles');
+const { normalizeName } = require('./sync/claimants');
 
 const TODAY = "(now() AT TIME ZONE 'UTC')::date";
 const ENTERED = "(c.blm_created AT TIME ZONE 'UTC')::date";
@@ -219,6 +220,52 @@ async function readTownship(db, plssId, query) {
   return { township, total, stakers, claims };
 }
 
+// Notices and Plans of Operations: the open cases BLM lists, each marked new
+// or not for the period asked. "New" is by the day BLM entered the case; in
+// the year view, by the year the case took effect. Tier and claim type do not
+// apply to them. With a company or claimant chosen, only the cases whose named
+// party is that company or claimant, matched by name, are given.
+async function readOperations(db, query) {
+  const ctx = await context(db);
+  const f = readFilters(query, ctx);
+  if ((await stakerName(db, f)) === null) throw gone();
+  const isNew = f.mode === 'year'
+    ? 'extract(year FROM o.effective_date) = $1'
+    : "o.blm_created >= ((" + TODAY + " - $1::int)::timestamp AT TIME ZONE 'UTC')";
+  const { rows } = await db.query(
+    `SELECT o.serial_number AS serial, o.kind, o.case_name AS name, o.operator_name AS operator, o.interest, o.commodity,
+            o.disposition, o.blm_product AS product, o.acres::float8 AS acres, o.geo_state AS state, o.plss_id AS plss,
+            to_char(o.effective_date, 'YYYY-MM-DD') AS effective, to_char(o.expiry_date, 'YYYY-MM-DD') AS expires,
+            to_char(o.disposition_date, 'YYYY-MM-DD') AS decided,
+            to_char((o.blm_created AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS entered,
+            round(ST_X(ST_PointOnSurface(o.geom))::numeric, 5)::float8 AS lon,
+            round(ST_Y(ST_PointOnSurface(o.geom))::numeric, 5)::float8 AS lat,
+            coalesce(${isNew}, false) AS "isNew"
+       FROM claims.operation o WHERE o.is_listed
+      ORDER BY o.blm_created DESC NULLS LAST, o.serial_number`,
+    [f.mode === 'year' ? f.year : f.days]
+  );
+  // The named party as a claimant of the listings, where the name is the same.
+  const norm = (name) => (name ? normalizeName(name) || name.toUpperCase() : null);
+  const names = [...new Set(rows.map((r) => norm(r.operator)).filter(Boolean))];
+  const known = new Map((
+    await db.query(
+      `SELECT DISTINCT ON (a.name_norm) a.name_norm, a.company_id, co.name AS company
+         FROM claims.claimant a LEFT JOIN claims.company co ON co.id = a.company_id
+        WHERE a.name_norm = ANY ($1) AND NOT a.is_masked ORDER BY a.name_norm, a.company_id NULLS LAST`,
+      [names]
+    )
+  ).rows.map((r) => [r.name_norm, r]));
+  let operations = rows.map((r) => {
+    const match = known.get(norm(r.operator));
+    return { ...r, companyId: match?.company_id ?? null, company: match?.company ?? null, claimant: match && !match.company_id ? match.name_norm : null };
+  });
+  if (f.company !== null) operations = operations.filter((o) => o.companyId === f.company);
+  if (f.name !== null) operations = operations.filter((o) => o.claimant === f.name);
+  const unlisted = (await db.query('SELECT count(*)::int AS n FROM claims.operation WHERE NOT is_listed')).rows[0].n;
+  return { when: f.mode === 'year' ? 'year' : f.days === ctx.days ? 'recent' : 'alt', days: f.days, year: f.year, unlisted, operations };
+}
+
 // What the page needs before its first question.
 async function readActivitySetup(db) {
   const ctx = await context(db);
@@ -238,4 +285,4 @@ async function readActivitySetup(db) {
   };
 }
 
-module.exports = { readActivity, readTownship, readActivitySetup, readFilters, TIERS, TYPES, FIRST_YEAR };
+module.exports = { readActivity, readTownship, readActivitySetup, readOperations, readFilters, TIERS, TYPES, FIRST_YEAR };

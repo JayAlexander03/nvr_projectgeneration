@@ -40,6 +40,8 @@ const TIERS = { large: 'Large tracked company', tracked: 'Tracked company', untr
 const HEAT = ['#fdd49e', '#fc8d59', '#e34a33', '#b30000', '#67000d'];
 const STEPS = [1, 5, 20, 50, 200];
 const SOURCE = 'claim-density'; // the townships that hold open claims
+const KINDS = { notice: 'Notice', plan: 'Plan of Operations' };
+const OPS_COLOUR = { notice: '#0b62c4', plan: '#1c2018' };
 const span = (days) => (days === 365 ? 'the last 12 months' : 'the last ' + days + ' days');
 
 let setup = null;
@@ -52,6 +54,8 @@ let painted = []; // township ids that carry a count on the map
 let chosen = null; // the township in the report
 let askedTownship = 0;
 let opener = null; // what had the keyboard when the report opened
+let ops = null; // Notices and Plans of Operations for the period on show; null when they could not be read
+let shownCase = null; // the serial number of the case in the report
 
 // What is asked for; kept in the page's address so that a view can be linked.
 const filters = { when: 'recent', year: null, tier: '', type: '', company: null, name: null };
@@ -98,6 +102,7 @@ function buildStyle() {
       // Served to zoom 9; closer in the same tiles are stretched, which is exact enough for townships.
       [SOURCE]: { type: 'vector', tiles: tiles(SOURCE), minzoom: 3, maxzoom: 9, promoteId: 'plss_id' },
       states: { type: 'vector', tiles: tiles('states'), minzoom: 0, maxzoom: 10 },
+      ops: { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'serial' },
     },
     layers: [
       { id: 'paper', type: 'background', paint: { 'background-color': '#f3f1e9' } },
@@ -110,6 +115,12 @@ function buildStyle() {
         paint: { 'line-color': '#1c2018', 'line-width': ['case', ['boolean', ['feature-state', 'chosen'], false], 3, 0] } },
       { id: 'states-line', type: 'line', source: 'states', 'source-layer': 'states',
         paint: { 'line-color': '#1c2018', 'line-width': ['case', ['boolean', ['get', 'covered'], false], 1.2, 0.5], 'line-opacity': 0.7 } },
+      // Notices and Plans of Operations: a dot each, larger when new in the period.
+      { id: 'ops', type: 'circle', source: 'ops', paint: {
+        'circle-color': ['match', ['get', 'kind'], 'plan', OPS_COLOUR.plan, OPS_COLOUR.notice],
+        'circle-radius': ['case', ['get', 'isNew'], 7, 4],
+        'circle-opacity': ['case', ['get', 'isNew'], 0.95, 0.6],
+        'circle-stroke-color': '#fff', 'circle-stroke-width': ['case', ['get', 'isNew'], 2, 1] } },
     ],
   };
 }
@@ -119,6 +130,34 @@ function paint() {
   for (const id of painted) map.removeFeatureState({ source: SOURCE, sourceLayer: SOURCE, id }, 'n');
   painted = latest.townships.map(([id]) => id);
   for (const [id, n] of latest.townships) map.setFeatureState({ source: SOURCE, sourceLayer: SOURCE, id }, { n });
+}
+
+// The cases the boxes in the panel leave on show.
+const opsShown = () => (ops ? ops.operations : []).filter((o) =>
+  $('ops-' + o.kind).checked && (!$('ops-new').checked || o.isNew));
+
+function drawOps() {
+  const period = filters.when === 'year' ? 'that took effect in ' + filters.year : 'entered by BLM in ' + span(filters.when === 'alt' ? setup.altDays : setup.days);
+  if (!ops) {
+    $('ops-note').textContent = 'The Notices and Plans of Operations could not be read.';
+  } else {
+    const all = ops.operations;
+    const fresh = (kind) => all.filter((o) => o.kind === kind && o.isNew).length;
+    const unplaced = all.filter((o) => o.lon === null).length;
+    $('ops-note').textContent = all.length === 0
+      ? (latest && latest.staker ? 'No Notice or Plan of Operations names ' + latest.staker + '.' : 'No Notices or Plans of Operations are stored yet. Run a sync from Data health.')
+      : plural(fresh('notice'), 'Notice') + ' and ' + plural(fresh('plan'), 'Plan', 'Plans') + ' of Operations ' + period + ', of ' +
+        plural(all.length, 'open case') + (latest && latest.staker ? ' naming ' + latest.staker : ' BLM lists') + '.' +
+        (unplaced > 0 ? ' ' + count(unplaced) + ' have no shape and are not on the map.' : '') +
+        ' The larger dots are the new ones. Claim type and tier do not apply to them.';
+  }
+  if (!mapReady) return;
+  map.getSource('ops').setData({
+    type: 'FeatureCollection',
+    features: opsShown().filter((o) => o.lon !== null).map((o) => ({
+      type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] }, properties: { serial: o.serial, kind: o.kind, isNew: o.isNew },
+    })),
+  });
 }
 
 function choose(plssId) {
@@ -150,13 +189,19 @@ function startMap() {
   map.on('load', () => {
     mapReady = true;
     paint();
+    drawOps();
     if (chosen) choose(chosen);
   });
   const counted = (event) => event.features.find((f) => (f.state.n ?? 0) > 0);
+  // A dot lies over its township: the click is for the dot.
+  const caseAt = (event) => map.queryRenderedFeatures(event.point, { layers: ['ops'] })[0];
   map.on('click', 'heat', (event) => {
     const feature = counted(event);
-    if (feature) showTownship(feature.id);
+    if (feature && !caseAt(event)) showTownship(feature.id);
   });
+  map.on('click', 'ops', (event) => showCase(event.features[0].properties.serial));
+  map.on('mouseenter', 'ops', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'ops', () => { map.getCanvas().style.cursor = ''; });
   map.on('mousemove', 'heat', (event) => { map.getCanvas().style.cursor = counted(event) ? 'pointer' : ''; });
   map.on('mouseleave', 'heat', () => { map.getCanvas().style.cursor = ''; });
 }
@@ -220,6 +265,9 @@ function clearView(message) {
   $('hotspots').replaceChildren();
   $('mix').textContent = '';
   $('year-bars').replaceChildren();
+  ops = null;
+  $('ops-note').textContent = '';
+  if (mapReady) map.getSource('ops').setData({ type: 'FeatureCollection', features: [] });
   closeReport();
 }
 
@@ -230,12 +278,19 @@ async function refresh() {
   history.replaceState(null, '', location.pathname + (query() ? '?' + query() : '') + location.hash);
   $('panel').setAttribute('aria-busy', 'true');
   try {
+    // The cases follow the same period and the same company or claimant; the map of claims stands without them.
+    const cases = ask('/api/activity/operations?' + query()).catch(() => null);
     const answer = await ask('/api/activity?' + query());
+    const listed = await cases;
     if (mine !== asked) return; // a later choice has been made since
     latest = answer;
+    ops = listed;
     drawPanel();
     paint();
-    if (chosen) showTownship(chosen);
+    drawOps();
+    if (shownCase) {
+      if (ops && ops.operations.some((o) => o.serial === shownCase)) showCase(shownCase); else closeReport();
+    } else if (chosen) showTownship(chosen);
   } catch (err) {
     if (mine !== asked) return;
     if (err.staker && (filters.company !== null || filters.name !== null)) {
@@ -256,6 +311,7 @@ async function refresh() {
 
 function closeReport() {
   askedTownship += 1; // an answer still on its way is not wanted
+  shownCase = null;
   const wasOpen = !$('report').hidden;
   $('report').hidden = true;
   choose(null);
@@ -264,7 +320,51 @@ function closeReport() {
   opener = null;
 }
 
+// One Notice or Plan of Operations, from what the page already holds.
+function showCase(serial) {
+  const o = ops && ops.operations.find((c) => c.serial === serial);
+  if (!o) return;
+  askedTownship += 1; // a township answer still on its way is not wanted
+  const wasHidden = $('report').hidden;
+  if (wasHidden) opener = document.activeElement;
+  choose(null);
+  shownCase = serial;
+  const fact = (label, value) => (value === null || value === undefined || value === '' ? null : el('tr', {}, el('th', { scope: 'row' }, label), el('td', {}, value)));
+  const party = !o.operator ? null
+    : o.companyId ? el('a', { href: '/companies.html?company=' + o.companyId }, o.company)
+      : o.claimant ? el('a', { href: '/companies.html?name=' + encodeURIComponent(o.claimant) }, o.operator) : o.operator;
+  $('report-title').textContent = o.name || o.serial;
+  $('report-body').replaceChildren(...[
+    el('ul', { className: 'facts' },
+      el('li', {}, KINDS[o.kind] + ', ' + (o.disposition || 'status not given').toLowerCase() + (o.isNew ? ', new in the period on the left.' : '.')),
+      el('li', {}, o.operator ? 'BLM names ' + o.operator + (o.interest ? ' as ' + o.interest.toLowerCase() : '') + '.' : 'BLM names no operator for this case.')),
+    el('div', { className: 'scroll' }, el('table', {}, el('tbody', {},
+      fact('Case number', o.serial),
+      fact('Kind', o.product),
+      fact(o.companyId ? 'Company' : 'Named party', party),
+      o.companyId && o.operator !== o.company ? fact('Named as', o.operator) : null,
+      fact('Commodity', o.commodity),
+      fact('Acres on record', o.acres === null ? null : number.format(o.acres)),
+      fact('Entered by BLM', date(o.entered)),
+      fact('In effect from', date(o.effective)),
+      fact('Expires', date(o.expires)),
+      fact('Status last decided', date(o.decided)),
+      fact('State', o.state)))),
+    o.lon === null ? el('p', { className: 'note' }, 'BLM gave this case no shape, so it is not on the map.')
+      : el('p', {}, el('a', { href: '/explorer.html#12.5/' + o.lat + '/' + o.lon }, 'Open this place in the Explorer')),
+    o.plss ? el('p', {}, el('button', { type: 'button', className: 'plain', onclick: () => showTownship(o.plss) }, 'New claims in its township')) : null,
+    el('p', { className: 'foot note' }, 'BLM lists only cases that are authorized or pending, for every locatable mineral, not metals alone. A company is linked where BLM\'s name for the party is the same as a claimant\'s.'),
+  ].filter(Boolean));
+  $('report').hidden = false;
+  if (map) {
+    map.resize();
+    if (o.lon !== null && wasHidden) map.easeTo({ center: [o.lon, o.lat], zoom: Math.max(map.getZoom(), 9) });
+  }
+  if (wasHidden) $('report-title').focus();
+}
+
 async function showTownship(plssId, known) {
+  shownCase = null;
   choose(plssId);
   const mine = ++askedTownship;
   const wasHidden = $('report').hidden;
@@ -293,6 +393,7 @@ async function showTownship(plssId, known) {
       el('li', {}, plural(t.total, 'claim') + ' ' + period + (narrowed ? ', under the choices on the left' : '') + '.'),
       el('li', {}, plural(place.openClaims ?? 0, 'open claim') + ' in this township in all.')),
     el('p', {}, el('a', { href: '/explorer.html#11.5/' + place.lat + '/' + place.lon }, 'Open this township in the Explorer')),
+    ...casesHere(plssId),
     ...(t.total === 0 ? [el('p', {}, 'No new claim here under these choices.')] : [
     el('h3', {}, 'Who holds them'),
     t.stakers.length === 0 ? el('p', { className: 'note' }, 'No holder is known yet for these claims: no listing names one.')
@@ -319,6 +420,19 @@ async function showTownship(plssId, known) {
     if (known || map.getZoom() < 6) map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 8) });
   }
   if (wasHidden) $('report-title').focus();
+}
+
+// The Notices and Plans of Operations of one township, whatever the boxes in the panel show.
+function casesHere(plssId) {
+  const here = (ops ? ops.operations : []).filter((o) => o.plss === plssId);
+  if (here.length === 0) return [];
+  return [
+    el('h3', {}, 'Notices and Plans of Operations here'),
+    el('ul', { className: 'cases' }, ...here.map((o) => el('li', {},
+      el('button', { type: 'button', className: 'plain', onclick: () => showCase(o.serial) },
+        el('span', { className: 'dot ' + o.kind }), ' ' + (o.name || o.serial) + (o.operator ? ', ' + o.operator : ''),
+        o.isNew ? el('span', { className: 'tag' }, 'new') : null)))),
+  ];
 }
 
 // ---------------------------------------------------------------- start
@@ -371,6 +485,8 @@ function matchStaker() {
 
   form.addEventListener('submit', (event) => event.preventDefault());
   form.addEventListener('change', (event) => {
+    // These three boxes only choose which dots are drawn.
+    if (['ops-notice', 'ops-plan', 'ops-new'].includes(event.target.id)) return drawOps();
     if (event.target === $('staker') && !matchStaker()) return;
     filters.when = form.elements.when.value;
     filters.year = Number($('year').value);

@@ -58,6 +58,14 @@
       <input id="staker" type="search" list="staker-names" placeholder="Start typing a name">
       <datalist id="staker-names"></datalist>
       <p id="staker-note" class="note" role="status"></p>
+
+      <fieldset id="ops-box">
+        <legend>Notices and Plans of Operations</legend>
+        <label class="layer"><input type="checkbox" id="ops-notice" checked> <span class="dot notice"></span> Notices</label>
+        <label class="layer"><input type="checkbox" id="ops-plan" checked> <span class="dot plan"></span> Plans of Operations</label>
+        <label class="layer"><input type="checkbox" id="ops-new"> Only those new in the period</label>
+      </fieldset>
+      <p id="ops-note" class="note" role="status"></p>
     </form>
 
     <h2 class="small">New claims per township</h2>
