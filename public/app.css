@@ -206,3 +206,28 @@ textarea { padding: 8px 10px; resize: vertical; }
 .said:empty { display: none; }
 .said.bad { color: var(--red); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ------------------------------------------------------------ Activity */
+
+.activity #summary { font-weight: 600; margin-bottom: 4px; }
+.activity #panel label[for] { display: block; font-weight: 600; margin: 14px 0 4px; }
+.activity h2.small { font-size: 17px; margin: 22px 0 6px; }
+.activity .key { margin-left: 0; }
+.swatch.heat1 { background: #fdd49e; }
+.swatch.heat2 { background: #fc8d59; }
+.swatch.heat3 { background: #e34a33; }
+.swatch.heat4 { background: #b30000; }
+.swatch.heat5 { background: #67000d; }
+#year-box { margin-top: 6px; }
+#year { width: 100%; accent-color: var(--contour); margin: 0; }
+#year-bars { display: flex; align-items: flex-end; gap: 1px; height: 44px; margin: 4px 8px 0; }
+#year-bars span { flex: 1; background: var(--muted); opacity: .55; }
+#year-bars span.on { background: var(--contour); opacity: 1; }
+#year-shown { font-variant-numeric: tabular-nums; }
+#hotspots { margin: 0; padding: 0; list-style: none; counter-reset: spot; }
+#hotspots li + li { border-top: 1px solid var(--line); }
+#hotspots button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14.5px; padding: 0 6px; }
+#hotspots button::before { counter-increment: spot; content: counter(spot) "."; color: var(--muted); min-width: 1.8em; }
+#hotspots button span:first-of-type { flex: 1; }
+#panel[aria-busy] #summary { opacity: .6; }
+@media (max-width: 600px) { #report-close { width: auto; } }

@@ -38,7 +38,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
-| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 and 2 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 015, step `claim-owners`), and the Companies page. Next is step 3, the Activity page. See section 10, Phase 2 |
+| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 3 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 016, step `claim-owners`), the Companies page and the Activity page. Next is step 4, the closed-claims sync and the Falling open page. See section 10, Phase 2 |
 | Availability and prospectivity | Left to Phase 3 by the owner's decision of 25 December 2026; `app.cell_score` is empty. The section report gives the facts and no score |
 | Other pages | Not started |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
@@ -67,6 +67,8 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/claims-on-grid.js` | Places open claims without a shape on the section BLM's land description or their listing names, and counts open claims per township. Reads only the local database; runs last |
 | `src/sync/claim-owners.js` | Step `claim-owners`: the lead holder and tier of every claim, a co-held claim counted once at its highest tier. `rebuildClaimOwners` is the part to call after a company is edited |
 | `src/companies/companies.js`, `public/companies.html`, `public/companies.js` | The Companies page: stakers ranked, a profile per staker, and the owner's edits (the app's first data-changing routes besides starting a sync) |
+| `src/activity.js`, `public/activity.html`, `public/activity.js` | The Activity page: new claims per township on a map, by period, tier, claim type and holder, with a report per township |
+| `db/migrations/016_claim_township.sql` | `claims.claim_township`, one township per open claim, filled by the `claims-on-grid` step; and the index of 015 remade with the claim type |
 | `db/migrations/015_claim_monitor_index.sql` | An index so the ranking never reads the claim shapes |
 | `src/companies/review-file.js`, `scripts/load-company-review.js` | `npm run companies:load`: loads `docs/claimant-company-review.csv` as provisional companies and links the claimants it names. Safe to run again: it never changes what the owner set |
 | `src/sync/steps.js` | The 22 sync steps in running order; add new ones here |
@@ -77,7 +79,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 136 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 141 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -93,9 +95,9 @@ spatial index; 27 sources, 5 commodities, 13 settings.
 
 After migrations 003 to 010, the same day: 12 geometry columns, still all
 EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
-16 settings. Migrations 011 to 015, applied 25 December 2026, make it 13 geometry
+16 settings. Migrations 011 to 016, applied 25 December 2026, make it 13 geometry
 columns, 32 sources and 29 active. This database applied 007 and 008 before 006, and 010 before 009,
-because 006 and 009 arrived from the parallel session. The tests apply all fifteen
+because 006 and 009 arrived from the parallel session. The tests apply all sixteen
 in name order on an empty database, and pass.
 
 - No passwords for now. The container uses trust authentication and is bound
@@ -134,8 +136,8 @@ both for the geologist:
    This is the Phase 1 acceptance check (section 8).
 
 Phase 2 (section 8) started on 25 December 2026; its build order and step 1
-are in section 10, "Phase 2, claim monitoring". Steps 1 and 2 are built; next is
-the Activity page.
+are in section 10, "Phase 2, claim monitoring". Steps 1 to 3 are built; next is
+the closed-claims sync and the Falling open page.
 Its sync side was partly done already: claimant
 names and inferred owners are loaded.
 
@@ -500,6 +502,19 @@ Step 2 of Phase 2, built, reviewed by three independent readers and checked in t
 - The ranking reads every holder (about 1.5 seconds), so the server keeps it until the next sync or edit.
 - Checked against the real data by a reviewer's own SQL: all 3,069 stakers, the totals, ten profiles and all 605,411 claim owners agree. Of the 18,752 claims BLM entered in the last 90 days, 4,657 have no holder known yet.
 - Not done: no link from a claim on this page to the Explorer (the Explorer takes no address for a claim yet); tiers are not coloured on the Explorer map; market capitalization is typed one company at a time.
+
+### Activity page, 25 December 2026
+
+Step 3 of Phase 2, built, reviewed by three independent readers and checked in the browser.
+
+- **What it counts:** open claims per township, for one of three periods. "Entered by BLM in the last 90 days" and "in the last 12 months" use `blm_created` on whole days in UTC, the same cut as the Companies page. "Located in one year" uses the location date, with a slider from 1980 to this year and a bar per year above it. The page names the date in each case. Only open claims exist in the data, so a past year shows what was kept.
+- **Filters:** the lead holder's tier (or "no holder known yet"), the claim type, and one company or claimant (every claim it holds, also where another holder leads). The choices are kept in the page's address, so a view can be linked: a company's profile links to its claims on this map.
+- **The map** colours the townships of the existing `claim-density` tile layer from counts the page reads as JSON (`GET /api/activity`), through MapLibre's feature state; no new tile layer. Steps: 1 to 4, 5 to 19, 20 to 49, 50 to 199, 200 and more. Beside it, the 20 busiest townships. Choosing a township (`GET /api/activity/township/:plss_id`) shows who holds the new claims there and the latest 25, with a link to the Explorer at that place.
+- **A claim's township** is `claims.claim_township`: for a claim with a shape, the township under a point inside it; for a claim placed on sections, the township holding most of them. The `claims-on-grid` step fills it; after migration 016 on another database, run `npm run sync -- claims-on-grid` once (the page says so while the table is empty).
+- **Measured:** 578,065 of 605,411 open claims have a township, in 6,250 townships. Of the 27,346 without, 7,596 have no shape and could not be placed (4,828 in Wyoming) and 19,750 lie outside the township grid (Alaska 10,521, South Dakota 9,063). They are counted in the totals and reported as not on the map. Last 90 days: 18,752 claims, 17,299 of them in 867 townships. 42,193 open claims have no location date and are in no year.
+- A reviewer recomputed 21 filter combinations and 56 township reports with separate SQL, and every claim's township: no difference. The slowest request took 0.8 seconds.
+- Known and left: a few sliver townships narrower than a screen pixel are not drawn below zoom 9, though counted; a claim co-held by a masked person and a named claimant counts under the named one's tier here, while the Companies page's Private Individuals line counts every claim with a masked holder (1,330 against 1,340 in 90 days).
+- Still to come on this page: Notices and Plans of Operations (step 5).
 
 ### Explorer, 25 December 2026
 

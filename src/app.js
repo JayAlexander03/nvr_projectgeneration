@@ -8,6 +8,7 @@ const { readHealth, currentRun, lastRunAt } = require('./health');
 const { readSetup, readPlace, readClaim, findClaims } = require('./explorer');
 const { createTiles } = require('./tiles');
 const { createCompanies } = require('./companies/companies');
+const { readActivity, readTownship, readActivitySetup } = require('./activity');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -71,6 +72,23 @@ function createApp({ db, sync, tileDb = db }) {
 
   // The map library, from node_modules: nothing is fetched from outside.
   app.use('/vendor/maplibre-gl', express.static(path.join(MAPLIBRE, 'dist'), { immutable: true, maxAge: '7d' }));
+
+  // ------------------------------------------------------------- Activity
+
+  app.get('/api/activity/setup', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readActivitySetup(db));
+  });
+
+  // New claims per township: ?when=recent|alt|year&year=2024&tier=&type=&company=12 or &name=...
+  app.get('/api/activity', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readActivity(db, req.query));
+  });
+
+  app.get('/api/activity/township/:plss', async (req, res) => {
+    const found = /^[A-Z0-9]{5,40}$/.test(req.params.plss) ? await readTownship(db, req.params.plss, req.query) : null;
+    if (!found) return res.status(404).json({ error: 'No township with that number.' });
+    res.set('cache-control', 'no-store').json(found);
+  });
 
   // ------------------------------------------------------------ Companies
 
@@ -143,7 +161,7 @@ function createApp({ db, sync, tileDb = db }) {
     if (res.headersSent) return next(err);
     // Refusals the page shows as they are: a wrong value, a company that is gone, a sync in the way.
     if (err.status >= 400 && err.status < 500) {
-      return res.status(err.status).json({ error: err.type ? 'What was sent could not be read.' : err.message });
+      return res.status(err.status).json({ error: err.type ? 'What was sent could not be read.' : err.message, ...(err.staker ? { staker: true } : {}) });
     }
     console.error(err.message);
     res.status(503).json({ error: explain(err) || 'Something went wrong: ' + err.message });

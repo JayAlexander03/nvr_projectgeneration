@@ -1,0 +1,388 @@
+// The Activity map: new claims per township. The counts and the township
+// shapes come from this PC's database; only the background is OpenStreetMap.
+import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
+
+const $ = (id) => document.getElementById(id);
+const number = new Intl.NumberFormat('en-US');
+const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const count = (n) => number.format(n);
+const date = (iso) => (iso ? dateFormat.format(new Date(iso + 'T00:00:00Z')) : '');
+const plural = (n, one, many = one + 's') => count(n) + ' ' + (n === 1 ? one : many);
+
+// Source text is always set as text, never as markup.
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name === 'className') node.className = value;
+    else if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+    else node.setAttribute(name, value === true ? '' : value);
+  }
+  node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+async function ask(url) {
+  let response;
+  try {
+    response = await fetch(url);
+  } catch {
+    throw new Error('The app is not answering. Start it with: npm start');
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(new Error(body.error || 'The app answered with an error (' + response.status + ').'), { staker: body.staker === true });
+  }
+  return body;
+}
+
+const TIERS = { large: 'Large tracked company', tracked: 'Tracked company', untracked: 'Untracked', private: 'Private Individuals', none: 'No holder known yet' };
+const HEAT = ['#fdd49e', '#fc8d59', '#e34a33', '#b30000', '#67000d'];
+const STEPS = [1, 5, 20, 50, 200];
+const SOURCE = 'claim-density'; // the townships that hold open claims
+const span = (days) => (days === 365 ? 'the last 12 months' : 'the last ' + days + ' days');
+
+let setup = null;
+let map = null;
+let mapReady = false;
+let stakers = [];
+let latest = null; // the answer on show
+let asked = 0;
+let painted = []; // township ids that carry a count on the map
+let chosen = null; // the township in the report
+let askedTownship = 0;
+let opener = null; // what had the keyboard when the report opened
+
+// What is asked for; kept in the page's address so that a view can be linked.
+const filters = { when: 'recent', year: null, tier: '', type: '', company: null, name: null };
+
+function readAddress() {
+  const q = new URLSearchParams(location.search);
+  if (['recent', 'alt', 'year'].includes(q.get('when'))) filters.when = q.get('when');
+  const year = Number(q.get('year'));
+  filters.year = Number.isInteger(year) && year >= setup.firstYear && year <= setup.thisYear ? year : setup.thisYear - 1;
+  if (q.get('tier') in TIERS) filters.tier = q.get('tier');
+  if (setup.types.includes(q.get('type'))) filters.type = q.get('type');
+  if (/^\d{1,9}$/.test(q.get('company') || '')) filters.company = Number(q.get('company'));
+  else if (q.get('name')) filters.name = q.get('name');
+}
+
+function query() {
+  const q = new URLSearchParams();
+  if (filters.when !== 'recent') q.set('when', filters.when);
+  if (filters.when === 'year') q.set('year', filters.year);
+  if (filters.tier) q.set('tier', filters.tier);
+  if (filters.type) q.set('type', filters.type);
+  if (filters.company !== null) q.set('company', filters.company);
+  else if (filters.name !== null) q.set('name', filters.name);
+  return q.toString();
+}
+
+function problem(message) {
+  $('map-problem').textContent = message;
+  $('map-problem').hidden = false;
+}
+
+// ------------------------------------------------------------------ map
+
+function buildStyle() {
+  const tiles = (name) => [location.origin + '/tiles/' + name + '/{z}/{x}/{y}.pbf'];
+  const n = ['coalesce', ['feature-state', 'n'], 0];
+  return {
+    version: 8,
+    sources: {
+      osm: {
+        type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      },
+      // Served to zoom 9; closer in the same tiles are stretched, which is exact enough for townships.
+      [SOURCE]: { type: 'vector', tiles: tiles(SOURCE), minzoom: 3, maxzoom: 9, promoteId: 'plss_id' },
+      states: { type: 'vector', tiles: tiles('states'), minzoom: 0, maxzoom: 10 },
+    },
+    layers: [
+      { id: 'paper', type: 'background', paint: { 'background-color': '#f3f1e9' } },
+      { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.7, 'raster-opacity': 0.75 } },
+      { id: 'heat', type: 'fill', source: SOURCE, 'source-layer': SOURCE, paint: {
+        'fill-color': ['step', n, 'rgba(0,0,0,0)', ...STEPS.flatMap((from, i) => [from, HEAT[i]])],
+        'fill-opacity': ['case', ['>', n, 0], 0.82, 0],
+        'fill-outline-color': ['case', ['>', n, 0], 'rgba(60,20,10,0.45)', 'rgba(0,0,0,0)'] } },
+      { id: 'chosen', type: 'line', source: SOURCE, 'source-layer': SOURCE,
+        paint: { 'line-color': '#1c2018', 'line-width': ['case', ['boolean', ['feature-state', 'chosen'], false], 3, 0] } },
+      { id: 'states-line', type: 'line', source: 'states', 'source-layer': 'states',
+        paint: { 'line-color': '#1c2018', 'line-width': ['case', ['boolean', ['get', 'covered'], false], 1.2, 0.5], 'line-opacity': 0.7 } },
+    ],
+  };
+}
+
+function paint() {
+  if (!mapReady || !latest) return;
+  for (const id of painted) map.removeFeatureState({ source: SOURCE, sourceLayer: SOURCE, id }, 'n');
+  painted = latest.townships.map(([id]) => id);
+  for (const [id, n] of latest.townships) map.setFeatureState({ source: SOURCE, sourceLayer: SOURCE, id }, { n });
+}
+
+function choose(plssId) {
+  if (chosen && mapReady) map.removeFeatureState({ source: SOURCE, sourceLayer: SOURCE, id: chosen }, 'chosen');
+  chosen = plssId;
+  if (chosen && mapReady) map.setFeatureState({ source: SOURCE, sourceLayer: SOURCE, id: chosen }, { chosen: true });
+}
+
+function startMap() {
+  try {
+    map = new maplibregl.Map({
+      container: 'map', style: buildStyle(), hash: true, minZoom: 3, maxZoom: 14,
+      bounds: setup.extent ?? [-125, 31, -102, 49], fitBoundsOptions: { padding: 20 },
+      dragRotate: false, pitchWithRotate: false, attributionControl: { compact: true },
+    });
+  } catch (err) {
+    problem('The map could not start: ' + err.message + ' The list of busiest townships still works.');
+    return;
+  }
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
+  let tileProblems = 0;
+  map.on('error', (event) => {
+    if (event.sourceId === 'osm') return; // the background failing leaves the counts standing
+    tileProblems += 1;
+    if (tileProblems === 3) problem('Some map data could not be read. Is the database running? See Data health.');
+  });
+  map.on('load', () => {
+    mapReady = true;
+    paint();
+    if (chosen) choose(chosen);
+  });
+  const counted = (event) => event.features.find((f) => (f.state.n ?? 0) > 0);
+  map.on('click', 'heat', (event) => {
+    const feature = counted(event);
+    if (feature) showTownship(feature.id);
+  });
+  map.on('mousemove', 'heat', (event) => { map.getCanvas().style.cursor = counted(event) ? 'pointer' : ''; });
+  map.on('mouseleave', 'heat', () => { map.getCanvas().style.cursor = ''; });
+}
+
+// ---------------------------------------------------------------- panel
+
+function drawYears() {
+  const years = new Map((latest.years || []).map((y) => [y.year, y.n]));
+  const most = Math.max(1, ...years.values());
+  const bars = [];
+  for (let year = setup.firstYear; year <= setup.thisYear; year += 1) {
+    const bar = el('span', { className: year === filters.year ? 'on' : null, title: year + ': ' + count(years.get(year) ?? 0) });
+    bar.style.height = Math.max(1, ((years.get(year) ?? 0) / most) * 100) + '%';
+    bars.push(bar);
+  }
+  $('year-bars').replaceChildren(...bars);
+}
+
+function drawPanel() {
+  const d = latest;
+  const who = d.staker ? ' held by ' + d.staker : '';
+  const what = [filters.type || null, filters.tier ? 'tier: ' + TIERS[filters.tier].toLowerCase() : null].filter(Boolean).join(', ');
+  const period = d.when === 'year'
+    ? ' located in ' + d.year + ' and still open'
+    : ' entered by BLM in ' + span(d.days) + ' (since ' + date(d.since) + ')';
+  const onMap = d.total - d.unmapped;
+  $('summary').textContent = plural(d.total, 'claim') + who + period + (what ? ' (' + what + ')' : '') + ', ' +
+    (d.total === 0 ? 'so the map is empty.' : count(onMap) + ' of them in ' + plural(d.townships.length, 'township') + '.') +
+    (d.unmapped > 0 ? ' ' + count(d.unmapped) + ' cannot be put in a township: BLM gave no shape and no section could be read, or they lie outside the township grid.' : '');
+
+  $('hotspots').replaceChildren(...d.top.map((t) => el('li', {},
+    el('button', { type: 'button', className: 'plain', onclick: () => showTownship(t.plss_id, t) },
+      el('span', {}, t.label + ', ' + t.state), el('span', { className: 'n' }, count(t.n))))));
+  if (d.top.length === 0) $('hotspots').replaceChildren(el('li', { className: 'note' }, 'No township has a new claim under these choices.'));
+
+  const tiers = Object.keys(TIERS).filter((t) => d.tiers[t]).map((t) => TIERS[t] + ' ' + count(d.tiers[t]));
+  const states = d.states.slice(0, 6).map((s) => (s.state || 'state not known') + ' ' + count(s.n));
+  $('mix').textContent = d.total === 0 ? '' : 'By tier of the holder: ' + tiers.join('; ') + '. By state: ' + states.join(', ') +
+    (d.states.length > 6 ? ' and ' + (d.states.length - 6) + ' more' : '') + '.';
+
+  $('undated').textContent = d.when === 'year' && d.undated > 0
+    ? plural(d.undated, 'open claim') + ' under these choices ' + (d.undated === 1 ? 'has' : 'have') + ' no location date and ' + (d.undated === 1 ? 'is' : 'are') + ' in no year.' : '';
+  if (filters.when === 'year') drawYears();
+}
+
+// The parts of the panel that follow the choices themselves, not the answer.
+function drawChoices() {
+  $('year-box').hidden = filters.when !== 'year';
+  $('when-note').hidden = filters.when === 'year';
+  $('year-shown').textContent = filters.year;
+  // A claim with no holder known has no location date, so it is in no year.
+  $('tier').querySelector('[value="none"]').disabled = filters.when === 'year';
+}
+
+// Nothing is shown as counted when the count could not be read.
+function clearView(message) {
+  latest = null;
+  if (mapReady) for (const id of painted) map.removeFeatureState({ source: SOURCE, sourceLayer: SOURCE, id }, 'n');
+  painted = [];
+  $('summary').textContent = message;
+  $('hotspots').replaceChildren();
+  $('mix').textContent = '';
+  $('year-bars').replaceChildren();
+  closeReport();
+}
+
+async function refresh() {
+  const mine = ++asked;
+  if (filters.when === 'year' && filters.tier === 'none') { filters.tier = ''; $('tier').value = ''; }
+  drawChoices();
+  history.replaceState(null, '', location.pathname + (query() ? '?' + query() : '') + location.hash);
+  $('panel').setAttribute('aria-busy', 'true');
+  try {
+    const answer = await ask('/api/activity?' + query());
+    if (mine !== asked) return; // a later choice has been made since
+    latest = answer;
+    drawPanel();
+    paint();
+    if (chosen) showTownship(chosen);
+  } catch (err) {
+    if (mine !== asked) return;
+    if (err.staker && (filters.company !== null || filters.name !== null)) {
+      // The company or claimant in the address is not there any more: count without it.
+      filters.company = null;
+      filters.name = null;
+      $('staker').value = '';
+      $('staker-note').textContent = 'That company or claimant is no longer there, so it is not being filtered on.';
+      return refresh();
+    }
+    clearView(err.message);
+  } finally {
+    if (mine === asked) $('panel').removeAttribute('aria-busy');
+  }
+}
+
+// --------------------------------------------------------------- report
+
+function closeReport() {
+  askedTownship += 1; // an answer still on its way is not wanted
+  const wasOpen = !$('report').hidden;
+  $('report').hidden = true;
+  choose(null);
+  if (map) map.resize();
+  if (wasOpen) (opener && opener.isConnected ? opener : $('map')).focus();
+  opener = null;
+}
+
+async function showTownship(plssId, known) {
+  choose(plssId);
+  const mine = ++askedTownship;
+  const wasHidden = $('report').hidden;
+  if (wasHidden) opener = document.activeElement;
+  // The report describes what was asked for, which a later choice may have replaced.
+  const sent = { ...filters, days: filters.when === 'alt' ? setup.altDays : setup.days };
+  let t;
+  try {
+    t = await ask('/api/activity/township/' + encodeURIComponent(plssId) + '?' + query());
+  } catch (err) {
+    if (mine !== askedTownship) return;
+    $('report-title').textContent = 'Township';
+    $('report-body').replaceChildren(el('p', { className: 'bad' }, err.message));
+    $('report').hidden = false;
+    return;
+  }
+  if (mine !== askedTownship) return;
+  const place = t.township;
+  $('report-title').textContent = place.label + ', ' + place.state;
+  const period = sent.when === 'year' ? 'located in ' + sent.year + ' and still open' : 'entered by BLM in ' + span(sent.days);
+  const narrowed = sent.company !== null || sent.name !== null || sent.tier || sent.type;
+  const stakerLink = (s) => (s.masked ? s.name
+    : el('a', { href: '/companies.html?' + (s.companyId ? 'company=' + s.companyId : 'name=' + encodeURIComponent(s.name)) }, s.name));
+  $('report-body').replaceChildren(...[
+    el('ul', { className: 'facts' },
+      el('li', {}, plural(t.total, 'claim') + ' ' + period + (narrowed ? ', under the choices on the left' : '') + '.'),
+      el('li', {}, plural(place.openClaims ?? 0, 'open claim') + ' in this township in all.')),
+    el('p', {}, el('a', { href: '/explorer.html#11.5/' + place.lat + '/' + place.lon }, 'Open this township in the Explorer')),
+    ...(t.total === 0 ? [el('p', {}, 'No new claim here under these choices.')] : [
+    el('h3', {}, 'Who holds them'),
+    t.stakers.length === 0 ? el('p', { className: 'note' }, 'No holder is known yet for these claims: no listing names one.')
+      : el('div', { className: 'scroll' }, el('table', {},
+        el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Company or claimant'), el('th', { scope: 'col', className: 'n' }, 'Claims'))),
+        el('tbody', {}, ...t.stakers.map((s) => el('tr', {}, el('td', {}, stakerLink(s)), el('td', { className: 'n' }, count(s.n))))))),
+    t.stakers.length === 15 ? el('p', { className: 'note' }, 'The 15 with the most claims. A claim held by two counts for both.') : null,
+    el('h3', {}, t.total > t.claims.length ? 'The latest ' + t.claims.length + ' of ' + count(t.total) + ' claims' : 'The claims'),
+    el('div', { className: 'scroll' }, el('table', {},
+      el('thead', {}, el('tr', {}, ...['Serial number', 'Claim', 'Holder', 'Entered by BLM', 'Located'].map((h) => el('th', { scope: 'col' }, h)))),
+      el('tbody', {}, ...t.claims.map((c) => el('tr', {},
+        el('td', {}, c.serial),
+        el('td', {}, (c.name || '') + (c.type ? ' (' + c.type + ')' : ''),
+          c.placed ? el('span', { className: 'tag', title: 'BLM gave this claim no shape; it is counted in the township its listing or land description names' }, 'no shape') : null),
+        el('td', {}, c.holder || 'Not known yet', c.inferred ? el('span', { className: 'tag', title: 'No listing names a holder yet; inferred from neighbouring claims' }, 'inferred') : null),
+        el('td', { className: 'when' }, date(c.entered)), el('td', { className: 'when' }, date(c.located))))))),
+    el('p', { className: 'foot note' }, 'The holder shown is the lead holder: the highest tier among those named for the claim.'),
+    ]),
+  ].filter(Boolean));
+  $('report').hidden = false;
+  if (map) {
+    map.resize();
+    const at = known || place;
+    if (known || map.getZoom() < 6) map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 8) });
+  }
+  if (wasHidden) $('report-title').focus();
+}
+
+// ---------------------------------------------------------------- start
+
+// Reads the claimant box into the filters. A name that matches no one changes nothing.
+function matchStaker() {
+  const typed = $('staker').value.trim().toUpperCase();
+  const found = typed === '' ? null : stakers.find((s) => s.name.toUpperCase() === typed);
+  if (typed !== '' && !found) {
+    // The box goes back to what is being counted, so it never shows one thing while another is in force.
+    const now = stakers.find((s) => (filters.company !== null ? s.companyId === filters.company : !s.companyId && s.name === filters.name));
+    $('staker').value = now ? now.name : '';
+    $('staker-note').textContent = 'No company or claimant has exactly that name. Pick one from the list.' +
+      (now ? ' Still showing ' + now.name + '.' : '');
+    return false;
+  }
+  $('staker-note').textContent = '';
+  filters.company = found && found.companyId ? found.companyId : null;
+  filters.name = found && !found.companyId ? found.name : null;
+  return true;
+}
+
+(async () => {
+  try {
+    setup = await ask('/api/activity/setup');
+  } catch (err) {
+    $('summary').textContent = err.message;
+    return;
+  }
+  readAddress();
+  $('when-recent').textContent = 'Entered by BLM in ' + span(setup.days);
+  $('when-alt').textContent = 'Entered by BLM in ' + span(setup.altDays);
+  $('type').append(...setup.types.map((t) => el('option', { value: t }, t[0].toUpperCase() + t.slice(1))));
+  Object.assign($('year'), { min: setup.firstYear, max: setup.thisYear, value: filters.year });
+  const form = $('filters');
+  form.elements.when.value = filters.when;
+  $('tier').value = filters.tier;
+  $('type').value = filters.type;
+
+  if (!setup.townshipsReady) problem('The townships of the claims are not worked out yet, so the map is empty. Run a sync from Data health.');
+  startMap();
+  // The names for the claimant box; the page works without them.
+  const names = ask('/api/companies').then((d) => {
+    stakers = d.stakers;
+    $('staker-names').replaceChildren(...stakers.filter((s) => s.open > 0).map((s) => el('option', { value: s.name })));
+    const now = filters.company !== null ? stakers.find((s) => s.companyId === filters.company)
+      : filters.name !== null ? stakers.find((s) => !s.companyId && s.name === filters.name) : null;
+    if (now) $('staker').value = now.name;
+  }).catch(() => { $('staker-note').textContent = 'The list of companies could not be read, so this box cannot be used now.'; });
+
+  form.addEventListener('submit', (event) => event.preventDefault());
+  form.addEventListener('change', (event) => {
+    if (event.target === $('staker') && !matchStaker()) return;
+    filters.when = form.elements.when.value;
+    filters.year = Number($('year').value);
+    filters.tier = $('tier').value;
+    filters.type = $('type').value;
+    refresh();
+  });
+  // The slider shows its year while it moves, and asks once it is let go.
+  $('year').addEventListener('input', () => { $('year-shown').textContent = $('year').value; });
+  $('staker').addEventListener('search', () => { if ($('staker').value === '' && matchStaker()) refresh(); });
+  $('report-close').addEventListener('click', closeReport);
+
+  await refresh();
+  await names;
+})();

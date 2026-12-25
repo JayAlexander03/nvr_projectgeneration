@@ -245,19 +245,34 @@ test("the listing's point places a claim only when its text finds nothing, insid
 
 test('counts open claims per township, and starts over on each run', async () => {
   await township('NV210260N0480E0', -117, 39, [1]);
-  await township('NV210270N0480E0', -117, 39.1, [1]);
+  await township('NV210270N0480E0', -117, 39.1, [1, 2]);
   await claim('NV1', { shape: true });
   await claim('NV2', { shape: true });
   await claim('NV3', { shape: true, open: false });
   await claim('NV4');
   await listed('NV4', '21 0270N 0480E 001', { quarters: ['NE'] });
   await listed('NV4', '21 0260N 0480E 001', { quarters: ['SE'] });
+  await claim('NV5');
+  await listed('NV5', '21 0260N 0480E 001', { quarters: ['SE'] });
+  await listed('NV5', '21 0270N 0480E 001', { quarters: ['NE'] });
+  await listed('NV5', '21 0270N 0480E 002', { quarters: ['NE'] });
   await syncClaimsOnGrid(db);
   const counts = () => rows('SELECT plss_id AS id, open_claims AS open, placed_claims AS placed FROM claims.township_claims ORDER BY 1');
   assert.deepEqual(await counts(), [
-    { id: 'NV210260N0480E0', open: 3, placed: 1 },
-    { id: 'NV210270N0480E0', open: 1, placed: 1 },
+    { id: 'NV210260N0480E0', open: 4, placed: 2 },
+    { id: 'NV210270N0480E0', open: 2, placed: 2 },
   ]);
+  // Each open claim has one township: a claim placed in two is given the one
+  // holding more of its sections, and between equals the first.
+  const townships = () => rows('SELECT serial_number AS s, plss_id AS id, is_placed AS placed FROM claims.claim_township ORDER BY 1');
+  assert.deepEqual(await townships(), [
+    { s: 'NV1', id: 'NV210260N0480E0', placed: false },
+    { s: 'NV2', id: 'NV210260N0480E0', placed: false },
+    { s: 'NV4', id: 'NV210260N0480E0', placed: true },
+    { s: 'NV5', id: 'NV210270N0480E0', placed: true },
+  ]);
+  await db.query("DELETE FROM claims.claim_section WHERE serial_number = 'NV5'");
+  await db.query("DELETE FROM claims.claim WHERE serial_number = 'NV5'");
 
   // The claim gains a shape: its placement goes.
   await db.query("UPDATE claims.claim SET geom = ST_Multi(ST_MakeEnvelope(-117, 39.1, -116.995, 39.105, 4326)) WHERE serial_number = 'NV4'");
@@ -268,6 +283,7 @@ test('counts open claims per township, and starts over on each run', async () =>
     { id: 'NV210260N0480E0', open: 2, placed: 0 },
     { id: 'NV210270N0480E0', open: 1, placed: 0 },
   ]);
+  assert.deepEqual((await townships())[2], { s: 'NV4', id: 'NV210270N0480E0', placed: false });
 });
 
 test('waits for the grid', async () => {

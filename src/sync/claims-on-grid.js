@@ -199,15 +199,28 @@ async function savePlacements(db) {
 }
 
 async function countTownships(db) {
+  // One township for each open claim, for counting activity.
+  await db.query('DELETE FROM claims.claim_township');
+  await db.query(
+    `INSERT INTO claims.claim_township (serial_number, plss_id, is_placed)
+     SELECT c.serial_number, t.plss_id, false
+       FROM claims.claim c
+       CROSS JOIN LATERAL (SELECT plss_id FROM land.township t
+                            WHERE ST_Intersects(t.geom, ST_PointOnSurface(c.geom)) LIMIT 1) t
+      WHERE c.is_open AND c.geom IS NOT NULL
+     UNION ALL
+     SELECT serial_number, plss_id, true
+       FROM (SELECT DISTINCT ON (p.serial_number) p.serial_number, s.plss_id
+               FROM claims.claim_placement p JOIN land.section s USING (section_id)
+              GROUP BY p.serial_number, s.plss_id
+              ORDER BY p.serial_number, count(*) DESC, s.plss_id) AS most`
+  );
+  // A placed claim on sections of two townships counts in both here.
   await db.query('DELETE FROM claims.township_claims');
   await db.query(
     `INSERT INTO claims.township_claims (plss_id, open_claims, placed_claims)
      SELECT plss_id, count(*), count(*) FILTER (WHERE placed)
-       FROM (SELECT t.plss_id, false AS placed
-               FROM claims.claim c
-               CROSS JOIN LATERAL (SELECT plss_id FROM land.township t
-                                    WHERE ST_Intersects(t.geom, ST_PointOnSurface(c.geom)) LIMIT 1) t
-              WHERE c.is_open AND c.geom IS NOT NULL
+       FROM (SELECT plss_id, false AS placed FROM claims.claim_township WHERE NOT is_placed
              UNION ALL
              SELECT plss_id, true
                FROM (SELECT DISTINCT s.plss_id, p.serial_number
@@ -246,7 +259,7 @@ function syncClaimsOnGrid(db) {
       return merged;
     });
     await db.query('DROP TABLE place_grid, place_township, place_claim, place_part, place_found').catch(() => {});
-    await db.query('VACUUM (ANALYZE) claims.claim_placement, claims.township_claims').catch(() => {});
+    await db.query('VACUUM (ANALYZE) claims.claim_placement, claims.township_claims, claims.claim_township').catch(() => {});
     return result;
   });
 }
