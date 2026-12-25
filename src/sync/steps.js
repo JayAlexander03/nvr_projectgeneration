@@ -22,6 +22,8 @@ const { SOURCES: MINE_SOURCES, syncMines } = require('./mines');
 const { SOURCES: ESTATE_SOURCES, syncMineralEstate } = require('./mineral-estate');
 const { syncCellMinerals } = require('./cell-minerals');
 const { syncGeochem, syncTownshipGeochem } = require('./geochem');
+const { createScienceBase } = require('../sciencebase');
+const { syncPrices } = require('./prices');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue. `after` names the steps a derived step
@@ -62,6 +64,8 @@ const STEPS = {
   // The USGS samples are read again only when the USGS changed them.
   geochem: { source: 'usgs_geochem', run: syncGeochem },
   'township-geochem': { source: 'township_geochem', after: ['geochem', 'grid'], run: syncTownshipGeochem },
+  // The USGS publishes prices once a year: each sync asks whether there is a new file. No score reads them.
+  prices: { source: 'usgs_prices', run: (db) => syncPrices(createScienceBase())(db) },
   // Reads only what the claims, names and grid steps stored, so it follows them.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the open claims and the grid: it measures each closed claim against both.

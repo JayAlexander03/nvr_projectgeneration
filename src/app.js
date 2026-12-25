@@ -8,6 +8,7 @@ const { readHealth, currentRun, lastRunAt } = require('./health');
 const { readSetup, readPlace, readClaim, findClaims } = require('./explorer');
 const { createTiles } = require('./tiles');
 const { createCommodities } = require('./scores');
+const { readPrices } = require('./prices');
 const { createCompanies } = require('./companies/companies');
 const { readActivity, readTownship, readActivitySetup, readOperations } = require('./activity');
 const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./falling-open');
@@ -179,6 +180,10 @@ function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retrie
 
   app.put('/api/commodities/order', body, async (req, res) => {
     res.json(await commodities.reorder(req.body));
+  });
+
+  app.get('/api/prices', async (req, res) => {
+    res.json(await readPrices(db));
   });
 
   app.post('/api/commodities', body, async (req, res) => {

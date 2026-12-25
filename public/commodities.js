@@ -35,6 +35,7 @@ async function ask(url, method = 'GET', body) {
 }
 
 let data = null;
+let prices = null; // null until read, or when it could not be
 let criticalOnly = false;
 let chosen = ''; // the mineral picked in the list of those to add
 const opened = new Set(); // the commodities whose settings are open
@@ -69,6 +70,79 @@ async function change(code, waiting, work, then = code) {
   }
 }
 
+// ---------------------------------------------------------------- prices
+
+const money = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const WORDS = { NA: 'not known', W: 'withheld' };
+const amount = (y) => (y.value !== null ? money.format(y.value) : y.low !== null ? money.format(y.low) + ' to ' + money.format(y.high) : null);
+const unitOf = (s) => s.unit.replace(/^dollars per /, '$ per ');
+
+// Five years as a line. The figures stand beside it, so it needs no axis; it starts at zero so that a small change looks small.
+function trend(s, years) {
+  const points = years.map((year, i) => [i, s.years.find((y) => y.year === year)?.value ?? null]).filter(([, v]) => v !== null);
+  if (points.length < 3) return '';
+  const [width, height] = [96, 30];
+  const top = Math.max(...points.map(([, v]) => v));
+  const at = points.map(([i, v]) => [4 + i * (width - 8) / (years.length - 1), height - 4 - v / top * (height - 8)]);
+  const draw = (name, attrs, ...inside) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    node.append(...inside);
+    return node;
+  };
+  const text = points.map(([i, v]) => years[i] + ': ' + money.format(v)).join(', ');
+  return draw('svg', { width, height, viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': text },
+    draw('title', {}, text), draw('polyline', { points: at.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ') }), draw('circle', { cx: at.at(-1)[0], cy: at.at(-1)[1], r: 4 }));
+}
+
+// The last year against the one before, where both are single figures.
+function changeOf(s, years) {
+  const [before, last] = years.slice(-2).map((year) => s.years.find((y) => y.year === year)?.value ?? null);
+  if (!before || last === null) return '';
+  const percent = Math.round((last / before - 1) * 100);
+  return percent === 0 ? 'no change' : (percent > 0 ? '+' : '−') + count(Math.abs(percent)) + '%';
+}
+
+function drawPrices() {
+  const { release, minerals } = prices ?? {};
+  $('prices-all-box').hidden = !release;
+  $('prices-table').hidden = !release;
+  if (!release) {
+    $('prices-note').textContent = prices ? 'No prices are loaded yet: run a sync from Data health.' : 'The prices could not be read.';
+    return;
+  }
+  const years = [...new Set(minerals.flatMap((m) => m.series.flatMap((s) => s.years.map((y) => y.year))))].sort().slice(-5);
+  $('prices-note').replaceChildren('Yearly averages in U.S. dollars from the ', el('a', { href: release.url, rel: 'noreferrer', target: '_blank' }, 'USGS Mineral Commodity Summaries ' + release.year),
+    ', the last year mostly an estimate (e). A new release comes about each February; these are not prices of today. They do not change any score.');
+  const followed = data.commodities.map((c) => minerals.find((m) => m.code === c.code));
+  const others = $('prices-all').checked ? minerals.filter((m) => !followed.includes(m) && m.series.length > 0) : [];
+  const rowsOf = (m) => (m.series.length === 0
+    ? [el('tr', {}, el('th', { scope: 'row' }, m.name), el('td', { colSpan: years.length + 3, className: 'note' }, m.note ?? 'The USGS gives no price for it.'))]
+    : m.series.map((s, i) => el('tr', { className: (i > 0 ? 'more ' : '') + (i < m.series.length - 1 ? 'joined' : '') },
+      i === 0 ? el('th', { scope: 'row', rowSpan: m.series.length }, m.name) : null,
+      el('td', { title: s.title }, s.label, el('small', {}, unitOf(s) + (i === 0 && m.note ? '. ' + m.note : ''))),
+      ...years.map((year, k) => {
+        const y = s.years.find((x) => x.year === year);
+        const text = y && amount(y);
+        return el('td', { className: 'n' + (k === years.length - 1 && text ? ' now' : text ? '' : ' note') }, text ? text + (y.estimated ? ' e' : '') : WORDS[y?.shown] ?? '');
+      }),
+      el('td', { className: 'n' }, changeOf(s, years)),
+      el('td', {}, trend(s, years)))));
+  $('prices-table').replaceChildren(el('table', {},
+    el('thead', {}, el('tr', {}, el('th', {}, 'Mineral'), el('th', {}, 'Price of'), ...years.map((y) => el('th', { className: 'n' }, y)), el('th', { className: 'n' }, 'Change on ' + years.at(-2)), el('th', {}, 'Trend'))),
+    el('tbody', {}, ...followed.flatMap(rowsOf),
+      ...(others.length > 0 ? [el('tr', {}, el('th', { colSpan: years.length + 4 }, 'Not followed')), ...others.flatMap(rowsOf)] : []))));
+}
+
+// The latest price of a mineral in a few words, for the list of those to add.
+function priceLine(code) {
+  const s = prices?.minerals.find((m) => m.code === code)?.series[0];
+  const last = s?.years.filter((y) => amount(y)).at(-1);
+  return last ? 'Price in ' + last.year + (last.estimated ? ', estimated' : '') + ': ' + amount(last) + ' ' + s.unit + ' (' + s.label + ').' : null;
+}
+
+// ---------------------------------------------------------- the commodities
+
 const HOLDING = [['claim', 'Staked with a claim'], ['depends', 'Depends on the kind: some claimed, some leased or sold'], ['lease', 'Leased from BLM, not staked'], ['sale', 'Sold by BLM, not staked']];
 const critical = () => el('span', { className: 'tag', title: 'On the 2025 list of critical minerals of the U.S. Geological Survey' }, 'critical mineral');
 
@@ -91,7 +165,7 @@ function addForm() {
       : !m ? 'These are the minerals named in the mineral records.'
       : [m.holdingNote, m.returns ? 'It was followed before and comes back with the settings it had.' : null,
         m.records < 100 ? 'Few records name it, so its map will be mostly blank.' : null,
-        'Its records are USGS MRDS, up to 2011.'].filter(Boolean).join(' ');
+        'Its records are USGS MRDS, up to 2011.', priceLine(m.code)].filter(Boolean).join(' ');
   };
   pick.addEventListener('change', tell);
   tell();
@@ -197,15 +271,19 @@ function draw() {
     'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and for rare earths and fluorite also the newer USGS and state records. The other minerals have MRDS alone. ' +
     'Records that are shown but do not count, such as the placers of Idaho\'s own list and fluorine in phosphate rock, are left out of the numbers below.';
   $('mrds-names').replaceChildren(...d.names.map((n) => el('option', { value: n.name })));
+  drawPrices();
   drawAdd();
   $('list').replaceChildren(...d.commodities.map(card));
 }
 
 (async () => {
   try {
-    data = await ask('/api/commodities');
+    // The page works without the prices.
+    [data, prices] = await Promise.all([ask('/api/commodities'), ask('/api/prices').catch(() => null)]);
+    $('prices-all').addEventListener('change', drawPrices);
     draw();
   } catch (err) {
+    $('prices').hidden = true;
     $('summary').textContent = '';
     $('notice').textContent = err.message;
     $('notice').classList.add('bad');

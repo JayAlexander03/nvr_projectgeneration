@@ -243,6 +243,15 @@ textarea { padding: 8px 10px; resize: vertical; }
 .chips button { width: auto; text-decoration: underline; }
 .commodities #how-title ~ p + p { margin-top: 10px; }
 .commodities .said { grid-column: 1 / -1; }
+#prices .check { display: inline-flex; gap: 8px; align-items: center; margin-top: 12px; cursor: pointer; }
+#prices th[scope="row"] { color: var(--ink); vertical-align: top; }
+#prices tr.more th, #prices tr.more td { border-top: 0; }
+#prices tr.joined > * { border-bottom-color: transparent; }
+#prices td small { display: block; color: var(--muted); }
+#prices .now { font-weight: 600; }
+#prices svg { display: block; overflow: visible; }
+#prices polyline { fill: none; stroke: var(--contour); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#prices circle { fill: var(--contour); stroke: var(--paper); stroke-width: 2; }
 .key.scores { margin-left: 0; margin-top: 8px; }
 .dot.mineral { background: #00798c; }
 #rank-note:empty { display: none; }
