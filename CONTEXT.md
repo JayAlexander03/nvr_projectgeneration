@@ -38,7 +38,7 @@ Designated wilderness, national monuments, national conservation areas and simil
 A table, reviewed by the geologist, that says which withdrawal types and statuses close land to location.
 
 **Mineral estate**
-Not handled. The app considers surface management only.
+Who owns the minerals, which can differ from who manages the surface. Not handled yet: the app considers surface management only until Phase 5 adds it.
 
 **Grid**
 Township, section, and quarter-quarter section (40 acres). The map shows larger cells when zoomed out and smaller cells when zoomed in.

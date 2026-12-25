@@ -199,7 +199,7 @@ claimant names, so it belongs with Phase 2.
 | Withdrawals | Closed by a rule table of withdrawal type and status (`land.withdrawal_rule`), drafted by the app and reviewed by the geologist before Phase 1 ends; pending applications count as closed |
 | Status Records | Do not close land |
 | Closed except to metals | Open for gold, silver and copper; closed for fluorite and rare earths (`app.commodity.is_metal`) |
-| Mineral estate | **Left out.** Surface management only. State mineral-estate layers exist (WY, NM, UT, USFS) and are parked for a later phase |
+| Mineral estate | Not in the app yet; Phase 5 adds it (owner, 25 December 2026). Federal minerals under private surface become their own category, pickable with a warning, never likely open. Federal surface without claimable federal minerals is flagged and stays open |
 | Grid by zoom | Township, then section, then quarter-quarter. Townships and sections are scored during sync; quarter-quarters on demand |
 | Candidate unit | Quarter-quarter section (40 acres), shown only when outlining candidates |
 | Quarter-quarter source | BLM's own cells, copied one township at a time the first time the geologist outlines there, then kept in `land.quarter_quarter` (owner, 25 December 2026). This is the one exception to "never query a government server at map time" |
@@ -217,7 +217,7 @@ claimant names, so it belongs with Phase 2.
 | Falling open | Two lists kept apart: "Closed by BLM", from BLM's closed-claims layer, dated "about" by its last-modified date; and "Payment overdue, may lapse", from the listings. Both worded as likely (owner, 25 December 2026) |
 | Alerts | In-app only. Four triggers (owner, 25 December 2026): a tracked company stakes; a burst of new claims in one township; ground falls open; a Notice or Plan of Operations is new or leaves BLM's list. Everything in the 11 states, no watch list. An alert stays until dismissed |
 | Deposit types | Not modelled |
-| Later inputs | USMIN and the geochemistry database |
+| Later inputs | Phase 5: newer mine records for rare earths and fluorite count in the score, except Idaho's placers, which are only shown. Geochemistry is a township figure beside the score (owner, 25 December 2026; [docs/phase-5-survey.md](docs/phase-5-survey.md)) |
 | Prototype | Rebuilt cleanly; v0.2 kept in `legacy/v0.2` |
 
 ## 6. Pages
@@ -257,7 +257,7 @@ Everything is copied into the local database first.
 | 2. Claim monitoring | Claimant enrichment, inferred owners, Activity, Companies and Falling open pages | A week's new claims match BLM's service; top 20 stakers match a manual tally |
 | 3. Prospectivity | MRDS load, aliases, both scores at township and section level, Commodities page | Known districts for each commodity rank in the top tier; availability agrees with the hand-checked sections of Phase 1 |
 | 4. Candidates | Quarter-quarter outlining, on-demand scoring, Candidates page with report and export | A candidate can be outlined, saved, reopened and exported without overlapping an active claim |
-| 5. Later | USMIN, geochemistry, mineral estate, cloud | Scoped when Phase 4 is in use |
+| 5. More evidence | Forest Service withdrawals, mine records, mineral ownership, geochemistry. No cloud: the app stays on this PC | Surveyed and decided, not built: [docs/phase-5-survey.md](docs/phase-5-survey.md). Acceptance checks to be agreed with the plan |
 
 Suggested order inside Phase 1:
 
@@ -630,8 +630,8 @@ Agreed with the owner: the seven steps built in one go, a 5 km radius for minera
 
 ### Not verified
 
-- `mrdata.usgs.gov` accepts a connection but sends nothing. No longer needed for MRDS (see above); USMIN in Phase 5 may still need it.
-- `apps.fs.usda.gov` and `data.fs.usda.gov` do not accept connections from the PC. No longer needed (see above).
+- `mrdata.usgs.gov` accepts a connection but sends nothing. No longer needed for MRDS (see above) or for USMIN, which is on ArcGIS Online.
+- `apps.fs.usda.gov` and `data.fs.usda.gov` do not accept connections from the PC. The Forest Service withdrawals can be read through ArcGIS Hub instead ([docs/phase-5-survey.md](docs/phase-5-survey.md)).
 - The refresh schedule of the claimant services and the rule for masking.
 
 Settled since: the grid, surface management and wilderness were loaded by
@@ -659,8 +659,19 @@ The owner's decisions are in section 5. Measured before building:
 - **Acceptance check**, in the browser on real data (NV T18N R53E): a candidate was outlined, saved, reopened, enlarged and saved again, commented on, moved to Reviewing, exported in the three formats and deleted. A claimed cell was refused by the map and, sent directly, by the server. The files were read back by the tests, not in a GIS program: open one in QGIS or Google Earth once.
 - **Limits.** BLM draws claims as whole quarter sections, so a claimed cell may be partly free. Forest Service withdrawals are not loaded. Candidates exist only in this database: no sync can bring them back, so the daily backup (section 11) is the only second copy.
 
+### Phase 5: survey, 25 December 2026
+
+The sources, corrected figures, proposed order and the owner's decisions are in
+[docs/phase-5-survey.md](docs/phase-5-survey.md). Nothing is built. Until it is,
+about 0.8 million acres of Forest Service ground show as open although they are
+probably closed: North Fork (Flathead, Montana), Valle Vidal (New Mexico) and
+Bull Run (Oregon) are the largest.
+
 ## 11. Open items
 
+- [ ] Build Phase 5, Forest Service withdrawals first (section 10).
+- [ ] The geologist's review of the Forest Service withdrawal rules, once drafted.
+- [ ] Owner decision, not asked yet: may probably-private land in California, now stored as undetermined, be picked as a candidate?
 - [x] Database up on the owner's PC with PostGIS; migrations applied (section 3).
 - [x] `git init`, first commit and push to GitHub.
 - [x] Draft `land.withdrawal_rule` from the product codes in the withdrawals layer.
@@ -689,7 +700,7 @@ The owner's decisions are in section 5. Measured before building:
 - [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.
 - [ ] The owner's corrections to the provisional companies (section 10, Phase 2), once the Companies page exists.
 - [ ] One sample export of BLM's Serial Number Index report from the owner, so its import can be designed.
-- [x] Daily database backup to the USB disk D: since 25 December 2026: Windows task "NV Resources database backup", 12:30 (docs/setup.md). The first real backup was restored in full and compared with the database, table by table. Both disks are at the same place: a copy elsewhere is still up to the owner.
+- [x] Daily database backup to the USB disk D: since 25 December 2026: Windows task "NV Resources database backup", 12:30 (docs/setup.md). The first real backup was restored in full and compared with the database, table by table. Both disks are at the same place: a copy elsewhere was offered and declined for now (owner, 25 December 2026).
 - [ ] Open one exported Shapefile, KML and GeoJSON in the program the owner uses.
 
 ## 12. Risks to keep in view
@@ -699,5 +710,5 @@ The owner's decisions are in section 5. Measured before building:
 | The claimant services are run by one state agency with no published schedule or terms | Local history; manual import of the BLM report as fallback |
 | Claimant data lags BLM by weeks | Inferred owner, labelled |
 | Claim footprints are quarter sections | Conservative availability, clear labelling, field verification outside the app |
-| MRDS is old and uneven, thin for rare earths and fluorite | USMIN, rare earth occurrences, geochemistry in Phase 5 |
+| MRDS is old and uneven, thin for rare earths and fluorite | USMIN, state records and geochemistry in Phase 5 |
 | The app says "likely open", never "confirmed open" | Keep that wording everywhere in the interface |
