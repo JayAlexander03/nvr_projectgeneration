@@ -109,8 +109,8 @@ in name order on an empty database, and pass.
   branch `claimants`, is one commit ahead of `master`: `757a18f` adds
   `docs/claimant-company-review.csv`, a list of the 275 largest claimants with a
   proposed parent company, ticker and market capitalization, and empty columns
-  for the owner's answers. It is the starting data for the company table
-  (Phase 2). Merge it before removing the worktree or the branch.
+  for the owner's answers. It was merged into `master` on 25 December 2026 and is the starting data for the company table
+  (Phase 2). The worktree and the branch can go once the owner agrees.
 - The weekly steps fall due one after another on the evening of 31 December
   2026 (20:33 to 22:50 on this PC). The app checks only when it starts and runs
   the steps due at that moment: from 22:50 on, that is all 19 weekly steps that
@@ -131,7 +131,9 @@ both for the geologist:
    surface manager, designations, withdrawals and claims the report lists.
    This is the Phase 1 acceptance check (section 8).
 
-Then Phase 2 (section 8). Its sync side is partly done already: claimant
+Phase 2 (section 8) started on 25 December 2026; its build order and step 1
+are in section 10, "Phase 2, claim monitoring". Next is the Companies page.
+Its sync side was partly done already: claimant
 names and inferred owners are loaded.
 
 Left out of the Data health page: importing a manual report export. It feeds
