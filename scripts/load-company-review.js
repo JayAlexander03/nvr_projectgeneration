@@ -1,5 +1,5 @@
 // Loads the company review file as provisional companies, then works out the
-// tier of every claim again.
+// tier of every claim and the staking part of the scores again.
 // Usage: npm run companies:load              docs/claimant-company-review.csv
 //        npm run companies:load -- file.csv  another copy of the same file
 'use strict';
@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { connect, explain } = require('../src/db');
 const { loadReviewFile } = require('../src/companies/review-file');
+const { rescoreStaking } = require('../src/sync/scores');
 const { syncClaimOwners } = require('../src/sync/claim-owners');
 
 async function main() {
@@ -27,7 +28,10 @@ async function main() {
       console.log('The companies are loaded, but the tiers were not worked out again (' + (explain(err) || err.message) +
         '). Run: npm run sync -- claim-owners');
       process.exitCode = 1;
+      return;
     }
+    if (await rescoreStaking(db)) console.log('The scores follow the new tiers.');
+    else console.log('The scores were not worked out again. Run: npm run sync -- prospectivity');
   } finally {
     await db.end();
   }

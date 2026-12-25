@@ -98,6 +98,9 @@ test('a derived step is due whenever a step it is worked out from is due', async
   // Nothing they are worked out from is due: neither are they.
   for (const source of Object.values(STEPS).map((step) => step.source)) await addRun(source, 'ok', '2 hours');
   assert.deepEqual((await schedule(pool)).filter((s) => s.isDue), []);
+  // Mineral records loaded again since: only what rests on them is due, though they never are.
+  await addRun('usgs_mrds', 'ok', '30 minutes');
+  assert.deepEqual((await schedule(pool)).filter((s) => s.isDue).map((s) => s.name), ['prospectivity']);
 });
 
 test('a failed attempt does not hide the data in use or reset the schedule', async () => {

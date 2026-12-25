@@ -69,6 +69,9 @@ test.beforeEach(async () => {
     ('BLM', 'W2', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), ${box(-117, 39, 0.01)}),
     ('BLM', 'W3', '231201', 'Status Record', NULL, now(), now(), ${box(-117, 39, 0.02)})`);
   await db.query('SELECT land.apply_withdrawal_rules()');
+  for (const source of ['blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'blm_sma', 'blm_plss', 'usgs_mrds']) {
+    await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
+  }
   await claim('C1', box(-117, 39, 0.005));
   await claim('C2', box(-116.995, 39.005, 0.005));
   await claim('SHUT', box(-116.99, 39, 0.01), { open: false });
@@ -117,6 +120,23 @@ test('availability is open land under no closure and no open claim', async () =>
   near((await land('section', S2)).claimed_share, 100);
 });
 
+test('a closure that only grazes a cell does not hide the others', async () => {
+  // As found in CA210150N0060W0SN230: closed as a whole, and a withdrawal touching it by a hair.
+  await db.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, geom) VALUES ('acec', 'Whole', 'BLM', 'blm_acec', true, ${box(-116.99, 39, 0.01)})`);
+  await db.query(`INSERT INTO land.withdrawal (agency, case_number, product_code, disposition, first_seen, last_seen, geom) VALUES
+    ('BLM', 'W9', '231201', 'Authorized', now(), now(), ${box(-116.99, 38.99, 0.01, 0.010000000003)})`);
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  await syncAvailability(db);
+  near((await land('section', S2)).avail_metal, 0);
+  assert.equal((await rows('SELECT status FROM meta.sync_run ORDER BY id DESC LIMIT 1'))[0].status, 'ok');
+});
+
+test('availability waits until every source that closes ground was loaded', async () => {
+  await db.query("DELETE FROM meta.sync_run WHERE source_code = 'blm_withdrawals'");
+  await assert.rejects(syncAvailability(db), /Run first: npm run sync -- withdrawals$/);
+  assert.equal((await rows('SELECT count(*)::int AS n FROM app.cell_land'))[0].n, 0);
+});
+
 test('a failed availability run changes nothing', async () => {
   await syncAvailability(db);
   await db.query('ALTER TABLE land.withdrawal RENAME TO withdrawal_away');
@@ -137,6 +157,7 @@ test('prospectivity counts matching records and recent claims within 5 km of the
   await mineral('10000004', -116.95, 39.005, ['Copper'], { twin: '10000001' }); // its twin has no copper
   await mineral('60000005', -116.95, 39.005, ['Gold'], { district: true });
   await mineral('10000006', -116.95, 39.005, ['Gold, Refinery']);
+  await mineral('10000007', -116.95, 39.005, ['Copper'], { twin: '10000001' }); // the same mine again
   await claim('N1', box(-116.96, 39, 0.005), { days: 10, tier: 'large' });
   await claim('N2', box(-116.96, 39, 0.005), { days: 10, tier: 'private' });
   await claim('N3', box(-116.96, 39, 0.005), { days: 10 }); // no holder known
@@ -154,7 +175,9 @@ test('prospectivity counts matching records and recent claims within 5 km of the
   const staking = (await rows('SELECT claims, weighted, score FROM app.cell_staking WHERE cell_id = $1', [S1]))[0];
   assert.deepEqual([staking.claims, staking.weighted], [3, 4.5]);
   near(staking.score, (100 * Math.log(5.5)) / Math.log(101));
-  assert.equal((await rows("SELECT count(*)::int AS n FROM app.township_score_history WHERE scored_on = '2026-12-25'"))[0].n, 1);
+  // Each step writes its own part of the history.
+  const history = () => rows("SELECT avail_metal, staking FROM app.township_score_history WHERE scored_on = '2026-12-25'");
+  assert.deepEqual((await history()).map((r) => [r.avail_metal, r.staking > 0]), [[null, true]]);
 
   const place = (await send('/api/explorer/place?lon=-116.997&lat=39.003')).data;
   const au = place.scores.commodities.find((c) => c.code === 'au');
@@ -195,20 +218,22 @@ test('the MRDS sync keeps the covered states and their border, and marks repeats
     site('10000001', 'Preble Mine', -116.95, 39.05, 'D'), site('10000002', 'PREBLE MINE.', -116.951, 39.05, 'A'),
     site('10000003', 'Unnamed Prospect', -116.95, 39.05), site('10000004', 'Unnamed Prospect', -116.95, 39.05),
     site('10000005', 'Gold Prospect', -116.95, 39.05), site('10000006', 'Gold Prospect', -116.95, 39.05),
+    site('10000012', 'Preble', -116.9505, 39.05), site('10000013', 'Lost Cave Prospect', -116.95, 39.02), site('10000014', 'Lost Cave Mine', -116.953, 39.02), // 260 m apart
+    site('10000015', 'Unidentified Adit', -116.95, 39.05), site('10000016', 'Unidentified Adit', -116.95, 39.05),
     site('10000007', 'Preble Mine', -116.8, 39.05), // too far to be the same
     site('60000008', 'Preble Mine', -116.95, 39.05), site('10000009', 'Over the border', -113.98, 39.05), site('10000010', 'Far away', -112, 39.05),
     { ...site('10000011', 'Nowhere', 0, 0), geometry: null },
   ];
   await syncMrds(db, usgs(points, [holdsOne('10000001', 'Gold'), holdsOne('10000001', 'Gold', 2), holdsOne('10000001', 'Silver', 3), holdsOne('10000010', 'Gold')]));
   const kept = await rows('SELECT dep_id, state, is_district, duplicate_of FROM geo.mrds ORDER BY dep_id');
-  assert.deepEqual(kept.map((r) => r.dep_id), ['10000001', '10000002', '10000003', '10000004', '10000005', '10000006', '10000007', '10000009', '60000008']);
-  assert.deepEqual(kept.filter((r) => r.duplicate_of).map((r) => [r.dep_id, r.duplicate_of]), [['10000001', '10000002']]);
+  assert.deepEqual(kept.map((r) => r.dep_id), ['10000001', '10000002', '10000003', '10000004', '10000005', '10000006', '10000007', '10000009', '10000012', '10000013', '10000014', '10000015', '10000016', '60000008']);
+  assert.deepEqual(kept.filter((r) => r.duplicate_of).map((r) => [r.dep_id, r.duplicate_of]), [['10000001', '10000002'], ['10000012', '10000002']]);
   assert.deepEqual(kept.filter((r) => r.is_district).map((r) => r.dep_id), ['60000008']);
   assert.equal(kept.find((r) => r.dep_id === '10000009').state, 'UT');
   assert.deepEqual((await rows('SELECT dep_id, name FROM geo.mrds_commodity ORDER BY name')).map((r) => r.name), ['Gold', 'Silver']);
 
   await assert.rejects(syncMrds(db, usgs(points, [holdsOne('10000001', 'Gold')], { lost: 1 })), /Nothing was changed/);
-  assert.equal((await rows('SELECT count(*)::int AS n FROM geo.mrds'))[0].n, 9);
+  assert.equal((await rows('SELECT count(*)::int AS n FROM geo.mrds'))[0].n, 14);
 });
 
 test('the Commodities page edits weights, names and order, and the map follows', async () => {
@@ -241,6 +266,7 @@ test('the Commodities page edits weights, names and order, and the map follows',
   assert.deepEqual((await send('/api/commodities')).data.commodities.map((c) => c.code), ['f', 'au', 'ag', 'cu', 'ree']);
   assert.equal((await send('/api/commodities/order', 'PUT', { codes: ['f', 'au'] })).status, 400);
   assert.equal((await send('/api/commodities/order', 'PUT', { codes: ['f', 'f', 'ag', 'cu', 'ree'] })).status, 400);
+  assert.equal((await tiles.get('states', 0, 0, 0, () => true, 'another')).length > 0, true);
   await send('/api/commodities/order', 'PUT', { codes: ['au', 'ag', 'cu', 'ree', 'f'] });
 
   await db.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);

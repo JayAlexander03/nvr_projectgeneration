@@ -55,7 +55,10 @@ async function schedule(db, now = new Date()) {
   // order, so one pass carries this through a chain of derived steps.
   const byName = new Map(steps.map((s) => [s.name, s]));
   for (const s of steps) {
-    if ((STEPS[s.name].after ?? []).some((input) => byName.get(input).isDue)) s.isDue = true;
+    const inputs = (STEPS[s.name].after ?? []).map((input) => byName.get(input));
+    // Data loaded once never falls due, so what rests on it is due when it was loaded again since.
+    const reloaded = inputs.some((input) => STEPS[input.name].once && input.last > s.last);
+    if (reloaded || inputs.some((input) => input.isDue)) s.isDue = true;
   }
   return steps;
 }

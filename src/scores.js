@@ -16,10 +16,12 @@ const scoreJoins = (level, id) => `
   LEFT JOIN app.cell_mrds m ON m.grid_level = '${level}' AND m.cell_id = ${id} AND m.commodity_code = c.code
   LEFT JOIN app.cell_staking k ON k.grid_level = '${level}' AND k.cell_id = ${id}`;
 
-// Whether MRDS record `m` counts for commodity `c`: not a district summary, and not a repeat of another that counts.
+// Whether MRDS record `m` counts for commodity `c`: not a district summary, and of the records of one mine only the first that has the commodity.
 const countsFor = (m, c) => `(NOT ${m}.is_district
   AND EXISTS (SELECT 1 FROM geo.mrds_commodity x WHERE x.dep_id = ${m}.dep_id AND x.name = ANY (${c}.mrds_aliases))
-  AND NOT EXISTS (SELECT 1 FROM geo.mrds_commodity x WHERE x.dep_id = ${m}.duplicate_of AND x.name = ANY (${c}.mrds_aliases)))`;
+  AND NOT EXISTS (SELECT 1 FROM geo.mrds o JOIN geo.mrds_commodity x USING (dep_id)
+                   WHERE x.name = ANY (${c}.mrds_aliases)
+                     AND (o.dep_id = ${m}.duplicate_of OR (o.duplicate_of = ${m}.duplicate_of AND o.dep_id < ${m}.dep_id))))`;
 
 // When both scores were last worked out; null until they are.
 async function scoredAt(db) {
@@ -63,9 +65,14 @@ async function readCommodities(db) {
     await db.query(
       `SELECT c.code, c.name, c.is_metal AS "isMetal", c.is_critical AS "isCritical", c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
               c.mrds_aliases AS aliases, c.mrds_full AS "mrdsFull",
-              (SELECT count(DISTINCT x.dep_id)::int FROM geo.mrds_commodity x JOIN geo.mrds r USING (dep_id)
-                WHERE x.name = ANY (c.mrds_aliases) AND ${countsFor('r', 'c')}) AS records
-         FROM app.commodity c ORDER BY c.priority, c.code`
+              coalesce(r.records, 0) AS records
+         FROM app.commodity c LEFT JOIN (
+           -- The rule of countsFor, written to be read from the names: far quicker than testing every record.
+           SELECT o.code, count(DISTINCT coalesce(m.duplicate_of, m.dep_id))::int AS records
+             FROM (SELECT code, unnest(mrds_aliases) AS name FROM app.commodity) o
+             JOIN geo.mrds_commodity x ON x.name = o.name JOIN geo.mrds m USING (dep_id)
+            WHERE NOT m.is_district
+            GROUP BY o.code) r USING (code) ORDER BY c.priority, c.code`
     )
   ).rows;
   const names = (await db.query('SELECT name, count(*)::int AS n FROM geo.mrds_commodity GROUP BY name ORDER BY name')).rows;
@@ -150,4 +157,4 @@ function createCommodities(pool) {
   return { list: () => readCommodities(pool), save, reorder };
 }
 
-module.exports = { createCommodities, commodityFields, readCellScores, countsFor, scoreJoins, PROSPECTIVITY };
+module.exports = { createCommodities, commodityFields, readCellScores, countsFor, scoreJoins, PROSPECTIVITY, scoredAt };

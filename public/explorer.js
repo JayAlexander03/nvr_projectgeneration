@@ -99,7 +99,7 @@ let lastPlace = null;
 const commodity = () => setup.commodities.find((c) => c.code === state.commodity) || setup.commodities[0];
 
 function buildStyle() {
-  const tiles = (name) => [location.origin + '/tiles/' + name + '/{z}/{x}/{y}.pbf'];
+  const tiles = (name) => [location.origin + '/tiles/' + name + '/{z}/{x}/{y}.pbf?v=' + encodeURIComponent(setup.version)];
   const sources = {
     osm: {
       type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19,
@@ -181,9 +181,11 @@ function addLabels() {
 }
 
 const isOn = (group) => state.layers[group] !== false;
+// Fills that would hide or be mistaken for the colours of the scores.
+const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill'];
 function applyVisibility(group, only) {
   for (const id of only ? [only] : GROUPS[group]) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !(id === 'density-fill' && state.colour) ? 'visible' : 'none');
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !(state.colour && UNDER_SCORES.includes(id)) ? 'visible' : 'none');
   }
 }
 
@@ -206,10 +208,13 @@ function applyScores() {
     $('score-note').textContent = state.colour === 'prospectivity'
       ? 'How promising the ground is for ' + c.name.toLowerCase() + ', claimed or not. Zero has no colour.'
       : 'Likely open to ' + c.name.toLowerCase() + ': open land under no closure or open claim. Zero has no colour. Forest Service withdrawals are not loaded, so its land can look more open than it is.';
+    if (!setup.scored[state.colour]) $('score-note').textContent = 'Not scored yet: run a sync from Data health.';
+    else $('score-note').textContent += ' Claims are drawn as outlines and surface managers are left out while the grid is coloured.';
   }
   for (const id of ['township-scores-fill', 'section-scores-fill']) map.setLayoutProperty(id, 'visibility', steps ? 'visible' : 'none');
-  $('score-key').hidden = $('score-note').hidden = !steps;
-  applyVisibility('claims');
+  $('score-note').hidden = !steps;
+  $('score-key').hidden = !steps || !setup.scored[state.colour];
+  for (const group of ['claims', 'placed', 'surface']) applyVisibility(group);
 }
 
 // "Closed except to metals" closes ground for some commodities only.
@@ -292,7 +297,7 @@ function scoreBlock(place) {
       plural(s.points, 'record') + ' and ' + plural(Math.round(s.claims), 'claim') + ' entered in ' + days + ' days, here or within ' + nearbyKm + ' km'));
   }
   if (at.availability && land) {
-    const why = [[c.is_metal ? land.withdrawn : Math.max(land.withdrawn, land.withdrawnNonMetal), 'withdrawn'], [land.designation, 'in a closing designation'], [land.claimed, 'claimed']]
+    const why = [[land.withdrawn, 'withdrawn'], [c.is_metal ? 0 : land.withdrawnNonMetal, 'closed except to metals'], [land.designation, 'in a closing designation'], [land.claimed, 'claimed']]
       .filter(([n]) => n >= 0.05).map(([n, text]) => percent(n) + ' ' + text);
     rows.push(row('Availability', num(percent(c.is_metal ? land.metal : land.nonMetal)),
       percent(land.open) + ' is open land' + (why.length ? '; of the whole section ' + why.join(', ') : '') + (land.private >= 0.05 ? '. ' + percent(land.private) + ' is private: possible, not recommended' : '')));

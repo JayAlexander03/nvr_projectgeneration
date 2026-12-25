@@ -14,7 +14,7 @@
 
 const { getSetting } = require('./sync/run');
 const { townshipName } = require('./tiles');
-const { PROSPECTIVITY, scoreJoins } = require('./scores');
+const { PROSPECTIVITY, scoreJoins, scoredAt } = require('./scores');
 const { TIERS, TYPES } = require('./activity');
 
 const TODAY = "(now() AT TIME ZONE 'UTC')::date";
@@ -33,7 +33,9 @@ async function context(db) {
   const altDays = Number(await getSetting(db, 'activity_window_alt_days'));
   const states = (await getSetting(db, 'states')).split(',').map((s) => s.trim());
   const today = (await db.query(`SELECT to_char(${TODAY}, 'YYYY-MM-DD') AS today`)).rows[0].today;
-  const commodities = (await db.query('SELECT code, name, is_metal AS "isMetal" FROM app.commodity ORDER BY priority, code')).rows;
+  // Until ground is scored there is nothing to rank by but the claims.
+  const scored = (await scoredAt(db)).prospectivity !== null;
+  const commodities = !scored ? [] : (await db.query('SELECT code, name, is_metal AS "isMetal" FROM app.commodity ORDER BY priority, code')).rows;
   return { days, altDays, states, today, commodities };
 }
 

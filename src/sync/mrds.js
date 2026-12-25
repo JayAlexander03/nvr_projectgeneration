@@ -17,30 +17,38 @@ const text = (value) => (value === null || value === undefined || String(value).
 
 // Names shared by unrelated places: 'Unnamed Prospect', 'Copper Occurrence', 'Unknown'. A place named after
 // a person or a hill ('Preble Mine') is not one of them.
-const KINDS = '(occurrence|prospect|mine|claim|pit|deposit|quarry|placer|property|location)s?';
-const MINERALS = '(gold|silver|copper|lead|zinc|iron|uranium|manganese|tungsten|barite|fluorite|fluorspar|mercury|antimony|gravel|sand|sand and gravel|clay|stone|limestone|gypsum|perlite|pumice|mica|chromite|titanium|thorium|rare earth)';
-const GENERIC = `(^| )(unnamed|unknown|no name|noname)( |$)|^(${MINERALS} )?${KINDS}$|^${MINERALS}$`;
+const KINDS = '(occurrence|prospect|mine|claim|pit|deposit|quarry|placer|property|location|working|adit|shaft|zone|tailing|digging)s?';
+// Words that can be added to a mine's name or left out of it.
+const ADDED = '( (mines?|prospects?|claims?|groups?|property|deposits?|placers?|lodes?|occurrences?))+$';
+const MINERALS = '(gold|silver|copper|lead|zinc|iron|uranium|manganese|tungsten|barite|fluorite|fluorspar|mercury|antimony|gravel|sand|sand and gravel|clay|stone|limestone|gypsum|perlite|pumice|mica|mineral|mineralized|dredge|cinder|borrow|materials?|chromite|titanium|thorium|rare earth)';
+const GENERIC = `(^| )(unnamed|unknown|unidentified|unk|reported|no name|noname)( |$)|^(${MINERALS} )?${KINDS}$|^${MINERALS}$`;
 
-// The same mine often has two or three records under one name. The fullest
+// The same mine often has two or three records under one name, or under names
+// that differ only in a word such as Mine; those must lie closer together. The fullest
 // record stands (grade A before E, then the lowest number); the others point to it.
 async function markDuplicates(db) {
   const metres = Number(await getSetting(db, 'mrds_duplicate_m'));
+  const similar = Number(await getSetting(db, 'mrds_similar_m'));
   const { rowCount } = await db.query(
     `WITH named AS (
        SELECT dep_id, grade, geom, trim(lower(regexp_replace(site_name, '[^[:alnum:]]+', ' ', 'g'))) AS name
          FROM stage_mrds WHERE NOT is_district AND site_name IS NOT NULL
      ), usable AS MATERIALIZED (
-       SELECT * FROM named WHERE name <> '' AND name !~ $2
+       SELECT *, regexp_replace(name, $3, '') AS stem FROM named WHERE name !~ $2 AND regexp_replace(name, $3, '') !~ $2 AND regexp_replace(name, $3, '') <> ''
      )
      UPDATE stage_mrds m SET duplicate_of = best.dep_id
        FROM (SELECT DISTINCT ON (a.dep_id) a.dep_id AS twin, b.dep_id
                FROM usable a
-               JOIN usable b ON b.name = a.name AND (coalesce(b.grade, 'Z'), b.dep_id) < (coalesce(a.grade, 'Z'), a.dep_id)
-                            AND ST_DWithin(a.geom::geography, b.geom::geography, $1)
+               JOIN usable b ON b.stem = a.stem AND (coalesce(b.grade, 'Z'), b.dep_id) < (coalesce(a.grade, 'Z'), a.dep_id)
+                            AND ST_DWithin(a.geom::geography, b.geom::geography, CASE WHEN a.name = b.name THEN $1::float8 ELSE $4 END)
               ORDER BY a.dep_id, coalesce(b.grade, 'Z'), b.dep_id) AS best
       WHERE best.twin = m.dep_id`,
-    [metres, GENERIC]
+    [metres, GENERIC, ADDED, similar]
   );
+  // A repeat of a repeat points to the record kept. It ends: each step goes to a fuller record or a lower number.
+  while ((await db.query(
+    'UPDATE stage_mrds m SET duplicate_of = p.duplicate_of FROM stage_mrds p WHERE p.dep_id = m.duplicate_of AND p.duplicate_of IS NOT NULL'
+  )).rowCount > 0);
   return rowCount;
 }
 

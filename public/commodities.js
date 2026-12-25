@@ -35,13 +35,15 @@ async function ask(url, method = 'GET', body) {
 }
 
 let data = null;
+const drafts = new Map(); // code -> what was typed and not saved, kept when the page is drawn again
 
 // Runs one edit with every button off, then reads the page again. What it says stands beside the form it came from.
 async function change(code, waiting, work) {
   const said = () => document.querySelector('#c-' + code + ' .said');
   const tell = (message, bad = false) => { said().textContent = message; said().classList.toggle('bad', bad); };
   const buttons = [...document.querySelectorAll('main button')].filter((b) => !b.disabled);
-  buttons.forEach((b) => { b.disabled = true; });
+  const fields = [...document.querySelectorAll('main input')];
+  [...buttons, ...fields].forEach((b) => { b.disabled = true; });
   tell(waiting);
   try {
     const message = await work();
@@ -50,25 +52,28 @@ async function change(code, waiting, work) {
     tell(message);
   } catch (err) {
     tell(err.message, true);
-    buttons.forEach((b) => { b.disabled = false; });
+    [...buttons, ...fields].forEach((b) => { b.disabled = false; });
   }
 }
 
 function card(c, place) {
-  const names = [...c.aliases];
+  const draft = drafts.get(c.code);
+  const names = [...(draft?.names ?? c.aliases)];
   const inRecords = new Map(data.names.map((n) => [n.name, n.n]));
   const chips = el('ul', { className: 'chips' });
   const drawChips = () => chips.replaceChildren(...names.map((name) => el('li', {}, name + ' (' + count(inRecords.get(name) ?? 0) + ')',
     el('button', { type: 'button', className: 'plain', ariaLabel: 'Remove ' + name, disabled: names.length === 1,
-      onclick: () => { names.splice(names.indexOf(name), 1); drawChips(); } }, 'Remove'))));
+      onclick: () => { names.splice(names.indexOf(name), 1); drawChips(); keep(); } }, 'Remove'))));
   drawChips();
 
-  const percent = el('input', { type: 'number', min: 0, max: 100, step: 1, value: Math.round(c.wMrds * 100), required: true });
+  const percent = el('input', { type: 'number', min: 0, max: 100, step: 1, value: draft?.percent ?? Math.round(c.wMrds * 100), required: true });
   const rest = el('small', {});
   const showRest = () => { rest.textContent = percent.value === '' ? '' : 'Recent staking counts for the other ' + (100 - percent.value) + '%.'; };
   percent.addEventListener('input', showRest);
   showRest();
-  const full = el('input', { type: 'number', min: 1, max: 10000, step: 1, value: c.mrdsFull, required: true });
+  const full = el('input', { type: 'number', min: 1, max: 10000, step: 1, value: draft?.full ?? c.mrdsFull, required: true });
+  const keep = () => { drafts.set(c.code, { percent: percent.value, full: full.value, names: [...names] }); unsaved.hidden = false; };
+  const unsaved = el('p', { className: 'note wide', hidden: !draft }, 'Changed, not saved yet.');
   const said = el('p', { className: 'said', role: 'status' });
   const adder = el('input', { list: 'mrds-names', autocomplete: 'off', placeholder: 'Start typing a name' });
   const add = () => {
@@ -78,7 +83,7 @@ function card(c, place) {
     said.textContent = found ? '' : 'No mineral record uses that name. Pick one from the list.';
     said.classList.toggle('bad', !found);
     if (!found) return;
-    if (!names.includes(found.name)) names.push(found.name);
+    if (!names.includes(found.name)) { names.push(found.name); keep(); }
     adder.value = '';
     drawChips();
   };
@@ -90,6 +95,8 @@ function card(c, place) {
     change(c.code, 'Saving.', async () => { await ask('/api/commodities/order', 'PUT', { codes }); return 'Moved.'; });
   };
 
+  for (const input of [percent, full]) input.addEventListener('input', keep);
+
   const form = el('form', { className: 'company-form' },
     el('label', {}, 'Mineral records count for, in %', percent, rest),
     el('label', {}, 'Records nearby for a full mineral score', full, el('small', {}, 'Fewer records give part of the score; the first ones count most.')),
@@ -98,11 +105,13 @@ function card(c, place) {
     el('div', { className: 'actions wide' },
       el('button', { type: 'button', className: 'quiet', onclick: add }, 'Add name'),
       el('button', { type: 'submit' }, 'Save')),
+    unsaved,
     said);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     change(c.code, 'Saving. New names or a new number of records are scored again, which can take half a minute.', async () => {
       const r = await ask('/api/commodities/' + c.code, 'PUT', { mrdsPercent: Number(percent.value), mrdsFull: Number(full.value), aliases: names });
+      drafts.delete(c.code);
       return r.rescored ? 'Saved, and every township and section was scored again.' : 'Saved.';
     });
   });

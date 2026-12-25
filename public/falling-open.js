@@ -232,7 +232,7 @@ function drawPanel() {
   const ranked = setup.commodities.find((c) => c.code === d.commodity);
   $('rank-note').textContent = ranked
     ? 'The first figure is the prospectivity of the township for ' + ranked.name.toLowerCase() + ', 0 to 100, from mineral records and recent staking nearby. The map colours still count claims.'
-    : '';
+    : setup.commodities.length === 0 ? 'Ground has not been scored yet, so townships cannot be ranked by prospectivity: run a sync from Data health.' : '';
   if (d.top.length === 0) $('hotspots').replaceChildren(el('li', { className: 'note' }, 'No township has a claim under these choices.'));
 }
 

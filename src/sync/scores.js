@@ -7,7 +7,7 @@
 'use strict';
 
 const { connect, inTransaction } = require('../db');
-const { recordSync, getSetting, today } = require('./run');
+const { recordSync, getSetting, today, LOCK_KEY } = require('./run');
 const { coveredStates } = require('./stage');
 
 const LEVELS = {
@@ -15,6 +15,10 @@ const LEVELS = {
   section: { table: 'land.section', id: 'section_id' },
 };
 const WORKERS = 6;
+// Overlays snap to this grid, in degrees (a tenth of a millimetre). Without it
+// PostGIS can lose a whole shape, silently, where another only grazes the cell.
+// Snapping can leave a line behind, which the next overlay refuses: only areas are kept.
+const GRID = '1e-9';
 const LAND_INPUTS = ['blm_claims_open', 'claims_on_grid', 'blm_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'blm_sma', 'blm_plss'];
 const PROSPECT_INPUTS = ['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_plss'];
 
@@ -30,6 +34,19 @@ async function staleInputs(db, codes) {
     [codes]
   );
   return rows.length === 0 ? [] : ['The last sync of ' + rows.map((r) => r.title).join(', ') + ' failed; this uses the copy before it.'];
+}
+
+// Ground a source would have closed looks open when that source was never loaded, so every one is needed once.
+async function requireInputs(db, codes) {
+  const { STEPS } = require('./steps'); // here, since steps.js needs this file
+  const { rows } = await db.query(
+    `SELECT code FROM unnest($1::text[]) AS code
+      WHERE NOT EXISTS (SELECT 1 FROM meta.sync_run r WHERE r.source_code = code AND r.status IN ('ok', 'warning'))`,
+    [codes]
+  );
+  if (rows.length === 0) return;
+  const names = Object.entries(STEPS).filter(([, step]) => rows.some((r) => r.code === step.source)).map(([name]) => name);
+  throw new Error('not everything the scores rest on has been loaded. Run first: npm run sync -- ' + names.join(' '));
 }
 
 // ------------------------------------------------------------ availability
@@ -54,27 +71,28 @@ const landSql = (level) => {
                  SELECT p.section_id FROM claims.claim_placement p JOIN claims.claim c USING (serial_number) WHERE c.is_open)
   ), pairs AS (
     SELECT s.${id} AS cell_id, p.kind,
-           CASE WHEN ST_Covers(p.geom, s.geom) THEN s.geom ELSE ST_CollectionExtract(ST_Intersection(p.geom, s.geom), 3) END AS g
+           CASE WHEN ST_Covers(p.geom, s.geom) THEN s.geom ELSE ST_CollectionExtract(ST_Intersection(p.geom, s.geom, ${GRID}), 3) END AS g
       FROM pieces p JOIN ${table} s ON ST_Intersects(s.geom, p.geom)
      WHERE s.state = $1
     OFFSET 0
   ), per AS (
     SELECT cell_id, sum(ST_Area(g)) FILTER (WHERE kind = 'private') AS private_area,
-           ST_Union(g) FILTER (WHERE kind = 'open') AS open_g,
-           ST_Union(g) FILTER (WHERE kind = 'designation') AS designation_g,
-           ST_Union(g) FILTER (WHERE kind = 'withdrawn') AS withdrawn_g,
-           ST_Union(g) FILTER (WHERE kind = 'withdrawn_nonmetal') AS nonmetal_g,
-           ST_Union(g) FILTER (WHERE kind = 'claim') AS claim_g
+           ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = 'open'), 3) AS open_g,
+           ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = 'designation'), 3) AS designation_g,
+           ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = 'withdrawn'), 3) AS withdrawn_g,
+           ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = 'withdrawn_nonmetal'), 3) AS nonmetal_g,
+           ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = 'claim'), 3) AS claim_g
       FROM pairs WHERE NOT ST_IsEmpty(g) GROUP BY cell_id
   ), left_over AS MATERIALIZED (
     SELECT s.${id} AS id, nullif(ST_Area(s.geom), 0) AS area, per.*,
            CASE WHEN open_g IS NULL OR coalesce(designation_g, withdrawn_g, claim_g) IS NULL THEN open_g
                 -- One union first: a claim on closed ground is not taken away twice.
-                ELSE ST_Difference(open_g, ST_Union(ARRAY[designation_g, withdrawn_g, claim_g])) END AS free_g
+                ELSE ST_CollectionExtract(ST_Difference(open_g, (
+                  SELECT ST_CollectionExtract(ST_Union(x, ${GRID}), 3) FROM unnest(ARRAY[designation_g, withdrawn_g, claim_g]) AS x), ${GRID}), 3) END AS free_g
       FROM ${table} s LEFT JOIN per ON per.cell_id = s.${id} WHERE s.state = $1
   ), shares AS (
     SELECT l.*, ST_Area(free_g) AS metal,
-           ST_Area(CASE WHEN nonmetal_g IS NULL OR free_g IS NULL THEN free_g ELSE ST_Difference(free_g, nonmetal_g) END) AS nonmetal
+           ST_Area(CASE WHEN nonmetal_g IS NULL OR free_g IS NULL THEN free_g ELSE ST_Difference(free_g, nonmetal_g, ${GRID}) END) AS nonmetal
       FROM left_over l
   )
   SELECT '${level}', id, ${['metal', 'nonmetal', 'ST_Area(open_g)', 'private_area', 'ST_Area(designation_g)', 'ST_Area(withdrawn_g)', 'ST_Area(nonmetal_g)', 'ST_Area(claim_g)']
@@ -82,7 +100,13 @@ const landSql = (level) => {
     FROM shares WHERE area IS NOT NULL`;
 };
 
-async function syncAvailability(db, arcgis, { onProgress = () => {} } = {}) {
+// Cells whose availability cannot be right: more than any one closure leaves, or less than all of them together would.
+const IMPOSSIBLE = `
+  avail_metal > least(open_share, 100 - designation_share, 100 - withdrawn_share, 100 - claimed_share) + 0.1
+  OR avail_metal < open_share - designation_share - withdrawn_share - claimed_share - 0.1
+  OR avail_nonmetal > least(avail_metal, 100 - withdrawn_nonmetal_share) + 0.1 OR avail_nonmetal < avail_metal - withdrawn_nonmetal_share - 0.1`;
+
+async function syncAvailability(db, arcgis, { date = today(), onProgress = () => {} } = {}) {
   return recordSync(db, 'cell_land', async (source, runId, { finish, progress }) => {
     // Nevada first, with half of all claims, then the largest: no worker is left with a long one at the end.
     const jobs = (
@@ -95,9 +119,7 @@ async function syncAvailability(db, arcgis, { onProgress = () => {} } = {}) {
     ).rows;
     const cells = jobs.reduce((sum, r) => sum + r.n, 0);
     if (cells === 0) throw new Error('load the grid first: npm run sync -- grid');
-    if ((await db.query('SELECT NOT EXISTS (SELECT 1 FROM land.surface) AS none')).rows[0].none) {
-      throw new Error('load the surface managers first: npm run sync -- surface');
-    }
+    await requireInputs(db, LAND_INPUTS);
     await db.query('TRUNCATE app.cell_land_stage');
     let done = 0;
     await progress(0, cells);
@@ -131,6 +153,16 @@ async function syncAvailability(db, arcgis, { onProgress = () => {} } = {}) {
       if (stored.rowCount < cells * 0.999) {
         throw new Error('stopped: only ' + say(stored.rowCount) + ' of ' + say(cells) + ' cells were worked out. Nothing was changed.');
       }
+      const wrong = (await db.query(`SELECT cell_id FROM app.cell_land WHERE ${IMPOSSIBLE} ORDER BY cell_id`)).rows.map((r) => r.cell_id);
+      if (wrong.length > 0) {
+        warnings.push(say(wrong.length) + ' cells have shares that contradict each other, so their availability may be wrong: ' + wrong.slice(0, 5).join(', ') + (wrong.length > 5 ? ' and others.' : '.'));
+      }
+      await db.query(
+        `INSERT INTO app.township_score_history (scored_on, plss_id, avail_metal, avail_nonmetal)
+         SELECT $1, cell_id, avail_metal, avail_nonmetal FROM app.cell_land WHERE grid_level = 'township'
+         ON CONFLICT (scored_on, plss_id) DO UPDATE SET avail_metal = EXCLUDED.avail_metal, avail_nonmetal = EXCLUDED.avail_nonmetal`,
+        [date]
+      );
       const t = (
         await db.query(
           `SELECT count(*)::int AS n, count(*) FILTER (WHERE avail_metal >= 50)::int AS half, count(*) FILTER (WHERE avail_metal < 0.05)::int AS none
@@ -166,7 +198,7 @@ const near = (p, s, km) => {
 const scale = (n, full) => `least(100, 100 * ln(1 + ${n}) / ln(1 + ${full}))::real`;
 
 // The MRDS part, for every commodity or the ones given. Call it in a transaction.
-// A record that repeats another counts only for a commodity the other lacks.
+// Records of one mine count once: the kept one, or where it lacks the commodity the first repeat that has it.
 async function rebuildMrdsPart(db, codes = null) {
   const km = Number(await getSetting(db, 'nearby_km'));
   await db.query('DELETE FROM app.cell_mrds WHERE $1::text[] IS NULL OR commodity_code = ANY ($1)', [codes]);
@@ -177,9 +209,9 @@ async function rebuildMrdsPart(db, codes = null) {
       rows += (
         await db.query(
           `WITH aim AS (SELECT mrds_aliases, mrds_full FROM app.commodity WHERE code = $1), point AS MATERIALIZED (
-             SELECT DISTINCT m.dep_id, m.geom FROM aim JOIN geo.mrds_commodity c ON c.name = ANY (aim.mrds_aliases) JOIN geo.mrds m USING (dep_id)
-              WHERE NOT m.is_district AND (m.duplicate_of IS NULL OR NOT EXISTS (
-                SELECT 1 FROM geo.mrds_commodity k WHERE k.dep_id = m.duplicate_of AND k.name = ANY (aim.mrds_aliases)))
+             SELECT DISTINCT ON (coalesce(m.duplicate_of, m.dep_id)) m.dep_id, m.geom
+               FROM aim JOIN geo.mrds_commodity c ON c.name = ANY (aim.mrds_aliases) JOIN geo.mrds m USING (dep_id)
+              WHERE NOT m.is_district ORDER BY coalesce(m.duplicate_of, m.dep_id), m.duplicate_of IS NOT NULL, m.dep_id
            )
            INSERT INTO app.cell_mrds (grid_level, cell_id, commodity_code, points, score)
            SELECT '${level}', cell_id, $1, n, ${scale('n', '(SELECT mrds_full FROM aim)')}
@@ -239,18 +271,17 @@ async function syncProspectivity(db, arcgis, { date = today() } = {}) {
     const has = (await db.query('SELECT EXISTS (SELECT 1 FROM geo.mrds) AS mrds, EXISTS (SELECT 1 FROM land.township) AS grid')).rows[0];
     if (!has.grid) throw new Error('load the grid first: npm run sync -- grid');
     if (!has.mrds) throw new Error('load the mineral records first: npm run sync -- mrds');
+    await requireInputs(db, PROSPECT_INPUTS);
     const warnings = await staleInputs(db, PROSPECT_INPUTS);
     const result = await inTransaction(db, async () => {
       await rebuildMrdsPart(db);
       await rebuildStakingPart(db);
       await db.query(
-        `INSERT INTO app.township_score_history (scored_on, plss_id, avail_metal, avail_nonmetal, staking)
-         SELECT $1, t.plss_id, l.avail_metal, l.avail_nonmetal, coalesce(k.score, 0)
+        `INSERT INTO app.township_score_history (scored_on, plss_id, staking)
+         SELECT $1, t.plss_id, coalesce(k.score, 0)
            FROM land.township t
-           LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = t.plss_id
            LEFT JOIN app.cell_staking k ON k.grid_level = 'township' AND k.cell_id = t.plss_id
-         ON CONFLICT (scored_on, plss_id) DO UPDATE
-            SET avail_metal = EXCLUDED.avail_metal, avail_nonmetal = EXCLUDED.avail_nonmetal, staking = EXCLUDED.staking`,
+         ON CONFLICT (scored_on, plss_id) DO UPDATE SET staking = EXCLUDED.staking`,
         [date]
       );
       const t = (
@@ -275,4 +306,15 @@ async function syncProspectivity(db, arcgis, { date = today() } = {}) {
   });
 }
 
-module.exports = { syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near };
+// After tiers changed outside the Companies page: false when nothing has been scored yet, or a sync is running.
+async function rescoreStaking(db) {
+  return inTransaction(db, async () => {
+    const scored = (await db.query("SELECT EXISTS (SELECT 1 FROM meta.sync_run WHERE source_code = 'cell_prospectivity' AND status IN ('ok', 'warning')) AS yes")).rows[0].yes;
+    if (!scored || !(await db.query('SELECT pg_try_advisory_xact_lock($1) AS ok', [LOCK_KEY])).rows[0].ok) return false;
+    await rebuildStakingPart(db);
+    await markChanged(db);
+    return true;
+  });
+}
+
+module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near };

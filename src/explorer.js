@@ -2,9 +2,9 @@
 'use strict';
 
 const { getSetting } = require('./sync/run');
-const { readCellScores, countsFor } = require('./scores');
+const { readCellScores, countsFor, scoredAt } = require('./scores');
 const { near } = require('./sync/scores');
-const { layerList, townshipName } = require('./tiles');
+const { layerList, dataVersion, townshipName } = require('./tiles');
 
 // A surface manager or designation next door that only shares a boundary
 // covers next to nothing of a section.
@@ -50,6 +50,8 @@ async function readSetup(db) {
     states: covered,
     extent: extent.west === null ? null : [extent.west, extent.south, extent.east, extent.north],
     layers: layerList(),
+    version: await dataVersion(db), // in the tile addresses, so the browser drops its own copies too
+    scored: await scoredAt(db),
     claims: { ...claims, asOf },
     withdrawalsWithoutShape: hidden,
   };

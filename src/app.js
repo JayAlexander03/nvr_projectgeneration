@@ -43,7 +43,7 @@ function createApp({ db, sync, tileDb = db }) {
 
   app.get('/tiles/:layer/:z/:x/:y.pbf', async (req, res) => {
     const [z, x, y] = [req.params.z, req.params.x, req.params.y].map((n) => (/^\d{1,8}$/.test(n) ? Number(n) : NaN));
-    const tile = await tiles.get(req.params.layer, z, x, y, () => !req.destroyed);
+    const tile = await tiles.get(req.params.layer, z, x, y, () => !req.destroyed, typeof req.query.v === 'string' ? req.query.v : null);
     if (tile === null) return res.status(404).json({ error: 'no such tile' });
     // Data changes once a week; a short life keeps panning quick.
     res.set('cache-control', 'private, max-age=120');

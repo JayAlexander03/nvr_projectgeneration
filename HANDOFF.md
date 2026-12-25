@@ -39,8 +39,8 @@ exploration and land status reports), vrify.com (prospectivity).
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
 | Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes on the data of 24 December; run it again after the weekly sync due 31 December. See section 10, Phase 2 |
-| Availability and prospectivity | Left to Phase 3 by the owner's decision of 25 December 2026; `app.cell_score` is empty. The section report gives the facts and no score |
-| Other pages | Not started |
+| Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The geologist's hand check is still to come. See section 10, Phase 3 |
+| Other pages | Candidates (Phase 4) not started |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
 | Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
 
@@ -76,7 +76,12 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/016_claim_township.sql` | `claims.claim_township`, one township per open claim, filled by the `claims-on-grid` step; and the index of 015 remade with the claim type |
 | `db/migrations/015_claim_monitor_index.sql` | An index so the ranking never reads the claim shapes |
 | `src/companies/review-file.js`, `scripts/load-company-review.js` | `npm run companies:load`: loads `docs/claimant-company-review.csv` as provisional companies and links the claimants it names. Safe to run again: it never changes what the owner set |
-| `src/sync/steps.js` | The 26 sync steps in running order; add new ones here |
+| `db/migrations/022_mrds.sql`, `023_scores.sql`, `024_score_history_parts.sql` | MRDS as the USGS service gives it (`geo.mrds`, `geo.mrds_commodity`); the parts of the scores (`app.cell_land`, `app.cell_staking`, `app.cell_mrds`), the weekly township history (`app.township_score_history`), and the scoring settings |
+| `src/sync/mrds.js` | Step `mrds`, loaded once: copies the mineral records, keeps the 11 states and their border, marks repeats and district summaries |
+| `src/sync/scores.js` | Steps `availability` (six connections at once, one per state) and `prospectivity`. `rebuildMrdsPart` and `rebuildStakingPart` are the parts to call after an edit |
+| `src/scores.js`, `public/commodities.html`, `public/commodities.js` | Reads and blends the scores; the Commodities page: priority, weights, MRDS names |
+| `scripts/check-districts.js`, `scripts/sample-sections.js` | The Phase 3 acceptance checks: `npm run check:districts` (reads `docs/known-districts.csv`) and `npm run check:sections` (`-- --write` writes `docs/sample-sections.csv`) |
+| `src/sync/steps.js` | The 29 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -84,7 +89,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 153 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 162 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -170,13 +175,15 @@ claimant names, so it belongs with Phase 2.
 | Sync | Weekly; runs at app start when the last sync is more than 7 days old; every sync keeps dated history |
 | Scores | Two separate scores per grid cell and commodity: prospectivity and availability |
 | Prospectivity (v1) | 60% MRDS points matching the commodity (commod1 to commod3), 40% recent staking within 5 km. Weights are editable |
+| MRDS points | Those in the cell or within 5 km of its edge count, for townships and sections alike (owner, 25 December 2026) |
+| Recent staking | Lode and placer claims BLM entered in the last 90 days, in the cell or within 5 km of its edge (owner, 25 December 2026) |
 | Competitor staking | Raises prospectivity of neighbouring ground, weighted by claimant tier: large tracked company 3, other tracked company 2, untracked company 1, Private Individuals 0.5 |
 | Large company | Market capitalization above US$100 million |
 | Availability | Share of the cell that is open land and not covered by an active claim |
 | Active claims | Never available; candidates must not overlap them. A quarter-quarter touched by any active claim footprint counts as claimed |
 | Base map | OpenStreetMap only. The owner decided on 25 December 2026 that "never query a government server at map time" covers background tiles too, so no USGS topographic tiles |
 | Map library | MapLibre GL JS as an npm dependency, served by the app from `node_modules`; nothing is fetched from a CDN |
-| Availability | Computed in Phase 3 with prospectivity, not in Phase 1 (owner, 25 December 2026). The Explorer reports facts per section and no score until then |
+| Availability | Computed in Phase 3 with prospectivity, not in Phase 1 (owner, 25 December 2026) |
 | Claims without a shape | Placed on the section BLM's land description names, else the one their listing names: on the quarters named, else the whole section. Drawn dashed and labelled approximate. Those that cannot be placed are counted per state on Data health |
 | Open land | BLM surface, USFS surface, Wilderness Study Areas (a note is shown on candidates inside one) |
 | Private land | Shown by default, flagged "possible, not recommended" |
@@ -353,7 +360,7 @@ search but not opened.
 
 - USGS stopped systematic updates in 2011. Load once from `https://mrdata.usgs.gov/mrds/mrds-csv.zip` (23 MB, 44 fields, 304,632 records worldwide). Record the download date.
 - Commodity spellings: `Gold`, `Silver`, `Copper`, `REE`, `Fluorine-Fluorite`.
-- Each of `commod1`, `commod2`, `commod3` is a comma-plus-space separated list (`Gold, Lead, Copper, Silver`). Split into whole tokens; substring search gives false matches. `geo.mrds.commodities` holds the tokens.
+- Each of `commod1`, `commod2`, `commod3` is a comma-plus-space separated list (`Gold, Lead, Copper, Silver`). Split into whole tokens; substring search gives false matches. Not needed since the service replaced the bulk file: `geo.mrds_commodity` has one row per commodity.
 - `dev_stat` values: Producer, Past Producer, Prospect, Occurrence, Plant, Unknown. Useful for weighting.
 - 7.3% of records lack a first commodity; about 4,000 lack reliable coordinates; the same mine can appear twice (`geo.mrds.duplicate_of`).
 - Score MRDS at township and section level only; its positions are not good to 40 acres.
@@ -583,6 +590,33 @@ Step 3 of Phase 2, built, reviewed by three independent readers and checked in t
 - MapLibre 6 ships as ES modules only, with its worker in a second file beside it; both are served from `node_modules/maplibre-gl/dist` under `/vendor/maplibre-gl`.
 - Find accepts a serial number, the start of a claim name, or `lat, lon`.
 
+### Phase 3, prospectivity: 25 December 2026
+
+Agreed with the owner: the seven steps built in one go, a 5 km radius for mineral records, a 90-day staking window. The other choices below are defaults the owner has not been asked about.
+
+**MRDS.** 304,632 records and 489,082 commodity rows read; 163,804 records lie in the 11 states and 175 just outside, which are kept because they count for cells at the border. Left out of the scores: 537 records that sum up a whole district (record numbers starting with 6) and 17,571 that repeat another record of the same mine: the same name within 500 m (`mrds_duplicate_m`), or names that differ only in a word such as Mine or Prospect within 100 m (`mrds_similar_m`). Names such as "Unnamed Prospect" or "Copper Occurrence" are never matched. A mine counts once per commodity, also where only a repeat names it. 1,313 lie on ground without townships.
+
+**Prospectivity**, 0 to 100, is `w_mrds` times the mineral part plus `w_staking` times the staking part (60/40, editable per commodity). Each part grows with the logarithm, so the first records or claims count most: `100 * ln(1 + n) / ln(1 + full)`, at most 100.
+
+- Mineral part: `full` is 30 records for gold and silver, 20 for copper, 10 for fluorite, 8 for rare earths, near the 95th percentile of the sections with any record nearby. Editable. Every record counts the same, whatever its status or importance. Thorium does not count as rare earth unless its name is added on the page.
+- Staking part: claims weighted by tier (3, 2, 1, 0.5; a claim with no known holder counts 1), full at 100 (`staking_full_weight`). It is the same for every commodity, since claims name none. The cell's own claims count too.
+- So ground with no matching record never passes 40, and ground with the full number of records is at least 60.
+
+**Availability** is the share of the cell that is BLM or Forest Service surface and under no closing designation, closing withdrawal or open claim. A claim placed without a shape takes its whole section. There are two figures, for metals and for non-metals. Private land is given apart. Townships are worked out themselves, not summed from sections. The overlays snap to a grid of 1e-9 degrees: without it, PostGIS 3.4 with GEOS 3.9 silently lost whole shapes where another only grazed the cell, and 13 sections or more were wrong. Each run now checks that no cell's shares contradict each other and warns if one does. It will not run until every source that closes ground was loaded once. It is an upper bound: Forest Service withdrawals are not loaded, 105 closing withdrawals have no shape, 6,914 claims cannot be placed, and mineral estate is not checked. California's private land is stored as undetermined, so it shows as excluded and not as private.
+
+**When it is worked out.** Both steps run in every weekly sync, together about four minutes. A weight edit counts at once; new names or a new full count redo that commodity (gold about 20 seconds); a company edit that touches recent claims redoes the staking part (about 3 seconds). Any of these makes the map drop its old tiles, the browser's copies too, since the tile addresses carry a data version. `npm run companies:load` redoes the staking part as well.
+
+**History.** Each sync keeps availability and the staking part per township and date; each step writes its own part, so a failed one leaves a gap and not last week's figure. Sections keep the latest scores only: 1.2 million rows a week would be too much.
+
+**Acceptance checks, on the copy of 24 December 2026.**
+
+- Known districts (`docs/known-districts.csv`, 25 drafted by the app, for the geologist to correct): 22 score 60 or more for their commodity. Below: Cortez (56, 24 records where 30 are full), Northgate (58, 9 records where 10 are full) and Bear Lodge (19: MRDS holds one rare earth record there). The full counts were not adjusted to make them pass. Bear Lodge shows the known weakness for rare earths; the sources of Phase 5 should help.
+- Availability: 20 sections across the 11 states and five cases (open, mostly private, withdrawn or designated, claimed in part, claim placed without a shape) all agree within 5 points with a second method, 400 points per section looked up in the raw layers. So did 249 of 250 more sections drawn at random; the last, a block too narrow for the points, was off by 5.4. `docs/sample-sections.csv` lists them with two empty columns for the geologist's hand check, which also serves Phase 1.
+
+**Explorer.** "Colour the grid by" shows either score, by township to zoom 10 and by section from 11. While it is on, claims are outlines and the surface managers are not drawn. Mineral records of the commodity picked appear from zoom 8. The section report gives both scores with what they are made of, and the ten nearest records.
+
+**Parallel branch `mrds`** (worktree `D:\Projects\nvr_projectgeneration-mrds`, database `nvr_mrds`): an earlier load of the same records, with the same totals (163,804). Its load is superseded by this one and must not be merged: its migration is also numbered 020. It also holds design mock-ups of the Candidates, Commodities and Falling open pages (`design/`), not used here.
+
 ### Not verified
 
 - `mrdata.usgs.gov` accepts a connection but sends nothing. No longer needed for MRDS (see above); USMIN in Phase 5 may still need it.
@@ -602,9 +636,11 @@ the Oregon service lie in Washington.
 - [x] The geologist answered the five questions on the draft rules ([docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md)).
 - [ ] The geologist's review of the rules those answers do not cover, due before Phase 1 ends (section 5): 92 of the 94 type rules and all 16 segregation wordings are still `reviewed = false`.
 - [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).
-- [ ] The geologist's hand check of 20 sample sections in the Explorer: the Phase 1 acceptance check (section 3).
-- [ ] Availability (Phase 3): `app.cell_score` cannot hold it alone. Prospectivity is required on every row and the table is keyed by commodity, while availability differs only between metals and non-metals. It needs its own table or a change to that one. Count placed claims (`claims.claim_placement`) as claimed ground, by their whole section rather than their quarters (section 10).
-- [ ] Explorer, later: colour claims by claimant tier (Phase 2); colour the grid by score (Phase 3); quarter-quarters and candidate outlining (Phase 4); an optional layer for the withdrawals that do not close land.
+- [ ] The geologist's hand check of 20 sample sections in the Explorer: the Phase 1 acceptance check (section 3), and now also of Phase 3. The 20 sections are drawn: `docs/sample-sections.csv`.
+- [ ] The geologist's look at `docs/known-districts.csv` (section 10, Phase 3): correct the list, then `npm run check:districts`.
+- [ ] Defaults of Phase 3 to confirm or change: the number of records for a full score, 100 weighted claims for full staking, thorium left out of rare earths, and section scores kept without history.
+- [x] Availability (Phase 3): kept apart from prospectivity in `app.cell_land` (migration 023); placed claims count by their whole section.
+- [ ] Explorer, later: colour claims by claimant tier (Phase 2); quarter-quarters and candidate outlining (Phase 4); an optional layer for the withdrawals that do not close land.
 - [ ] Alerts are built (section 10). The thresholds are settings the owner may change: 20 claims make a burst (`alert_burst_claims`), within 14 days (`alert_burst_days`); one newly closed claim on likely open ground makes an alert (`alert_open_min_claims`). After a few weekly runs, say whether the list is too long or too short.
 - [ ] Withdrawal cases that close land but have no shape (105): place them from their land description, or show them as a count.
 - [x] Areas of Critical Environmental Concern: the owner confirmed on 24 December 2026 that all stay excluded. Excluding all is the cautious default; many remain legally open, and 5,749 claims have been made in them since 2024.
@@ -614,8 +650,9 @@ the Oregon service lie in Washington.
 - [ ] Doubtful placements that remain: two claims whose description and listing name townships over 100 km apart (CA106788658, NV106861013; the description wins by rule); the 142 claims placed by a listing point; the 96 claims on undivided blocks, unplaced (an owner decision if they should be shown, marked as a block).
 - [ ] The 6,914 claims that cannot be placed, 4,828 of them in Wyoming: nothing in BLM's layer or the listings says where they are. BLM's Serial Number Index report (the manual import planned for Phase 2) may. California and Colorado also place poorly, partly on ground with no loaded sections.
 - [ ] Cross-check BLM's 232107 wilderness outlines against the Forest Service wilderness areas. Both are now in the local database, so this is a local query.
-- [ ] MRDS (Phase 3): `geo.mrds` still has the columns designed for the bulk file (`commod1` to `commod3`). The service now used keeps commodities in a separate table, so the load needs a migration first.
+- [x] MRDS (Phase 3): loaded from the ArcGIS service, after migration 022.
 - [x] Commit `757a18f` from branch `claimants` is merged (25 December 2026). Still to do with the owner's agreement: remove that worktree and branch and drop the database `nvr_claimants` (section 3).
+- [ ] With the owner's agreement: remove the worktree, branch and database of `mrds`, after deciding whether to keep its design mock-ups (section 10, Phase 3).
 - [ ] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) have only the last quarter in `claims.claim_section.quarters`: CA105277546, CA106753869, OR105259217, OR105283663, OR106352048, OR106358923. Five of them have a shape, so only a placement of the sixth could be affected; not checked.
 - [ ] Re-check the rest of "Not verified".
 - [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.

@@ -120,6 +120,11 @@ function tileQuery(name, z) {
             FROM (${layer.sql(shape)}) AS row WHERE row.geom IS NOT NULL`;
 }
 
+// Changes when a sync has finished or an edit has changed a score.
+const dataVersion = async (db) => (
+  await db.query("SELECT coalesce(max(id), 0) || '-' || (SELECT extract(epoch FROM changed_at) FROM app.score_state) AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')")
+).rows[0].v;
+
 // Builds tiles and keeps the latest ones in memory. `db` should allow as many
 // connections as `concurrent`. A cached tile is dropped once a later sync has
 // finished or an edit has changed a score, checked at most every `checkMs`.
@@ -135,9 +140,9 @@ function createTiles(db, { maxBytes = 96 * 1024 * 1024, concurrent = 4, checkMs 
   async function refreshVersion() {
     if (Date.now() - checkedAt < checkMs) return;
     checkedAt = Date.now();
-    const { rows } = await db.query("SELECT coalesce(max(id), 0) || ' ' || (SELECT changed_at FROM app.score_state) AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')");
-    if (rows[0].v !== version) {
-      version = rows[0].v;
+    const now = await dataVersion(db);
+    if (now !== version) {
+      version = now;
       cache.clear();
       bytes = 0;
     }
@@ -167,11 +172,13 @@ function createTiles(db, { maxBytes = 96 * 1024 * 1024, concurrent = 4, checkMs 
   // The tile as a Buffer; empty when the layer has nothing there or is not
   // served at this zoom. Null when there is no such layer or tile. `wanted()`
   // says whether the reader is still waiting when the tile's turn comes.
-  async function get(name, z, x, y, wanted = () => true) {
+  // `expected`, when given, is the version the reader's page was told: a newer one than ours is looked up at once.
+  async function get(name, z, x, y, wanted = () => true, expected = null) {
     if (!Object.hasOwn(LAYERS, name)) return null;
     if (!Number.isInteger(z) || z < 0 || z > 22 || !isTileNumber(x, z) || !isTileNumber(y, z)) return null;
     const layer = LAYERS[name];
     if (z < layer.minzoom || z > (layer.maxzoom ?? 22)) return Buffer.alloc(0);
+    if (expected !== null && expected !== version) checkedAt = 0;
     await refreshVersion();
     const key = name + '/' + z + '/' + x + '/' + y;
     const kept = cache.get(key);
@@ -211,4 +218,4 @@ function createTiles(db, { maxBytes = 96 * 1024 * 1024, concurrent = 4, checkMs 
 // What the map needs to know about each layer.
 const layerList = () => Object.entries(LAYERS).map(([name, l]) => ({ name, minzoom: l.minzoom, maxzoom: l.maxzoom ?? null }));
 
-module.exports = { createTiles, layerList, townshipName, LAYERS };
+module.exports = { createTiles, dataVersion, layerList, townshipName, LAYERS };
