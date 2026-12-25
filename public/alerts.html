@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alerts</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <span class="brand">NV Resources</span>
+  <nav aria-label="Pages">
+    <a href="/explorer.html">Explorer</a>
+    <a href="/activity.html">Activity</a>
+    <a href="/falling-open.html">Falling open</a>
+    <a href="/companies.html">Companies</a>
+    <a href="/alerts.html" aria-current="page">Alerts</a>
+    <a href="/data-health.html">Data health</a>
+  </nav>
+</header>
+
+<main class="alerts">
+  <h1>Alerts</h1>
+  <p id="summary" role="status">Reading the alerts.</p>
+  <p id="about" class="note"></p>
+
+  <form id="choices" autocomplete="off">
+    <label for="kind">Kind</label>
+    <select id="kind">
+      <option value="">Every kind</option>
+      <option value="company_stakes">Tracked company stakes</option>
+      <option value="township_burst">Staking burst in a township</option>
+      <option value="ground_open">Ground likely open</option>
+      <option value="operation_new">New Notice or Plan of Operations</option>
+      <option value="operation_gone">Notice or Plan no longer listed</option>
+    </select>
+    <label class="layer"><input type="checkbox" id="all"> Show dismissed alerts too</label>
+    <button id="dismiss-all" type="button" hidden>Dismiss all shown</button>
+    <span id="said" class="said" role="status"></span>
+  </form>
+
+  <div id="list"></div>
+</main>
+<script type="module" src="/alerts.js"></script>
+<script type="module" src="/alerts-badge.js"></script>
+</body>
+</html>

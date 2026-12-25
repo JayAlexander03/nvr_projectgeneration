@@ -12,6 +12,7 @@ const { syncWithdrawals } = require('./withdrawals');
 const { syncClaimsOnGrid } = require('./claims-on-grid');
 const { syncClosedClaims } = require('./closed-claims');
 const { syncOperations } = require('./operations');
+const { syncAlerts } = require('./alerts');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue. `after` names the steps a derived step
@@ -44,6 +45,8 @@ const STEPS = {
   // Notices and Plans of Operations; after the grid, which gives each its township.
   notices: { source: 'blm_notices', after: ['grid'], run: syncOperations('blm_notices') },
   plans: { source: 'blm_plans', after: ['grid'], run: syncOperations('blm_plans') },
+  // Reads only what the steps above stored, so it comes last.
+  alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans'], run: syncAlerts },
 };
 
 // The steps a plain sync runs. Data loaded once is skipped, unless it is

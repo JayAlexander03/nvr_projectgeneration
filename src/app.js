@@ -10,6 +10,7 @@ const { createTiles } = require('./tiles');
 const { createCompanies } = require('./companies/companies');
 const { readActivity, readTownship, readActivitySetup, readOperations } = require('./activity');
 const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./falling-open');
+const { readAlerts, setDismissed, dismissMany, openCount } = require('./alerts');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -146,6 +147,29 @@ function createApp({ db, sync, tileDb = db }) {
 
   app.put('/api/claimants/company', body, async (req, res) => {
     res.json(await companies.tagName(req.body));
+  });
+
+  // --------------------------------------------------------------- Alerts
+
+  app.get('/api/alerts', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readAlerts(db, req.query));
+  });
+
+  // For the count beside "Alerts" in the bar of every page.
+  app.get('/api/alerts/count', async (req, res) => {
+    res.set('cache-control', 'no-store').json({ open: await openCount(db) });
+  });
+
+  app.post('/api/alerts/dismiss', body, async (req, res) => {
+    res.json(await dismissMany(db, req.body));
+  });
+
+  app.post('/api/alerts/:id/dismiss', async (req, res) => {
+    res.json(await setDismissed(db, whole(req.params.id), true));
+  });
+
+  app.post('/api/alerts/:id/restore', async (req, res) => {
+    res.json(await setDismissed(db, whole(req.params.id), false));
   });
 
   // ---------------------------------------------------------- Data health

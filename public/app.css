@@ -246,3 +246,21 @@ textarea { padding: 8px 10px; resize: vertical; }
 .cases { list-style: none; margin: 6px 0 0; padding: 0; }
 .cases li + li { border-top: 1px solid var(--line); }
 .cases button { width: 100%; text-align: left; padding: 4px 6px; font-size: 14.5px; }
+
+/* -------------------------------------------------------------- Alerts */
+
+.bar .badge { display: inline-block; min-width: 1.5em; padding: 0 6px; border-radius: 10px; background: #b3261e; color: #fff;
+  font-size: 12.5px; font-weight: 700; text-align: center; line-height: 1.5; }
+main.alerts { max-width: 980px; margin: 0 auto; padding: 24px 20px 60px; }
+main.alerts #summary { font-weight: 600; font-size: 18px; }
+#choices { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 18px 0 8px; }
+#choices label[for] { font-weight: 600; }
+.alert-list { list-style: none; margin: 0; padding: 0; }
+.alert-list li { display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); }
+.alert-list li p { margin: 6px 0 0; }
+.alert-list li .links { font-size: 14.5px; }
+.alert-list li button { flex: none; border: 1px solid var(--line); }
+.alert-list li.dismissed > div { opacity: .6; }
+.alert-list .tag.kind { margin-left: 0; font-weight: 600; }
+main.alerts h2 { font-size: 18px; margin: 28px 0 6px; }
+@media (max-width: 600px) { .alert-list li { flex-direction: column; } .alert-list li button { width: auto; } }
