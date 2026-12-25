@@ -38,6 +38,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
+| Phase 2, claim monitoring | Started 25 December 2026. Step 1 of 7 is built: the company table, the review file loaded as 195 provisional companies, and the owner and tier of every claim (migrations 013 and 014, step `claim-owners`). No page yet. See section 10, Phase 2 |
 | Availability and prospectivity | Left to Phase 3 by the owner's decision of 25 December 2026; `app.cell_score` is empty. The section report gives the facts and no score |
 | Other pages | Not started |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
@@ -55,6 +56,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/006_claimants.sql`, `009_inferred_owners.sql` | Claimant tables, listed sections, inferred owners |
 | `db/migrations/007_withdrawal_rules.sql`, `008_reviewed_withdrawal_rules.sql`, `010_small_site_size.sql` | How rules are applied, the draft rules, and the geologist's decisions |
 | `db/migrations/011_claims_on_grid.sql`, `012_placement_reading.sql` | `claims.claim_placement` (claims without a shape, on their section, with the source and how the township was read) and `claims.township_claims` (open claims per township) |
+| `db/migrations/013_companies_and_claim_owners.sql`, `014_company_review_key.sql` | What `claims.company` needs for tiers, who linked a claimant to its company, and `claims.claim_owner` (one row per claim: location date, lead holder, company, tier) |
 | `src/db.js` | Database connection pool (5 connections) and transactions |
 | `src/arcgis.js` | Read-only ArcGIS client: paging checked against the id list, retries |
 | `src/sync/run.js` | One sync at a time, recorded in `meta.sync_run` |
@@ -63,6 +65,8 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/claimants.js` | Claimant names and listed sections, one step per listing service (`names-nv` ... `names-wy`) |
 | `src/sync/inferred-owners.js` | A probable owner for open claims no listing names, from claims with the same name stem in the same township. Reads only the local database |
 | `src/sync/claims-on-grid.js` | Places open claims without a shape on the section BLM's land description or their listing names, and counts open claims per township. Reads only the local database; runs last |
+| `src/sync/claim-owners.js` | Step `claim-owners`: the lead holder and tier of every claim, a co-held claim counted once at its highest tier. `rebuildClaimOwners` is the part to call after a company is edited |
+| `src/companies/review-file.js`, `scripts/load-company-review.js` | `npm run companies:load`: loads `docs/claimant-company-review.csv` as provisional companies and links the claimants it names. Safe to run again: it never changes what the owner set |
 | `src/sync/steps.js` | The 22 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
@@ -71,7 +75,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 124 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 129 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -87,9 +91,9 @@ spatial index; 27 sources, 5 commodities, 13 settings.
 
 After migrations 003 to 010, the same day: 12 geometry columns, still all
 EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
-16 settings. Migrations 011 and 012, applied 25 December 2026, make it 13 geometry
-columns, 31 sources and 28 active. This database applied 007 and 008 before 006, and 010 before 009,
-because 006 and 009 arrived from the parallel session. The tests apply all twelve
+16 settings. Migrations 011 to 014, applied 25 December 2026, make it 13 geometry
+columns, 32 sources and 29 active. This database applied 007 and 008 before 006, and 010 before 009,
+because 006 and 009 arrived from the parallel session. The tests apply all fourteen
 in name order on an empty database, and pass.
 
 - No passwords for now. The container uses trust authentication and is bound
@@ -175,9 +179,12 @@ claimant names, so it belongs with Phase 2.
 | Candidate statuses | Candidate, Reviewing, then Project or Rejected; changed manually; comments on each candidate |
 | Claimant names | Company names shown; masked claimants shown as "Private Individuals" |
 | Claims no listing names | Show an inferred owner (from claims with the same name stem in the same township; a second method, by adjoining claims, is built but off), labelled inferred, until a source confirms |
-| Company ranking | By activity and by market capitalization; the geologist maintains the company and ticker table, prompted by the app |
-| Activity window | Last 90 days by default, 12 months as a toggle |
-| Activity history | From each claim's location date, so past years show from day one |
+| Company ranking | By activity and by market capitalization; the geologist maintains the company and ticker table, prompted by the app. Private Individuals are shown as their own line, outside the ranking. Rankings group by parent company once linked, else by normalised name |
+| Activity window | Last 90 days by default, 12 months as a toggle. These recent windows, and alerts, count by the date BLM entered the claim (owner, 25 December 2026): by location date the last 90 days hold 1,105 claims, by BLM's entry date 18,752 |
+| Activity history | The time slider and history use each claim's location date, so past years show from day one. Every view says which date it uses |
+| Company table | Starts from `docs/claimant-company-review.csv`, loaded as provisional and tracked; the owner corrects it in the app, and a reload never undoes the owner (owner, 25 December 2026) |
+| Market capitalization | Typed by hand with its date, starting from the review file. Yahoo Finance has no official API and is not open data; SEC EDGAR is open but gives shares, not price, and only for SEC filers; free tiers of commercial feeds were not tested for Toronto, Vancouver or Sydney listings. A feed can be added later: the owner would open a free account and the app be tested on 20 tickers (25 December 2026) |
+| Falling open | Two lists kept apart: "Closed by BLM", from BLM's closed-claims layer, dated "about" by its last-modified date; and "Payment overdue, may lapse", from the listings. Both worded as likely (owner, 25 December 2026) |
 | Alerts | In-app only |
 | Deposit types | Not modelled |
 | Later inputs | USMIN and the geochemistry database |
@@ -452,6 +459,31 @@ program on the owner's PC uses 3000.
 - By state, placed of those without a shape: WY 3,722 of 8,550; MT 2,077 of 2,453; NV 586 of 1,066; CA 360 of 1,256; ID 238 of 300; AZ 196 of 239; CO 136 of 340; UT 88 of 90; OR 80 of 95; WA 40 of 41; NM 6 of 13; and 4 of the 90 counted under South Dakota.
 - Not placed in the 11 states: 6,914. About 5,390 have no location text at all, 4,600 of them one Wyoming batch BLM created on 13 August 2026. About 985 name a township the grid does not hold, 676 of them in California: Death Valley (`27 0250N 0030E`), for one, has no sections in BLM's grid. 96 (CO 60, CA 36) name a township the grid holds only as one undivided block; they are left unplaced, since a block must never mark its whole area as claimed.
 
+### Phase 2, claim monitoring: survey and foundations, 25 December 2026
+
+Build order agreed with the owner: (1) foundations, built; (2) Companies page: stakers ranked, a profile per company, tagging claimants; (3) Activity page: new claims per township, time slider, filters; (4) closed-claims sync and Falling open page; (5) Notices and Plans of Operations on the Activity page, from BLM's two layers; (6) in-app alerts; (7) the two acceptance checks, after a second weekly sync. Left out for now: the 5.3 million row historic layer; a prospectivity ranking on Falling open (Phase 3); the Serial Number Index import, until the owner supplies one sample export (its format is recorded nowhere).
+
+What a read-only survey by five readers and a critic found:
+
+- **No history exists yet.** Every claim was first seen on 24 December 2026, none is closed and `claims.claim_event` is empty. The first week-on-week difference comes with the sync due 31 December. "A week's new claims match BLM's service" passes today (14 to 20 December: 1,948 locally, 1,948 at BLM) only as a check of the copy.
+- **Two dates, months apart.** `blm_created` is the day BLM entered the claim: complete to last week, never empty, but meaningless before 2021 (358,393 claims carry 2021) and with batch days (13 August 2026: 4,916 claims). The location date is on `claims.claim_holder`, for 93% of open claims. BLM enters a claim a median 75 to 85 days after it is located, 95% within about 6 months. Windows must be cut on whole dates, never on `now()`: `Created` is stamped at midnight UTC.
+- **New claims are nameless for weeks.** Of the 1,181 claims BLM entered in the last 7 days in the 11 states, none has a listed holder; 302 have an inferred one. The listings were last republished on 6 December 2026 and their schedule is not known.
+- **BLM publishes no closing date and no reason.** Its closed layer (77,902 claims, a rolling 12 months, 37% without a shape, no state field, 28,209 in Alaska) has only `Modified`, which moves in batches (28,904 in June 2026). Closings between 18 March 2025 and 22 December 2025 are in no source read.
+- **A closed claim's holder turns not current** once the listing drops it (`src/sync/claimants.js`), so Falling open and "last holder" must read holders that are not current.
+- **Payment dates are informative:** 542,174 open claims are paid to 1 September 2027; 20,262 show a date already past (20,006 of them 1 September 2026), and the listing may simply be behind.
+- **5,580 listed claims are in neither of BLM's layers** (2 of a sample of 40 were in the closed layer). Most were located in 2025 or 2026. They must not be shown as closed on the listing's word, and staker tallies must join to `claims.claim`.
+- **Notices and Plans:** BLM's layers list only open cases (1,258 and 1,122), one row per case, with a doubled serial prefix (`WYWY106884855`) and an operator on 62% and 72%. The Nevada Division of Minerals republishes them per state, closed cases included (not in `meta.source`).
+- The app has no data-changing route except starting a sync, no body parser, and the tile cache is cleared only by a new sync: the Companies page brings the first edits and needs a second signal for tiles coloured by tier.
+
+Foundations built:
+
+- `claims.company` gained `is_tracked`, `is_private`, `is_large` (said by hand; empty leaves it to the market capitalization), `kind`, `review_status` (`provisional` or `owner`), `identity_note` and `review_key`. `claims.claimant.company_basis` says who linked it: `review_file`, `owner` (also "no company") or `same_name`.
+- The review file proposes one company per ticker, or per name without one: 195 companies, 346 claimant rows (261 names) linked, 48 private, 145 with a figure. Rows of one ticker that disagree give the newest dated figure. Three figures have no date (KGHM twice, ioneer).
+- **Tier of a claimant:** Private Individuals if masked; large if its company is tracked and flagged large or over `large_company_usd`; tracked if its company is tracked; else untracked. **A claim** takes the highest tier among its current holders, and that holder leads; between equals the one holding more claims. Open claims today: large 220,954; tracked 119,786; untracked 184,466; Private Individuals 45,362; no holder known 34,843.
+- A reload finds a company by the file's key, not its name, so a renamed or confirmed company stays the owner's, and a deleted one (its key in `claims.company_review_dropped`) does not come back.
+- Derived steps now follow their inputs: `inferred-owners`, `claim-owners` and `claims-on-grid` are due whenever a step they are worked out from is due (`after` in `src/sync/steps.js`).
+- For the owner to correct on the Companies page, found by the review: 44 private entries with no figure and a few that are not companies ("Undisclosed private buyer", "Private family company", Best Friends Animal Society) are tracked and lift some 45,000 claims to the tracked tier; private groups plainly over US$100 million (Waterton, Graymont, Electrum, Koch) are not flagged large; "Rio Tinto 55%" (Resolution Copper) is apart from Rio Tinto; San Rafael Resources carries another company's ticker; NEDEEL's proposed parent appears linked to NV Resources itself.
+
 ### Explorer, 25 December 2026
 
 - Layers and the zoom they start at: state lines 0; claims per township 3 to 9; single claims and placed claims 10; surface manager 7; designations 5; withdrawals that close land 7; townships 8; sections 11. The map asks for tiles up to zoom 14 and stretches them beyond.
@@ -488,7 +520,7 @@ the Oregon service lie in Washington.
 - [ ] The geologist's hand check of 20 sample sections in the Explorer: the Phase 1 acceptance check (section 3).
 - [ ] Availability (Phase 3): `app.cell_score` cannot hold it alone. Prospectivity is required on every row and the table is keyed by commodity, while availability differs only between metals and non-metals. It needs its own table or a change to that one. Count placed claims (`claims.claim_placement`) as claimed ground, by their whole section rather than their quarters (section 10).
 - [ ] Explorer, later: colour claims by claimant tier (Phase 2); colour the grid by score (Phase 3); quarter-quarters and candidate outlining (Phase 4); an optional layer for the withdrawals that do not close land.
-- [ ] In-app alerts are agreed (section 5) but belong to no page and no phase. Phase 2 is the natural place.
+- [ ] In-app alerts are agreed (section 5) and are step 6 of Phase 2. What triggers one, where it shows and whether it stays until dismissed are not yet decided.
 - [ ] Withdrawal cases that close land but have no shape (105): place them from their land description, or show them as a count.
 - [x] Areas of Critical Environmental Concern: the owner confirmed on 24 December 2026 that all stay excluded. Excluding all is the cautious default; many remain legally open, and 5,749 claims have been made in them since 2024.
 - [ ] Wilderness Study Areas are open by the owner's decision although their surface limits are stricter than most ACECs. Flagged to the owner; no change requested.
@@ -498,10 +530,12 @@ the Oregon service lie in Washington.
 - [ ] The 6,914 claims that cannot be placed, 4,828 of them in Wyoming: nothing in BLM's layer or the listings says where they are. BLM's Serial Number Index report (the manual import planned for Phase 2) may. California and Colorado also place poorly, partly on ground with no loaded sections.
 - [ ] Cross-check BLM's 232107 wilderness outlines against the Forest Service wilderness areas. Both are now in the local database, so this is a local query.
 - [ ] MRDS (Phase 3): `geo.mrds` still has the columns designed for the bulk file (`commod1` to `commod3`). The service now used keeps commodities in a separate table, so the load needs a migration first.
-- [ ] With the owner's agreement, merge commit `757a18f` from branch `claimants`, then remove that worktree and branch and drop the database `nvr_claimants` (section 3).
+- [x] Commit `757a18f` from branch `claimants` is merged (25 December 2026). Still to do with the owner's agreement: remove that worktree and branch and drop the database `nvr_claimants` (section 3).
 - [ ] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) have only the last quarter in `claims.claim_section.quarters`: CA105277546, CA106753869, OR105259217, OR105283663, OR106352048, OR106358923. Five of them have a shape, so only a placement of the sixth could be affected; not checked.
 - [ ] Re-check the rest of "Not verified".
-- [ ] Choose a free market-capitalization source; many juniors list in Toronto or Sydney, so coverage will be partial.
+- [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.
+- [ ] The owner's corrections to the provisional companies (section 10, Phase 2), once the Companies page exists.
+- [ ] One sample export of BLM's Serial Number Index report from the owner, so its import can be designed.
 - [ ] A scheduled database backup to a second drive; the PC is the only copy.
 
 ## 12. Risks to keep in view

@@ -81,7 +81,21 @@ test('weekly sources fall due after 7 days, state boundaries never do', async ()
   await finishOthers('states', 'claims');
   const due = async (now) => (await schedule(pool, now)).filter((s) => s.isDue).map((s) => s.name);
   assert.deepEqual(await due(), []);
-  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims']);
+  // The claims are due, and with them what is worked out from them.
+  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'inferred-owners', 'claim-owners', 'claims-on-grid']);
+});
+
+test('a derived step is due whenever a step it is worked out from is due', async () => {
+  for (const source of Object.values(STEPS).map((step) => step.source)) await addRun(source, 'ok', '8 days');
+  // The owners were worked out again an hour ago, after a company was edited.
+  await addRun('claim_owners', 'ok', '1 hour');
+  await addRun('claims_on_grid', 'ok', '1 hour');
+  const due = (await schedule(pool)).filter((s) => s.isDue).map((s) => s.name);
+  assert.ok(due.includes('claim-owners') && due.includes('claims-on-grid') && due.includes('inferred-owners'));
+  assert.ok(due.indexOf('inferred-owners') < due.indexOf('claim-owners'));
+  // Nothing they are worked out from is due: neither are they.
+  for (const source of Object.values(STEPS).map((step) => step.source)) await addRun(source, 'ok', '2 hours');
+  assert.deepEqual((await schedule(pool)).filter((s) => s.isDue), []);
 });
 
 test('a failed attempt does not hide the data in use or reset the schedule', async () => {

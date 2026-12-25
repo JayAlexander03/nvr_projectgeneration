@@ -1,0 +1,189 @@
+// Loads docs/claimant-company-review.csv into claims.company as provisional
+// companies, and links the claimants it names.
+//
+// The file lists the 275 largest claimants (by normalised name) with a parent
+// company, ticker and market capitalization proposed by research in December
+// 2026. The owner decided on 25 December 2026 to load the proposals as
+// provisional and correct them in the app. So a reload never touches a
+// company the owner has confirmed or edited (review_status 'owner'), nor a
+// claimant the owner has linked or unlinked (company_basis 'owner').
+'use strict';
+
+const { inTransaction } = require('../db');
+const { normalizeName } = require('../sync/claimants');
+
+// RFC 4180: quoted cells may hold commas, line breaks and doubled quotes.
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  const src = String(text).replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && src[i + 1] === '\n') i++;
+      row.push(cell); cell = '';
+      rows.push(row); row = [];
+    } else cell += c;
+  }
+  if (cell !== '' || row.length > 0) { row.push(cell); rows.push(row); }
+  const [head, ...body] = rows.filter((r) => r.some((v) => v.trim() !== ''));
+  if (!head) return [];
+  return body.map((r) => Object.fromEntries(head.map((name, i) => [name.trim(), (r[i] ?? '').trim()])));
+}
+
+// '2026-12-24' as it is, '2026-09' as the first of that month, anything else empty.
+function capDate(text) {
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(text);
+  if (!m) return null;
+  const date = m[1] + '-' + m[2] + '-' + (m[3] ?? '01');
+  const parsed = new Date(date + 'T00:00:00Z');
+  // 30 February parses, as 2 March: only a date that reads back the same is real.
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
+}
+
+// 'AngloGold Ashanti plc (inferred from address)' -> 'AngloGold Ashanti plc'.
+const plainName = (parent) => parent.replace(/\s*[(;:].*$/s, '').trim();
+
+const answer = (text) => (/^(y|yes)$/i.test(text) ? true : /^(n|no)$/i.test(text) ? false : null);
+
+// The companies the file proposes, one per ticker (or per name when there is
+// none), each with the normalised claimant names it holds. Rows keep the
+// file's order, largest claimant first, so the first row of a company names it.
+// Returns { companies, repeated, undated, badFigures }.
+function companiesProposed(rows) {
+  const found = new Map();
+  const keyOfName = new Map();
+  const seen = new Set();
+  const notes = { repeated: [], undated: [], badFigures: [] };
+  for (const r of rows) {
+    const claimant = r.claimant;
+    // Where the owner named the parent, only the owner's columns describe it:
+    // the research's ticker and figures belong to the parent it proposed.
+    const owners = Boolean(r.YOUR_parent);
+    const parent = owners ? r.YOUR_parent : r.checked_parent;
+    const ticker = (owners ? r.YOUR_ticker : r.YOUR_ticker || r.checked_ticker) || '';
+    if (!parent || !claimant) continue;
+    const name = plainName(parent);
+    if (!name) continue;
+    if (seen.has(claimant)) { notes.repeated.push(claimant); continue; }
+    seen.add(claimant);
+
+    const norm = normalizeName(name) || name.toUpperCase();
+    // A row without a ticker joins the company of that name that has one.
+    const key = ticker ? 'ticker ' + ticker.toUpperCase() : keyOfName.get(norm) ?? 'name ' + norm;
+    if (!keyOfName.has(norm)) keyOfName.set(norm, key);
+
+    const figure = owners ? '' : r.market_cap_usd_m.replace(/,/g, '');
+    const cap = Number(figure);
+    const hasCap = figure !== '' && Number.isFinite(cap) && cap > 0;
+    if (figure !== '' && !hasCap) notes.badFigures.push(claimant);
+    const asof = hasCap ? capDate(r.market_cap_date) : null;
+    if (hasCap && !asof) notes.undated.push(claimant);
+    const tracked = answer(r.YOUR_track_yes_no);
+
+    if (!found.has(key)) {
+      const isPrivate = !owners && (/^private$/i.test(r.checked_exchange) || (!ticker && !r.checked_exchange));
+      found.set(key, {
+        key, name, ticker: ticker || null,
+        exchange: owners || isPrivate ? null : r.checked_exchange || null,
+        marketCapUsd: null, marketCapAsof: null, isPrivate, isTracked: true,
+        // Without a figure, the research's "over US$100 million: yes" stands in.
+        isLarge: !owners && figure === '' && r.over_100m === 'yes' ? true : null,
+        kind: !owners && r.kind && r.kind !== 'unknown' ? r.kind : null,
+        identityNote: owners ? 'named by the owner in the review file'
+          : [r.checked_status, parent !== name ? parent : ''].filter(Boolean).join(': ') || null,
+        claimants: [],
+      });
+    }
+    const company = found.get(key);
+    company.claimants.push(claimant);
+    if (tracked === false) company.isTracked = false;
+    // Rows of one company may give different figures: the newest dated one is kept.
+    if (hasCap && (company.marketCapUsd === null || (asof && (!company.marketCapAsof || asof > company.marketCapAsof)))) {
+      company.marketCapUsd = Math.round(cap * 1e6);
+      company.marketCapAsof = asof;
+    }
+  }
+  // Two keys can propose one name: keep the names unique.
+  const names = new Set();
+  for (const company of found.values()) {
+    while (names.has(company.name.toUpperCase())) company.name += ' (' + (company.ticker ?? 'second entry') + ')';
+    names.add(company.name.toUpperCase());
+  }
+  return { companies: [...found.values()], ...notes };
+}
+
+// Returns { companies, added, updated, kept, dropped, claimantsLinked, namesNotFound, repeated, undated, badFigures }.
+async function loadReviewFile(db, csvText) {
+  const { companies: proposed, ...notes } = companiesProposed(parseCsv(csvText));
+  return inTransaction(db, async () => {
+    const result = { companies: proposed.length, added: 0, updated: 0, kept: 0, dropped: 0, claimantsLinked: 0,
+      namesNotFound: [], ...notes };
+    const droppedKeys = new Set((await db.query('SELECT review_key FROM claims.company_review_dropped')).rows.map((r) => r.review_key));
+    for (const c of proposed) {
+      if (droppedKeys.has(c.key)) { result.dropped += 1; continue; }
+      // Found by the file's key; a company loaded before the key existed, by its name.
+      const existing = (
+        await db.query(
+          'SELECT id, review_status FROM claims.company WHERE review_key = $1 ' +
+          "UNION ALL SELECT id, review_status FROM claims.company WHERE review_key IS NULL AND review_status = 'provisional' AND upper(name) = upper($2) LIMIT 1",
+          [c.key, c.name]
+        )
+      ).rows[0];
+      const values = [c.ticker, c.exchange, c.marketCapUsd, c.marketCapAsof, c.isPrivate, c.isTracked,
+        c.isLarge, c.kind, c.identityNote, c.key];
+      let id;
+      if (!existing) {
+        // A name the owner already uses for another company: say whose proposal this one is.
+        const taken = await db.query('SELECT 1 FROM claims.company WHERE upper(name) = upper($1)', [c.name]);
+        const name = taken.rowCount > 0 ? c.name + ' (from the review file' + (c.ticker ? ', ' + c.ticker : '') + ')' : c.name;
+        id = (
+          await db.query(
+            `INSERT INTO claims.company (name, ticker, exchange, market_cap_usd, market_cap_asof, is_private,
+                                         is_tracked, is_large, kind, identity_note, review_key, review_status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'provisional') RETURNING id`,
+            [name, ...values]
+          )
+        ).rows[0].id;
+        result.added += 1;
+      } else if (existing.review_status === 'provisional') {
+        id = existing.id;
+        // The name is left alone: the owner may have corrected it without confirming the rest.
+        await db.query(
+          `UPDATE claims.company
+              SET ticker = $2, exchange = $3, market_cap_usd = $4, market_cap_asof = $5, is_private = $6,
+                  is_tracked = $7, is_large = $8, kind = $9, identity_note = $10, review_key = $11, updated_at = now()
+            WHERE id = $1`,
+          [id, ...values]
+        );
+        result.updated += 1;
+      } else {
+        id = existing.id; // the owner's: left as it is, but claimants may still be linked to it
+        await db.query('UPDATE claims.company SET review_key = $2 WHERE id = $1 AND review_key IS NULL', [id, c.key]);
+        result.kept += 1;
+      }
+      for (const norm of c.claimants) {
+        const linked = await db.query(
+          `UPDATE claims.claimant SET company_id = $1, company_basis = 'review_file'
+            WHERE name_norm = $2 AND NOT is_masked AND company_basis IS DISTINCT FROM 'owner'`,
+          [id, norm]
+        );
+        result.claimantsLinked += linked.rowCount;
+        if (linked.rowCount === 0) {
+          const known = await db.query('SELECT 1 FROM claims.claimant WHERE name_norm = $1 LIMIT 1', [norm]);
+          if (known.rowCount === 0) result.namesNotFound.push(norm);
+        }
+      }
+    }
+    return result;
+  });
+}
+
+module.exports = { loadReviewFile, companiesProposed, parseCsv, capDate, plainName };

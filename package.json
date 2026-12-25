@@ -10,6 +10,7 @@
     "db:down": "docker compose down",
     "db:migrate": "node scripts/migrate.js",
     "sync": "node scripts/sync.js",
+    "companies:load": "node scripts/load-company-review.js",
     "test": "node --test \"test/**/*.test.js\""
   },
   "dependencies": {

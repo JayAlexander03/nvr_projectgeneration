@@ -5,13 +5,16 @@ const { syncStates } = require('./states');
 const { syncOpenClaims } = require('./open-claims');
 const { SOURCES: LISTINGS, syncClaimants } = require('./claimants');
 const { syncInferredOwners } = require('./inferred-owners');
+const { syncClaimOwners } = require('./claim-owners');
 const { syncGrid } = require('./grid');
 const { syncSurface, syncDesignation } = require('./land-status');
 const { syncWithdrawals } = require('./withdrawals');
 const { syncClaimsOnGrid } = require('./claims-on-grid');
 
 // `once` marks data that does not change from week to week: it is loaded when
-// missing and never counts as overdue.
+// missing and never counts as overdue. `after` names the steps a derived step
+// is worked out from: it is due whenever one of them is, whatever its own age.
+const HOLDERS = ['claims', ...LISTINGS.map((source) => source.replace('claims_', 'names-').replaceAll('_', '-'))];
 const STEPS = {
   states: { source: 'blm_states', once: true, run: syncStates },
   claims: { source: 'blm_claims_open', run: syncOpenClaims },
@@ -21,7 +24,9 @@ const STEPS = {
     source.replace('claims_', 'names-').replaceAll('_', '-'), { source, run: syncClaimants(source) },
   ])),
   // Reads only what the claims and names steps stored, so it follows them all.
-  'inferred-owners': { source: 'claims_inferred', run: syncInferredOwners },
+  'inferred-owners': { source: 'claims_inferred', after: HOLDERS, run: syncInferredOwners },
+  // Who holds each claim and at what tier: after every listed and inferred holder is known.
+  'claim-owners': { source: 'claim_owners', after: [...HOLDERS, 'inferred-owners'], run: syncClaimOwners },
   withdrawals: { source: 'blm_withdrawals', run: syncWithdrawals },
   wilderness: { source: 'blm_wilderness_wsa', run: syncDesignation('blm_wilderness_wsa') },
   'study-areas': { source: 'blm_wsa', run: syncDesignation('blm_wsa') },
@@ -31,7 +36,7 @@ const STEPS = {
   surface: { source: 'blm_sma', run: syncSurface },
   grid: { source: 'blm_plss', once: true, run: syncGrid },
   // Reads only what the claims, names and grid steps stored, so it comes last.
-  'claims-on-grid': { source: 'claims_on_grid', run: syncClaimsOnGrid },
+  'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
 };
 
 // The steps a plain sync runs. Data loaded once is skipped, unless it is

@@ -46,11 +46,18 @@ async function schedule(db, now = new Date()) {
       WHERE status IN ('ok', 'warning') GROUP BY source_code`
   );
   const lastBySource = new Map(rows.map((r) => [r.source_code, r.at]));
-  return Object.entries(STEPS).map(([name, step]) => {
+  const steps = Object.entries(STEPS).map(([name, step]) => {
     const last = lastBySource.get(step.source) || null;
     const due = last && !step.once ? new Date(last.getTime() + maxAgeDays * DAY_MS) : null;
     return { name, source: step.source, last, due, isDue: last === null || (due !== null && now > due) };
   });
+  // A derived step follows the steps it is worked out from. STEPS is in run
+  // order, so one pass carries this through a chain of derived steps.
+  const byName = new Map(steps.map((s) => [s.name, s]));
+  for (const s of steps) {
+    if ((STEPS[s.name].after ?? []).some((input) => byName.get(input).isDue)) s.isDue = true;
+  }
+  return steps;
 }
 
 async function readHealth(db, now = new Date()) {
