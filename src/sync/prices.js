@@ -2,6 +2,7 @@
 'use strict';
 
 const { recordSync } = require('./run');
+const { changedSeries } = require('../prices');
 
 const HEADER = ['MCS chapter', 'Section', 'Commodity', 'Country', 'Statistics', 'Statistics_detail', 'Unit', 'Year', 'Value', 'Notes'];
 const LEAST = 400; // the release of 2026 has 799 price rows; far fewer means a layout not understood
@@ -58,13 +59,23 @@ function readPrices(bytes) {
   return prices;
 }
 
+// The USGS edits its titles from year to year, and a price that is no longer found must not go unnoticed.
+function warningsFor(rows) {
+  const { lost, units } = changedSeries(rows);
+  const list = (names) => names.slice(0, 8).join('; ') + (names.length > 8 ? ' and ' + say(names.length - 8) + ' more' : '') + '.';
+  return [
+    lost.length > 0 && 'Prices the Commodities page no longer finds in this release (src/prices.js): ' + list(lost),
+    units.length > 0 && 'Prices now given in another unit, shown as the USGS writes it: ' + list(units),
+  ].filter(Boolean);
+}
+
 const syncPrices = (client) => (db) => recordSync(db, 'usgs_prices', async (source, runId, { finish }) => {
   const release = await client.latest();
   const old = (await db.query('SELECT year, file_md5 FROM app.price_release')).rows[0];
   const about = 'Prices of the ' + release.year + ' release';
   if (old && old.file_md5 === release.md5) {
-    const { n } = (await db.query('SELECT count(*)::int AS n FROM app.price')).rows[0];
-    return { read: n, message: about + ', not changed by the USGS since they were copied.' };
+    const { rows } = await db.query('SELECT chapter, commodity, series, unit FROM app.price');
+    return { read: rows.length, warnings: warningsFor(rows), message: about + ', not changed by the USGS since they were copied.' };
   }
   if (old && old.year > release.year) throw new Error('The newest release found is of ' + release.year + ', older than the one stored. Nothing was changed.');
   const prices = readPrices(await client.download(release));
@@ -79,7 +90,7 @@ const syncPrices = (client) => (db) => recordSync(db, 'usgs_prices', async (sour
     );
     await db.query('DELETE FROM app.price_release');
     await db.query('INSERT INTO app.price_release (year, title, url, file_md5, uploaded_at) VALUES ($1, $2, $3, $4, $5)', [release.year, release.title, release.url, release.md5, release.uploadedAt]);
-    const result = { read: prices.length, new: prices.length, message: about + ': ' + say(prices.length) + ' yearly figures.' };
+    const result = { read: prices.length, new: prices.length, message: about + ': ' + say(prices.length) + ' yearly figures.', warnings: warningsFor(prices) };
     await finish(result);
     await db.query('COMMIT');
     return result;

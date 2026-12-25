@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const { connect } = require('../src/db');
 const { createScienceBase } = require('../src/sciencebase');
 const { syncPrices, readPrices: readFile, readValue } = require('../src/sync/prices');
-const { readPrices } = require('../src/prices');
+const { readPrices, changedSeries } = require('../src/prices');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 const HEAD = 'MCS chapter,Section,Commodity,Country,Statistics,Statistics_detail,Unit,Year,Value,Notes,Is critical mineral 2025,Other notes\r\n';
@@ -75,7 +75,8 @@ test('the newest release is loaded once, and again only when its file changes', 
   assert.deepEqual((await readPrices(db)).release, null);
   const first = site(csv(GOLD + REST));
   const r = await syncPrices(first)(db);
-  assert.equal(r.status, 'ok');
+  assert.equal(r.status, 'warning', 'the made-up file lacks most series');
+  assert.match(r.message, /no longer finds in this release .*cu, U\.S\. producer/);
   assert.equal(r.read, 406);
   assert.ok(first.asked.every((url) => url.startsWith(HOME)));
   const { release, minerals } = await readPrices(db);
@@ -93,6 +94,22 @@ test('the newest release is loaded once, and again only when its file changes', 
 
   await syncPrices(site(csv(GOLD.replace('3,300', '3,400') + REST)))(db);
   assert.equal((await readPrices(db)).minerals.find((m) => m.code === 'au').series[0].years[1].value, 3400);
+});
+
+test('a reworded series or another unit is reported and never shown wrongly', async () => {
+  const chrome = (unit) => line('CHROMIUM', 'Price: Ferrochromium (chromium content), ' + unit, unit, 2025, '3.5', 'Estimated. -- Source: a trade paper. -- Excludes others.');
+  const read = async () => (await readPrices(db)).minerals.find((m) => m.code === 'cr').series[0];
+  await syncPrices(site(csv(GOLD.replaceAll('troy ounce', 'ounce') + REST + chrome('dollars per kilogram'))))(db);
+  const gold = (await readPrices(db)).minerals.find((m) => m.code === 'au');
+  assert.deepEqual([gold.series, gold.note], [[], 'Not found in this release of the USGS: Gold.']);
+  assert.equal((await read()).unit, 'dollars per kilogram');
+  const rows = (await db.query('SELECT * FROM app.price')).rows;
+  assert.deepEqual(changedSeries(rows).units, ['cr, Ferrochromium (dollars per kilogram)']);
+  assert.ok(changedSeries(rows).lost.includes('au, Gold'));
+
+  await syncPrices(site(csv(GOLD.replace('3,300', '3,400') + REST + chrome('dollars per pound'))))(db);
+  assert.equal((await read()).unit, 'dollars per pound of chromium');
+  assert.match((await read()).title, /dollars per pound\. Source: a trade paper\. Excludes others\.$/);
 });
 
 test('nothing is replaced when the release cannot be trusted', async () => {

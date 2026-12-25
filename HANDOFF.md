@@ -90,6 +90,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/export.js` | A candidate as KML, GeoJSON or zipped Shapefile, written by hand, no library |
 | `src/sync/candidates.js` | Step `candidates`: judges every saved candidate again, marks cells in conflict and raises the alert |
 | `db/migrations/026_usfs_withdrawals.sql` to `029_geochemistry.sql`, `030_phase5_review.sql`, `031_forest_service_answers.sql` | Phase 5: the withdrawal kinds and their draft rules, the sources beside MRDS, mineral ownership, samples and township figures; 030 holds what the review changed, 031 the geologist's answers on the Forest Service rules |
+| `db/migrations/035_prices.sql`, `src/sciencebase.js`, `src/sync/prices.js`, `src/prices.js` | Prices: the tables `app.price` and `app.price_release`, the read-only client, the step `prices`, and which USGS series stand for which mineral |
 | `db/migrations/034_minerals.sql` | `app.mineral` (the 76 minerals that can be followed: names in the records, on the 2025 critical list or not, how held on federal land), `app.commodity.removed_at`, the view `app.commodity_shown` |
 | `db/migrations/032_ground_to_stake.sql`, `033_ground_counts.sql` | Ground to stake: the view `app.section_ground`, the counts `app.township_ground` with `app.rebuild_township_ground()`, and the settings `ground_min_evidence` (60) and `ground_min_open` (50) |
 | `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
@@ -105,7 +106,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 253 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 258 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -754,6 +755,14 @@ The proposal, in steps, stopping after each for the owner to look:
 - **Records for a full score** start from a curve through the four figures set by hand (gold 30, copper 20, fluorite 10, rare earths 8) and can be edited.
 - Smelters and refineries with a name of their own in MRDS (`Aluminum, Contained or Metal`) are left out. Plants under the plain name still count, as before.
 
+**Step 4, prices.** At the top of the Commodities page. Yearly averages from the USGS Mineral Commodity Summaries data release (ScienceBase, CC0); no score reads them.
+
+- The release of 2026 gives 799 price rows, 173 series, 2021 to 2025, 2025 mostly estimated. Every row is stored; `src/prices.js` picks 99 series for 67 of the 76 minerals. A series is shown only when its words match exactly one row.
+- Each sync asks for the newest release and reads the file only when its checksum differs. One release at a time: a later one can revise earlier years (or change their basis: lithium is now adjusted for inflation), so releases are never mixed. A changed layout is refused and the earlier prices stay. A series that is no longer found, or that has another unit, is a warning on Data health and is said on the page. The layout did change in 2026, so expect it again.
+- The file is Windows text, not UTF-8. Its unit for manganese says metric ton where it means a metric ton unit (10 kg). "Estimated" is judged only by a note that opens with the word.
+- **No price there:** uranium, and gemstones, dimension stone, coal, olivine, vermiculite, wollastonite, limestone, corundum and emery.
+- **Monthly prices, not built.** The World Bank Pink Sheet (monthly to November 2026: gold, silver, platinum, copper, lead, zinc, tin, nickel, aluminum, iron ore, phosphate, potash) is under CC BY 4.0 by the terms its page links to, but the file itself carries no licence and names Bloomberg, Platts and the London market among its sources. The owner is asked. Not usable: IMF, FRED (storing barred), LBMA, Westmetall. The EIA gives uranium yearly, public domain (2025: $58.46 a pound).
+
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
@@ -761,7 +770,9 @@ The proposal, in steps, stopping after each for the owner to look:
 - [ ] Ask a BLM state office in writing whether rare earths count as metalliferous on ground closed except to metals. The app counts such ground as open, with a warning.
 - [x] Step 1 of the vision, Ground to stake (section 10, last part).
 - [x] Step 2 of the vision, 40-acre cells when zooming in (section 10, last part).
-- [ ] Steps 3 to 5 of the vision. The owner said to go on after step 2 (26 December 2026).
+- [ ] The geologist's check of how each mineral is held and which carry a warning (`app.mineral`, step 3 of the vision).
+- [ ] Monthly prices from the World Bank, if the owner accepts its terms.
+- [ ] Step 5 of the vision: surveyed, nothing built; the owner chooses from [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md). The owner said to go on after step 2 (26 December 2026).
 - [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md).
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.
