@@ -73,6 +73,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
       if (chosen.some((x) => x.private >= 0.01)) notes.push('Includes private land: possible, not recommended.');
       if (chosen.some((x) => x.split >= 0.01)) notes.push('Includes private land over federal minerals: special rules apply, and it is not counted as likely open.');
       if (chosen.some((x) => x.unshown >= 0.1)) notes.push('Includes federal land where the mineral map shows no federal minerals open to claims: check the Master Title Plat.');
+      if (c.metals_doubt && chosen.some((x) => x.metalsOnly >= 0.01)) notes.push('Includes ground closed except to metals. ' + c.metals_doubt);
       if (chosen.some((x) => stateOf(x) === 'partly')) notes.push('Includes cells that are closed in part.');
       if (chosen.some((x) => x.study >= 0.01)) notes.push('Inside a Wilderness Study Area: open, with stricter surface rules.');
       if (chosen.some((x) => x.approximate)) notes.push('Includes approximate cells: BLM has no 40-acre cells there.');

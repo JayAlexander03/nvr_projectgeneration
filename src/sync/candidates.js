@@ -21,7 +21,7 @@ function syncCandidates(db) {
       // Locked, so that an outline changed meanwhile is not marked from its old cells.
       const candidates = (
         await db.query(
-          `SELECT d.id, d.name, d.status, d.commodity_code AS code, k.name AS commodity, k.is_metal
+          `SELECT d.id, d.name, d.status, d.commodity_code AS code, k.name AS commodity, k.is_metal, k.metals_doubt
              FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code ORDER BY d.id FOR UPDATE OF d`
         )
       ).rows;

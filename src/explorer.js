@@ -16,7 +16,7 @@ const MIN_OVERLAP = 25;
 
 async function readSetup(db) {
   const covered = (await getSetting(db, 'states')).split(',').map((s) => s.trim());
-  const commodities = await db.query('SELECT code, name, is_metal, is_critical FROM app.commodity ORDER BY priority');
+  const commodities = await db.query('SELECT code, name, is_metal, metals_doubt, is_critical FROM app.commodity ORDER BY priority');
   const extent = (
     await db.query(
       `SELECT ST_XMin(e) AS west, ST_YMin(e) AS south, ST_XMax(e) AS east, ST_YMax(e) AS north

@@ -262,6 +262,7 @@ function applyScores() {
       geochem: c.code === 'f' ? 'There is no township figure for fluorite: fluorine was measured in too few samples. Tick Geochemical samples to see them.'
         : 'How high the ' + (c.code === 'ree' ? 'lanthanum, cerium and yttrium' : name) + ' of sediment and soil samples stands among all samples in the eleven states. No colour means not enough samples, not a low figure. It is not part of prospectivity, and ordinary rock such as granite can give a high figure.',
     }[state.colour];
+    if (c.metals_doubt && ['availability', 'split'].includes(state.colour)) $('score-note').textContent += ' Ground closed except to metals is counted in. ' + c.metals_doubt;
     if (!scoredFor(state.colour)) $('score-note').textContent = 'Not scored yet: run a sync from Data health.';
     else $('score-note').textContent += ' Claims are drawn as outlines and surface managers are left out while the grid is coloured.';
   }
@@ -280,8 +281,9 @@ function applyScores() {
 function applyCommodity() {
   const c = commodity();
   map.setPaintProperty('withdrawals-fill', 'fill-opacity',
-    ['match', ['get', 'effect'], 'closes', 0.3, 'closes_nonmetallic', c.is_metal ? 0.05 : 0.3, 0.15]);
-  $('metals-key').textContent = c.is_metal
+    ['match', ['get', 'effect'], 'closes', 0.3, 'closes_nonmetallic', c.metals_doubt ? 0.15 : c.is_metal ? 0.05 : 0.3, 0.15]);
+  $('metals-key').textContent = c.metals_doubt ? 'Closed except to metals: counted as open to ' + c.name.toLowerCase() + ', not certain'
+    : c.is_metal
     ? 'Closed except to metals: open to ' + c.name.toLowerCase()
     : 'Closed except to metals: closed to ' + c.name.toLowerCase();
   document.querySelector('.swatch.metals').classList.toggle('open', c.is_metal);
@@ -330,12 +332,14 @@ function effectText(w) {
   const c = commodity();
   if (w.effect === 'closes') return 'Closed to claims';
   if (w.effect === 'closes_nonmetallic') {
-    return (c.is_metal ? 'Open to ' : 'Closed to ') + c.name.toLowerCase() + ' (closed except to metals)';
+    return (c.metals_doubt ? 'Counted as open, not certain, to ' : c.is_metal ? 'Open to ' : 'Closed to ') + c.name.toLowerCase() + ' (closed except to metals)';
   }
   if (w.effect === 'open') return 'Does not close land';
   return 'Not decided: no rule yet';
 }
 const closesFor = (w) => w.effect === 'closes' || w.effect === 'undecided' || (w.effect === 'closes_nonmetallic' && !commodity().is_metal);
+// Open to the commodity picked only if it counts as a metal, which is not certain.
+const inDoubt = (w) => w.effect === 'closes_nonmetallic' && Boolean(commodity().metals_doubt);
 const basisText = (w) => (w.effect_basis === 'case' ? 'decided for this case'
   : w.effect_basis === 'segregation' ? 'by its segregation, ' + (w.mineral_segregation || '')
   : w.effect_basis === 'type' ? 'by its type' : '');
@@ -374,7 +378,8 @@ function scoreBlock(place) {
     const why = [[land.withdrawn, 'withdrawn'], [c.is_metal ? 0 : land.withdrawnNonMetal, 'closed except to metals'], [land.designation, 'in a closing designation'], [land.claimed, 'claimed']]
       .filter(([n]) => n >= 0.05).map(([n, text]) => percent(n) + ' ' + text);
     rows.push(row('Availability', num(percent(c.is_metal ? land.metal : land.nonMetal)),
-      percent(land.open) + ' is open land' + (why.length ? '; of the whole section ' + why.join(', ') : '') + (land.private >= 0.05 ? '. ' + percent(land.private) + ' is private: possible, not recommended' : '')));
+      percent(land.open) + ' is open land' + (why.length ? '; of the whole section ' + why.join(', ') : '') + (land.private >= 0.05 ? '. ' + percent(land.private) + ' is private: possible, not recommended' : '') +
+      (c.metals_doubt && land.metal - land.nonMetal >= 0.05 ? '. The value includes ' + percent(land.metal - land.nonMetal) + ' closed except to metals: not certain' : '')));
   }
   if (rows.length === 0) return block('Scores', el('p', { className: 'note' }, 'Not scored yet: run a sync from Data health.'));
   const when = at.availability && at.prospectivity ? (at.availability < at.prospectivity ? at.availability : at.prospectivity) : at.availability ?? at.prospectivity;
@@ -477,6 +482,7 @@ function drawReport(place) {
   lines.push(closing.length === 0
     ? el('li', {}, 'No mapped withdrawal closes ' + scope + ' to ' + c.name.toLowerCase() + '.')
     : el('li', { className: 'bad' }, plural(closing.length, 'withdrawal closes', 'withdrawals close') + ' land here to ' + c.name.toLowerCase() + '.'));
+  if (place.withdrawals.some(inDoubt)) lines.push(el('li', { className: 'bad' }, 'Land here is closed except to metals, and counted as open to ' + c.name.toLowerCase() + '. ' + c.metals_doubt));
   const ground = place.estate.under;
   if (ground && ground.split >= 1) lines.push(el('li', {}, Math.round(ground.split) + '% is private land over federal minerals: possible under special rules, not counted as likely open.'));
   if (ground && ground.unshown >= 5) lines.push(el('li', { className: 'bad' }, Math.round(ground.unshown) + '% is federal land where the map shows no federal minerals open to claims. This does not change the availability score: check the Master Title Plat.'));
@@ -502,7 +508,7 @@ function drawReport(place) {
       place.withdrawals.map((w) => row(
         el('td', {}, w.case_name || '(no name)', el('br'), el('span', { className: 'note' }, w.case_number)),
         el('td', {}, w.type_name || w.product_name || w.product_code || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
-        el('td', { className: closesFor(w) ? 'bad' : null }, effectText(w), el('br'),
+        el('td', { className: closesFor(w) || inDoubt(w) ? 'bad' : null }, effectText(w), el('br'),
           el('span', { className: 'note' }, basisText(w)),
           w.reviewed ? null : tag('draft rule', 'The rule behind this has not been reviewed by the geologist yet.')),
         num(section ? share(w.share) : ''))))));

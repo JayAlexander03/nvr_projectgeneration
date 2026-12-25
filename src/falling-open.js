@@ -203,7 +203,8 @@ async function readFallingTownship(db, plssId, query) {
   const scores = f.commodity === null ? null : (
     await db.query(
       `SELECT c.name, round(${PROSPECTIVITY})::int AS prospectivity, coalesce(m.points, 0) AS points,
-              round(CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END)::int AS availability
+              round(CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END)::int AS availability,
+              c.metals_doubt AS "metalsDoubt", CASE WHEN c.metals_doubt IS NOT NULL THEN round(l.avail_metal - l.avail_nonmetal)::int END AS "metalsOnly"
          FROM app.commodity c ${scoreJoins('township', '$2')}
          LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = $2 WHERE c.code = $1`,
       [f.commodity, plssId]

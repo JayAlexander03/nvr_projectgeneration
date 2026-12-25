@@ -366,6 +366,9 @@ test('Falling open ranks townships by prospectivity, or by number of claims', as
   assert.deepEqual(await top('rank=claims'), [[T, 2, null], [other, 1, null]]);
   assert.equal((await send('/api/falling-open?rank=lead')).status, 400);
   const township = (await send('/api/falling-open/township/' + T + '?rank=ag')).data;
-  assert.deepEqual(township.scores, { name: 'Silver', prospectivity: 30, points: 1, availability: 1 });
+  assert.deepEqual(township.scores, { name: 'Silver', prospectivity: 30, points: 1, availability: 1, metalsDoubt: null, metalsOnly: null });
+  const fluorite = (await send('/api/falling-open/township/' + T + '?rank=f')).data.scores;
+  const land = (await rows("SELECT avail_metal AS metal, avail_nonmetal AS nonmetal FROM app.cell_land WHERE grid_level = 'township' AND cell_id = $1", [T]))[0];
+  assert.deepEqual([fluorite.availability, fluorite.metalsOnly, /nonmetallic/.test(fluorite.metalsDoubt)], [Math.round(land.metal), Math.round(land.metal - land.nonmetal), true]);
   assert.equal((await send('/api/falling-open/township/' + T + '?rank=claims')).data.scores, null);
 });

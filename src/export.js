@@ -4,7 +4,7 @@
 
 const zlib = require('node:zlib');
 const { readFacts, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
-const { PROSPECT, mean, availOf, stateOf } = require('./candidates');
+const { PROSPECT, mean, availOf, stateOf, inDoubt } = require('./candidates');
 const { scoredAt } = require('./scores');
 
 const NOTICE = 'Likely open, never confirmed. Check the Master Title Plat and the ground before staking.';
@@ -22,7 +22,7 @@ async function readForExport(db, id) {
   const prospectivity = (await scoredAt(db)).prospectivity === null ? 'NULL' : PROSPECT('d.id', 'd.commodity_code');
   const c = (
     await db.query(
-      `SELECT d.id, d.name, d.status, k.name AS commodity, k.is_metal, d.acres::float8 AS acres, ${prospectivity} AS prospectivity, d.outlined_at,
+      `SELECT d.id, d.name, d.status, k.name AS commodity, k.is_metal, k.metals_doubt, d.acres::float8 AS acres, ${prospectivity} AS prospectivity, d.outlined_at,
               ST_AsGeoJSON(ST_ForcePolygonCCW(d.geom), 15)::jsonb AS shape
          FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code WHERE d.id = $1`,
       [id]
@@ -47,6 +47,7 @@ async function readForExport(db, id) {
   c.availability = 100 * mean(c.cells, (x) => availOf(x.facts, c));
   c.hasPrivate = c.cells.some((x) => x.facts.private >= 0.01);
   c.inStudyArea = c.cells.some((x) => x.facts.study >= 0.01);
+  c.metalsOnly = c.cells.some((x) => inDoubt(x.facts, c));
   // Not mapped, unless every cell lies in a state with a map of the minerals: then yes or no.
   const minerals = (yes) => (c.cells.some(yes) ? 'yes' : c.cells.some((x) => x.facts.split === null) ? 'not mapped' : 'no');
   c.split = minerals((x) => x.facts.split >= 0.01);
@@ -61,7 +62,7 @@ const facts = (c) => ({
   name: c.name, commodity: c.commodity, status: c.status, acres: Math.round(c.acres * 100) / 100, cells: c.cells.length,
   prospectivity: round(c.prospectivity), availability: round(c.availability), outlined: c.outlined, checked: c.checked,
   conflicts: c.conflicts, private_land: c.hasPrivate ? 'yes' : 'no', study_area: c.inStudyArea ? 'yes' : 'no',
-  private_over_federal_minerals: c.split, federal_land_minerals_not_shown: c.unshown,
+  private_over_federal_minerals: c.split, federal_land_minerals_not_shown: c.unshown, closed_except_to_metals: c.metalsOnly ? 'yes' : 'no',
 });
 
 // --------------------------------------------------------------- GeoJSON
@@ -94,7 +95,7 @@ function kml(c) {
     '<Style id="cell"><LineStyle><color>ffffffff</color><width>1</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>' +
     '<Placemark><name>' + xml(c.name) + '</name><description>' + xml(c.commodity + ', ' + f.acres + ' acres. ' + (c.conflicts > 0 ? c.conflicts + ' of its cells now overlap a claim or closed ground. ' : '') +
       (c.hasPrivate ? 'Holds private land: possible, not recommended. ' : '') + (c.split === 'yes' ? 'Holds private land over federal minerals: special rules apply. ' : '') + (c.unshown === 'yes' ? 'Federal minerals open to claims are not shown under all of its federal land. ' : '') +
-      (c.inStudyArea ? 'In a Wilderness Study Area: stricter surface rules. ' : '') + NOTICE) +
+      (c.metalsOnly ? 'Holds ground closed except to metals. ' + c.metals_doubt + ' ' : '') + (c.inStudyArea ? 'In a Wilderness Study Area: stricter surface rules. ' : '') + NOTICE) +
     '</description><styleUrl>#outline</styleUrl>' + data(f) + polygons(c.shape) + '</Placemark>' +
     '<Folder><name>Quarter-quarter sections</name>' + c.cells.map((x) => '<Placemark><name>' + xml(x.label) + '</name><styleUrl>#cell</styleUrl>' +
       data({ section: x.section, acres: x.acres, approximate: x.approximate ? 'yes' : 'no', conflict: x.conflict }) + polygons(x.shape) + '</Placemark>').join('') +
@@ -198,8 +199,8 @@ function shapefile(c) {
   const base = fileName(c);
   return zip([
     ...layer(base + '_outline', [c.shape],
-      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['PROSPECT', 'N', 4], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['NOTICE', 'C', 120]],
-      [[f.name, f.commodity, f.status, f.acres, f.cells, f.prospectivity, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.outlined, f.checked, NOTICE]]),
+      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['PROSPECT', 'N', 4], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['NOTICE', 'C', 120]],
+      [[f.name, f.commodity, f.status, f.acres, f.cells, f.prospectivity, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.outlined, f.checked, NOTICE]]),
     ...layer(base + '_cells', c.cells.map((x) => x.shape),
       [['CELL', 'C', 40], ['SECTION', 'C', 40], ['LABEL', 'C', 40], ['ACRES', 'N', 10, 2], ['APPROX', 'C', 3], ['CONFLICT', 'C', 10]],
       c.cells.map((x) => [x.id, x.section, x.label, x.acres, x.approximate ? 'yes' : 'no', x.conflict])),

@@ -41,7 +41,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes on the data of 24 December; run it again after the weekly sync due 31 December. See section 10, Phase 2 |
 | Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The owner confirmed the sample sections and the district list. See section 10, Phase 3 |
 | Phase 4, candidates | Built on 25 December 2026: 40-acre cells copied one township at a time, outlining in the Explorer, the Candidates page, export as KML, GeoJSON and Shapefile, a check of every candidate after each sync with an alert, and links from Falling open (migration 025, step `candidates`). The acceptance check passes. See section 10, Phase 4 |
-| Phase 5, more evidence | Built, loaded and reviewed on 25 December 2026: Forest Service withdrawals, mine records of ten more sources, mineral ownership, geochemistry (migrations 026 to 030). Two review sheets wait for the geologist. See section 10, Phase 5 |
+| Phase 5, more evidence | Built, loaded and reviewed on 25 December 2026: Forest Service withdrawals, mine records of ten more sources, mineral ownership, geochemistry (migrations 026 to 030). The Forest Service rules were answered on 26 December (migration 031); the sheet on mineral codes still waits for the geologist. See section 10, Phase 5 |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
 | Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
 
@@ -88,7 +88,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `public/outline.js` | The outline mode of the Explorer |
 | `src/export.js` | A candidate as KML, GeoJSON or zipped Shapefile, written by hand, no library |
 | `src/sync/candidates.js` | Step `candidates`: judges every saved candidate again, marks cells in conflict and raises the alert |
-| `db/migrations/026_usfs_withdrawals.sql` to `029_geochemistry.sql`, `030_phase5_review.sql` | Phase 5: the withdrawal kinds and their draft rules, the sources beside MRDS, mineral ownership, samples and township figures; 030 holds what the review changed |
+| `db/migrations/026_usfs_withdrawals.sql` to `029_geochemistry.sql`, `030_phase5_review.sql`, `031_forest_service_answers.sql` | Phase 5: the withdrawal kinds and their draft rules, the sources beside MRDS, mineral ownership, samples and township figures; 030 holds what the review changed, 031 the geologist's answers on the Forest Service rules |
 | `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
 | `src/sync/mines.js` | Steps `mines-*`: records of rare earths and fluorite from the USGS and nine states, and `markMineRepeats`, so that a mine counts once |
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
@@ -102,7 +102,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 250 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 251 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -184,7 +184,7 @@ claimant names, so it belongs with Phase 2.
 | --- | --- |
 | Where the app stops | At a saved candidate |
 | Geography | AZ, CA, CO, ID, MT, NV, NM, OR, UT, WA, WY |
-| Commodities at launch | Gold, silver, copper, rare earth elements, fluorite |
+| Commodities at launch | Gold, silver, copper, rare earth elements, fluorite. More will follow, chosen by price, market and the government's critical minerals (owner, 26 December 2026) |
 | Sync | Weekly; runs at app start when the last sync is more than 7 days old; every sync keeps dated history |
 | Scores | Two separate scores per grid cell and commodity: prospectivity and availability |
 | Prospectivity (v1) | 60% MRDS points matching the commodity (commod1 to commod3), 40% recent staking within 5 km. Weights are editable |
@@ -204,7 +204,7 @@ claimant names, so it belongs with Phase 2.
 | Excluded land | Designated wilderness, national monuments, national conservation areas and similar units, Areas of Critical Environmental Concern, other designations that bar mining, withdrawals, undetermined surface manager, every other surface manager |
 | Withdrawals | Closed by a rule table of withdrawal type and status (`land.withdrawal_rule`), drafted by the app and reviewed by the geologist before Phase 1 ends; pending applications count as closed |
 | Status Records | Do not close land |
-| Closed except to metals | Open for gold, silver and copper; closed for fluorite and rare earths (`app.commodity.is_metal`) |
+| Closed except to metals | Open for all five commodities (`app.commodity.is_metal`). For rare earths and fluorite always with a warning (`metals_doubt`), since the government's own meaning of "metalliferous" probably leaves fluorite out and is unsettled for rare earths (owner, 26 December 2026; closed to both before) |
 | Mineral estate | In the app since Phase 5 (owner, 25 December 2026). Federal minerals under private surface become their own category, pickable with a warning, never likely open. Federal surface without claimable federal minerals is flagged and stays open |
 | Grid by zoom | Township, then section, then quarter-quarter. Townships and sections are scored during sync; quarter-quarters on demand |
 | Candidate unit | Quarter-quarter section (40 acres), shown only when outlining candidates |
@@ -449,7 +449,7 @@ program on the owner's PC uses 3000.
 - **105 cases that close land have no shape**, one of them closed except to metals. No map or overlap test can see them, so their ground looks open, as with claims without a shape. The Data health page still says 100: it shows the message of the last withdrawals sync, and migrations 008 and 010 changed the rules after it.
 - **Status Records carry no name, date, acreage or segregation**, only a type and land description. BLM says its old Status module held mainly pre-1984 withdrawals. Whether they are still in force is not established. The geologist decided on 24 December 2026 that they do not close land (section 5).
 - For authorized cases `SEG_MIN` is mostly filled (885 of 6,908 empty), so the case's own field can decide and the rule for its type covers the rest.
-- `CLSD-EXCP METALIFRUS MNG` (648 authorized, mostly public water reserves) means closed except to metals: open for gold, silver and copper, closed for fluorite and rare earths.
+- `CLSD-EXCP METALIFRUS MNG` (648 authorized, mostly public water reserves) means closed except to metals (section 5).
 - Power site withdrawals were opened to mining claims by the Mining Claims Rights Restoration Act of 1955 (43 CFR 3730), unless another withdrawal applies.
 
 ### Land layers, 24 December 2026
@@ -601,7 +601,7 @@ Step 3 of Phase 2, built, reviewed by three independent readers and checked in t
 - Tiles are kept in memory, up to 96 MB, and dropped once a later sync has finished. At most four are built at a time, on their own database connections, so a map full of tiles cannot hold up the pages.
 - Surface and designations are stored cut into pieces, so they are drawn without outlines: an outline would show every cut.
 - Only withdrawals that close land, or are undecided, are in the tiles. The 40,934 that do not close land (mostly Status Records) are counted in the section report and the first 30 listed.
-- "Closed except to metals" withdrawals follow the commodity picked: drawn faint for gold, silver and copper, full for rare earths and fluorite.
+- "Closed except to metals" withdrawals follow the commodity picked: drawn faint for gold, silver and copper, stronger for rare earths and fluorite, where it is not certain.
 - The section report lists surface managers, designations, withdrawals and claims with the share of the section each covers. It leaves out a manager or designation covering under 0.1% (a neighbour that only shares a boundary), and a withdrawal or claim overlapping by under 25 square metres. Where no section is loaded it reports on the point clicked.
 - Labels use the browser's own fonts: MapLibre 6 draws text without a font server when the style names none. A township or section label repeats once per tile it crosses.
 - MapLibre 6 ships as ES modules only, with its worker in a second file beside it; both are served from `node_modules/maplibre-gl/dist` under `/vendor/maplibre-gl`.
@@ -674,7 +674,7 @@ The sources, corrected figures and the owner's decisions are in
 
 All four parts are loaded into the real database (migrations 026 to 030), reviewed independently, and corrected.
 
-- **Forest Service withdrawals** (step `usfs-withdrawals`): 2,968 records in the covered states beside BLM's: 2,531 close land, 118 close all but metals, 319 stay open. Every kind has a draft rule for the geologist: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md). Power sites stay open, but licensed or unclear power projects close (248 records, about 189,400 acres). Only 68 records are in California, so its forest ground can still look open wrongly. Hub gives a dated copy; ids change between copies and are followed by name and acreage. A decision on a single withdrawal (`land.withdrawal_case_rule`) that cannot be followed raises a warning.
+- **Forest Service withdrawals** (step `usfs-withdrawals`): 2,968 records in the covered states beside BLM's: 2,531 close land, 118 close all but metals, 319 stay open. These are the draft's figures; the geologist's answers followed on 26 December (below, and in [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md)). Power sites stay open, but licensed or unclear power projects close (248 records, about 189,400 acres). Only 68 records are in California, so its forest ground can still look open wrongly. Hub gives a dated copy; ids change between copies and are followed by name and acreage. A decision on a single withdrawal (`land.withdrawal_case_rule`) that cannot be followed raises a warning.
 - **Effect on availability**: metals 217.60 to 216.56 million acres, non-metals 217.13 to 214.57. No section went up.
 - **Mine records** (steps `mines-usmin` and one per state): 1,420 records of rare earths and fluorite from ten sources in `geo.mrds`, 852 of them repeats of a mine already recorded. Gold, silver and copper stay on MRDS. Sections with a record nearby: rare earths 20,556, fluorite 29,293 (30,559 before, as fluorine in phosphate rock no longer counts). Idaho's own placers, phosphate fluorine and Wyoming's trace code are shown as "not counted".
 - **When two records are one mine** (`markMineRepeats`): the same name within 500 m; the same commodity in two sources within 500 m, unless the state lists the mine itself beside it; the same full name and commodity in two sources within 1,500 m (`mines_same_name_m`).
@@ -685,10 +685,41 @@ All four parts are loaded into the real database (migrations 026 to 030), review
 - **Checks.** 20 of 20 sample sections agree. 23 of 25 known districts reach 60 (22 before): Bear Lodge went from 19 to 60; Cortez has 56 and Northgate 58. The ownership shares of 40 sections agree with random points within 2 percentage points. Reports take about 0.3 seconds.
 - **Time and size.** All steps take about 17 minutes. The samples are read again only when the USGS changes them. The database is 4.4 GB, a backup 1.08 GB.
 
+### Forest Service rules answered, 26 December 2026
+
+Migration 031. The decisions, and what the government means by "metals", are in
+[docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
+
+- Stock driveways and the 1947 oil and gas leasing withdrawal in Wyoming are open. Everything else stays as drafted.
+- Ground closed except to metals counts as open to rare earths and fluorite. The warning is on the map, the section report, the outline, the Candidates page, the exports, Falling open and Commodities.
+- Effect: 8,060 more acres open to metals (216.556 to 216.564 million). For rare earths and fluorite the figure is now the same, 216.56 million acres in place of 214.57; the difference, 1.98 million acres, carries the warning.
+- Checks after rescoring: 20 of 20 sample sections agree, 23 of 25 known districts reach 60, 251 tests pass.
+
+### The owner's vision for the map and commodities, 26 December 2026
+
+In the owner's words, shortened: open the map, pick a commodity, and see the townships, sections or
+quarter-quarter sections (by zoom) where claims could be staked because the geological
+probability of finding it is high. More commodities will be added, by price, market and the
+government's list of critical minerals. The Commodities page becomes the tracker of prices and
+the place to add and remove the commodities followed.
+
+What the build lacks for this, measured the same day:
+
+- Prospectivity and availability are two separate colours of the grid; no view joins them. Sections with a mineral score of 60 or more that are also at least half likely open: gold 26,121, silver 19,589, copper 17,668, fluorite 2,267, rare earths 1,924.
+- The score mixes in recent staking of any commodity (40%). Sections that reach 40 with no mineral record of the commodity nearby: rare earths 2,859, fluorite 2,767, copper 1,138, gold 868, silver 843.
+- 40-acre cells exist only where a township was outlined (14 so far), and carry the score of their section.
+- Commodities cannot be added or removed in the app. MRDS holds the names of most others already (lead 19,490 records, uranium 12,584, zinc 12,045, tungsten 4,885, antimony 1,961). Fixed in code: the elements read from the USGS samples (`src/sync/geochem.js`) and some texts of the Explorer. The newer state mine lists were read for rare earths and fluorite only.
+- No prices. Candidate sources: the yearly prices of the USGS Mineral Commodity Summaries (data release marked CC0), and the World Bank's monthly price file, whose licence is not confirmed.
+
+Nothing of this is built. It needs the owner's approval of a proposal first.
+
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
-- [ ] The geologist's review of the Forest Service withdrawal rules, 7 questions: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
+- [x] The geologist answered the 7 questions on the Forest Service withdrawal rules: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
+- [ ] Ask a BLM state office in writing whether rare earths count as metalliferous on ground closed except to metals. The app counts such ground as open, with a warning.
+- [ ] The owner's approval of a proposal for the vision of the map and the Commodities page (section 10, last part).
+- [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md).
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.
 - [ ] Owner decisions on defaults of Phase 5: Wyoming's trace code `T` (6 records, not counted) and rare earths in phosphate rock (30 records, counted).

@@ -76,7 +76,7 @@ async function readCellScores(db, level, id) {
 async function readCommodities(db) {
   const commodities = (
     await db.query(
-      `SELECT c.code, c.name, c.is_metal AS "isMetal", c.is_critical AS "isCritical", c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
+      `SELECT c.code, c.name, c.is_metal AS "isMetal", c.metals_doubt AS "metalsDoubt", c.is_critical AS "isCritical", c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
               c.mrds_aliases AS aliases, c.mrds_full AS "mrdsFull",
               coalesce(r.records, 0) AS records
          FROM app.commodity c LEFT JOIN (

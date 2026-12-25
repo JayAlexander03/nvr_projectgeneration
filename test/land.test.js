@@ -228,7 +228,9 @@ test('withdrawals: the drafted rules follow the agreed decisions', async () => {
     const number = c[4]?.CSE_NR ?? 'c' + String(i).padStart(2, '0');
     assert.equal(got.get(number), c[3], c.slice(0, 4).join(' | '));
   });
-  assert.deepEqual((await rows('SELECT code FROM app.commodity WHERE is_metal ORDER BY code')).map((r) => r.code), ['ag', 'au', 'cu']);
+  // Rare earths and fluorite count as metals there, each with a warning.
+  assert.deepEqual((await rows('SELECT code, is_metal, metals_doubt IS NOT NULL AS doubt FROM app.commodity ORDER BY code')).map((r) => [r.code, r.is_metal, r.doubt]),
+    [['ag', true, false], ['au', true, false], ['cu', true, false], ['f', true, true], ['ree', true, true]]);
 });
 
 test('withdrawals: a closing case without a shape is a warning by itself', async () => {

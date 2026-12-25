@@ -245,7 +245,8 @@ test('finds claims by serial number or the start of a name, and says where they 
 
 test('tells the page what the map can show', async () => {
   const setup = await readSetup(pool);
-  assert.deepEqual(setup.commodities.map((c) => [c.code, c.is_metal]), [['au', true], ['ag', true], ['cu', true], ['ree', false], ['f', false]]);
+  assert.deepEqual(setup.commodities.map((c) => [c.code, c.is_metal, Boolean(c.metals_doubt)]),
+    [['au', true, false], ['ag', true, false], ['cu', true, false], ['ree', true, true], ['f', true, true]]);
   assert.deepEqual(setup.extent, [-120, 35, -114, 42]);
   assert.deepEqual({ ...setup.claims, asOf: null }, { open: 5, no_shape: 2, placed: 1, asOf: null });
   assert.equal(setup.withdrawalsWithoutShape, 1);

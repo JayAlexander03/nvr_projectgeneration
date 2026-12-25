@@ -1,7 +1,9 @@
 # Forest Service withdrawal rules
 
-Drafted on 25 December 2026. Nothing here is reviewed yet: every rule is stored
-with `reviewed = false` in `land.withdrawal_rule`, agency `USFS`. A decision on
+Drafted on 25 December 2026; the geologist answered the seven questions on
+26 December ([decisions](#decisions-26-december-2026), migration 031). The tables
+below show the draft as it was asked about. Rules live in `land.withdrawal_rule`,
+agency `USFS`; those not asked about still have `reviewed = false`. A decision on
 one single withdrawal goes in `land.withdrawal_case_rule`.
 
 Source: the Forest Service layer EDW_Withdrawal_01, copy of 25 December 2026.
@@ -78,7 +80,7 @@ Rated as if still in force. An extension is not always recorded, and ground open
 again only when an order opens it. Today this touches three small research areas
 in Arizona marked "expired" (1,300 acres, closed). No recorded end date has passed.
 
-## Questions for the geologist
+## Questions for the geologist (answered below)
 
 1. **Power projects (189,400 acres in the covered states).** The 1955 Act left
    out projects under licence or preliminary permit, and the BLM rules close them,
@@ -103,3 +105,47 @@ in Arizona marked "expired" (1,300 acres, closed). No recorded end date has pass
 
 California has only 68 withdrawals here, so its forest ground can still look more
 open than it is. Boundaries can be approximate: Thompson Divide CO says so itself.
+
+## Decisions, 26 December 2026
+
+| Question | Decision |
+| --- | --- |
+| 1. Power projects | Keep closed |
+| 2. Oil and gas leasing withdrawal of 1947, Wyoming | Open to all. Decided for this one withdrawal; the small petroleum classification of 1916 (1,900 acres, Wyoming) stays closed except to metals |
+| 3. Phosphate | Closed except to metals, as drafted |
+| 4. Geological Survey orders without a mineral | Closed except to metals, as drafted. That they are coal or phosphate orders is still an assumption |
+| 5. Stock driveways | Open, the same as for BLM |
+| 5. Public water reserves | Keep closed, although the BLM rule leaves them open to metals |
+| 6. Sodium classification No. 18, Geothermal Baca No. 1 | Keep closed |
+| 7. Areas marked "expired" | Keep closed |
+| Rare earths and fluorite on ground closed except to metals, BLM's and the Forest Service's | Counted as open, always with a warning. This replaces the decision of 24 December |
+
+## What "metals" means in these withdrawals
+
+The geologist asked whether the government defines it, thinking of metals as
+everything claimed under the mining law, rare earths and fluorite included. It does,
+and its meaning is narrower. The app follows the geologist's decision and says so
+wherever such ground is shown. This is research, not legal advice.
+
+- **The test.** A deposit is "metalliferous" if it is worked essentially to produce a
+  metal that is used as metal. If its metals are used mainly as compounds, it is not.
+  [Consolidated Ores Mines Co., 46 L.D. 468 (1918)](https://www.doi.gov/sites/default/files/uploads/doi_decisions_046.pdf),
+  called the controlling standard in
+  [Hoover and Whalley, 99 IBLA 291 (1987)](https://www.oha.doi.gov/IBLA/Ibladecisions/099IBLA/099IBLA291.pdf).
+- **Locatable is wider.** Until 1912 such land stayed open to all minerals but coal, oil,
+  gas and phosphates. Congress then
+  [changed that to "metalliferous minerals"](https://www.law.cornell.edu/uscode/text/43/142).
+  Claims for clay and pumice on such land have failed.
+- **Fluorite** very probably does not count: [BLM lists fluorspar as nonmetallic](https://www.blm.gov/programs/energy-and-minerals/mining-and-minerals/about).
+  No decision naming it was found.
+- **Rare earths** are not settled. No ruling was found. Against: the main use in the
+  United States is catalysts, which are compounds. For: the main use worldwide is
+  magnets, and uranium ore changed sides in 1954 once uranium was used as metal.
+- **Phosphate reserves**: [Public Land Order 7465 (2000)](https://www.govinfo.gov/content/pkg/FR-2000-10-16/html/00-26427.htm)
+  says seven of them in Montana had stayed open to metals.
+- **Limit.** All this holds for withdrawals made under the Pickett Act of 1910. The
+  authority named in each order was not checked.
+
+A written answer from a BLM state office on rare earths would settle it. To close
+such ground to a commodity again, set `is_metal` to false and `metals_doubt` to
+null for it in `app.commodity`; nothing needs scoring again.

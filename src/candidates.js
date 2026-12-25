@@ -46,12 +46,14 @@ function outlineOf(body) {
 }
 
 async function commodityOf(db, code) {
-  const c = typeof code === 'string' ? (await db.query('SELECT code, name, is_metal FROM app.commodity WHERE code = $1', [code])).rows[0] : null;
+  const c = typeof code === 'string' ? (await db.query('SELECT code, name, is_metal, metals_doubt FROM app.commodity WHERE code = $1', [code])).rows[0] : null;
   if (!c) throw refuse(400, 'Choose a commodity.');
   return c;
 }
 
 const stateOf = (facts, commodity) => (commodity.is_metal ? facts.metal : facts.nonMetal);
+// Ground that is open to the commodity only if it counts as a metal, which is not certain.
+const inDoubt = (facts, commodity) => commodity.metals_doubt !== null && facts.metals_only >= 0.01;
 const availOf = (facts, commodity) => (commodity.is_metal ? facts.avail_metal : facts.avail_nonmetal);
 
 // The cells asked for, judged for the commodity; refused when any cannot be picked.
@@ -88,9 +90,9 @@ async function writeOutline(db, id, cells, commodity) {
 // What the last check found about the land: `cells` carry their facts.
 async function refreshLand(db, id, cells, commodity) {
   await db.query(
-    'UPDATE app.candidate SET availability_now = $2, in_study_area = $3, has_private = $4, has_split = $5, has_unshown = $6, checked_at = now() WHERE id = $1',
+    'UPDATE app.candidate SET availability_now = $2, in_study_area = $3, has_private = $4, has_split = $5, has_unshown = $6, has_metals_only = $7, checked_at = now() WHERE id = $1',
     [id, 100 * mean(cells, (c) => availOf(c.facts, commodity)), cells.some((c) => c.facts.study >= 0.01), cells.some((c) => c.facts.private >= 0.01),
-      cells.some((c) => c.facts.split >= 0.01), cells.some((c) => c.facts.unshown >= UNSHOWN_FROM)]
+      cells.some((c) => c.facts.split >= 0.01), cells.some((c) => c.facts.unshown >= UNSHOWN_FROM), cells.some((c) => inDoubt(c.facts, commodity))]
   );
 }
 
@@ -102,10 +104,10 @@ const CONFLICTS = (id) => `
   (SELECT count(*) FROM app.candidate_cell x WHERE x.candidate_id = ${id} AND x.conflict = 'closed')::int AS closed`;
 
 const COLUMNS = `
-  d.id, d.name, d.status, d.status_since AS "statusSince", d.commodity_code AS commodity, k.name AS "commodityName", k.is_metal AS "isMetal",
+  d.id, d.name, d.status, d.status_since AS "statusSince", d.commodity_code AS commodity, k.name AS "commodityName", k.is_metal AS "isMetal", k.metals_doubt AS "metalsDoubt",
   d.acres::float8 AS acres, d.created_at AS created, d.updated_at AS updated, d.outlined_at AS outlined, d.checked_at AS checked,
   d.prospectivity::float8 AS "prospectivitySaved", d.availability::float8 AS "availabilitySaved", d.availability_now::float8 AS availability,
-  d.in_study_area AS "inStudyArea", d.has_private AS "hasPrivate", d.has_split AS "hasSplit", d.has_unshown AS "hasUnshown", ${CONFLICTS('d.id')},
+  d.in_study_area AS "inStudyArea", d.has_private AS "hasPrivate", d.has_split AS "hasSplit", d.has_unshown AS "hasUnshown", d.has_metals_only AS "hasMetalsOnly", ${CONFLICTS('d.id')},
   (SELECT count(*) FROM app.candidate_comment m WHERE m.candidate_id = d.id)::int AS comments,
   round(ST_X(ST_PointOnSurface(d.geom))::numeric, 5)::float8 AS lon, round(ST_Y(ST_PointOnSurface(d.geom))::numeric, 5)::float8 AS lat,
   (SELECT jsonb_agg(p ORDER BY p->>'township', p->>'plss') FROM (
@@ -177,7 +179,7 @@ async function read(db, id) {
   // Worked out now, so that it is right even when the check after a sync did not run.
   const facts = await readFacts(db, cells.map((c) => c.id));
   const judgedCells = cells.map((c) => ({ ...c, facts: facts.get(c.id) }));
-  const land = Object.fromEntries(['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study', 'split', 'unshown'].map((key) => [key, mean(judgedCells, (c) => c.facts[key])]));
+  const land = Object.fromEntries(['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study', 'split', 'unshown', 'metals_only'].map((key) => [key, mean(judgedCells, (c) => c.facts[key])]));
   // The share in states without a map of the minerals. There `split` and `unshown` are not known, which is not zero.
   land.mineralsUnmapped = mean(judgedCells, (c) => (c.facts.split === null ? 1 : 0));
 
@@ -320,4 +322,4 @@ function createCandidates(pool) {
   return { list: () => list(pool), shapes: () => shapes(pool), read: (id) => read(pool, known(id)), create, save, remove, comment };
 }
 
-module.exports = { createCandidates, EDIT_LOCK, PROSPECT, mean, availOf, CLAIMS_ON, HOLDER, HOLDER_NAME, refreshLand, stateOf };
+module.exports = { createCandidates, EDIT_LOCK, PROSPECT, mean, availOf, CLAIMS_ON, HOLDER, HOLDER_NAME, refreshLand, stateOf, inDoubt };

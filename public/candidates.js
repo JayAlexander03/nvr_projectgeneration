@@ -70,6 +70,7 @@ const tags = (c) => [
   c.hasPrivate ? el('span', { className: 'tag' }, 'has private land') : null,
   c.hasSplit ? el('span', { className: 'tag' }, 'federal minerals under private land') : null,
   c.hasUnshown ? el('span', { className: 'tag' }, 'federal minerals not shown') : null,
+  c.hasMetalsOnly ? el('span', { className: 'tag alarm', title: c.metalsDoubt }, 'closed except to metals') : null,
 ];
 
 // ------------------------------------------------------------------ list
@@ -244,9 +245,10 @@ function drawFacts(c) {
       unmapped > 0 ? row('Not mapped', 'BLM publishes no usable map for the state this part lies in.', num(percent(unmapped))) : null,
     ].filter(Boolean))
     : note('Mineral ownership: the map shows federal hardrock minerals under all of its federal land, and no federal hardrock minerals under private land. It can still show other kinds or undetermined ones there: click the ground in the Explorer.'));
-  const effect = (w) => (w.effect === 'closes' ? 'Closed' : w.effect === 'closes_nonmetallic' ? (c.isMetal ? 'Open to ' : 'Closed to ') + c.commodityName.toLowerCase() + ' (closed except to metals)' : 'Not decided: counts as closed');
+  const effect = (w) => (w.effect === 'closes' ? 'Closed' : w.effect === 'closes_nonmetallic' ? (c.metalsDoubt ? 'Counted as open, not certain, to ' : c.isMetal ? 'Open to ' : 'Closed to ') + c.commodityName.toLowerCase() + ' (closed except to metals)' : 'Not decided: counts as closed');
   body.push(c.withdrawals.length === 0 ? note('No mapped withdrawal closes any of it.')
     : table(['Withdrawal', 'Effect', { text: 'Share', n: true }], c.withdrawals.slice(0, 20).map((w) => row((w.case_name || w.type_name || w.product_name || '(no name)') + ', ' + w.case_number, effect(w), num(percent(w.share))))));
+  if (c.metalsDoubt && c.land.metals_only >= 0.001) body.push(note(percent(c.land.metals_only) + ' of it is closed except to metals and counted as open to ' + c.commodityName.toLowerCase() + '. ' + c.metalsDoubt));
 
   body.push(el('h3', {}, 'Open claims on the outline'), c.claimsOn.length === 0 ? note('None, as BLM maps them.')
     : table(['Claim', 'Serial number', 'Holder', 'Entered by BLM'], c.claimsOn.map((k) => row(k.name || '(no name)', k.serial, el('td', {}, k.holder || 'Not known', inferred(k.inferred)), el('td', { className: 'when' }, day(k.entered))))),

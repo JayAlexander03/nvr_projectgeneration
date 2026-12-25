@@ -230,12 +230,18 @@ test('good copy: kinds, effects, states and dates are stored', async () => {
     ['USFS CLOSED BY ITS ORDER', 'Withdrawn from appropriation under the mining laws.', 100]);
 });
 
-test('every kind has a draft rule, and expired ones keep the effect of their kind', async () => {
+test('every kind has a rule, and expired ones keep the effect of their kind', async () => {
   const code = require('node:fs').readFileSync(require.resolve('../src/sync/usfs-withdrawals'), 'utf8');
   const kinds = [...new Set([...code.matchAll(/'(USFS [A-Z ]+)'/g)].map((m) => m[1]))].sort();
   const rules = await rows("SELECT product_code, product_name, disposition, effect, reviewed, note FROM land.withdrawal_rule WHERE agency = 'USFS'");
   assert.deepEqual(rules.filter((r) => r.disposition === '*').map((r) => r.product_code).sort(), kinds);
-  assert.ok(rules.every((r) => r.effect && r.product_name && !r.reviewed));
+  assert.ok(rules.every((r) => r.effect && r.product_name));
+  const answered = (code) => rules.filter((r) => r.product_code === code).map((r) => [r.disposition, r.effect, r.reviewed]).sort();
+  assert.deepEqual(answered('USFS STOCK DRIVEWAY'), [['*', 'open', true], ['Expired', 'open', true]]);
+  assert.deepEqual(answered('USFS POWER PROJECT'), [['*', 'closes', true]]);
+  assert.deepEqual(answered('USFS WATER RESERVE'), [['*', 'closes', true]]);
+  assert.deepEqual(answered('USFS PHOSPHATE CLASSIFICATION'), [['*', 'closes_nonmetallic', true], ['Expired', 'closes_nonmetallic', true]]);
+  assert.deepEqual(answered('USFS COAL CLASSIFICATION')[0], ['*', 'closes_nonmetallic', false], 'not asked, so still a draft');
   for (const rule of rules.filter((r) => r.disposition === '*' && r.effect !== 'closes')) {
     assert.ok(rule.note);
     assert.equal(rules.find((r) => r.product_code === rule.product_code && r.disposition === 'Expired').effect, rule.effect);

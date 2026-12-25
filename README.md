@@ -14,7 +14,7 @@ Phases 1 to 5 are built; the state of each is in [HANDOFF.md](HANDOFF.md).
 
 | Done | Next |
 | --- | --- |
-| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; claims without a shape placed on sections; Explorer map; Data health page; claim monitoring; prospectivity; candidates; Forest Service withdrawals, more mine records, mineral ownership and geochemistry | The geologist's review of the withdrawal rules and of the mineral ownership codes |
+| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; claims without a shape placed on sections; Explorer map; Data health page; claim monitoring; prospectivity; candidates; Forest Service withdrawals, more mine records, mineral ownership and geochemistry | The geologist's review of the mineral ownership codes |
 
 ## Layout
 

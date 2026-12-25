@@ -56,7 +56,7 @@ parks, refuges, military, reclamation, Indian lands, wilderness and so on.
 | Nevada case NVNV105892456, 18,100 square kilometres, Interim | Keep open. BLM's status date for it is 24 September 2017 |
 | Small forest cases (232113 under 100 square kilometres) that say they are closed | Closed |
 | Areas of Critical Environmental Concern | Closed, all of them |
-| Rare earths under "closed except to metals" | Counted as non-metals, so closed |
+| Rare earths under "closed except to metals" | Counted as non-metals, so closed. Changed on 26 December 2026: open with a warning, and fluorite too ([why](usfs-withdrawal-rules-review.md#what-metals-means-in-these-withdrawals)) |
 
 Facts worth remembering when these come up again: about 23% of the land the first
 draft left open lies under a Status Record whose type would normally close it, and

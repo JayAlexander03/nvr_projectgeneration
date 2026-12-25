@@ -121,7 +121,7 @@ function card(c, place) {
       el('h2', {}, (place + 1) + '. ' + c.name, c.isCritical ? el('span', { className: 'tag', title: 'On the USGS list of critical minerals' }, 'critical mineral') : null),
       el('button', { type: 'button', className: 'quiet', disabled: place === 0, ariaLabel: 'Move ' + c.name + ' up', onclick: () => move(-1) }, 'Up'),
       el('button', { type: 'button', className: 'quiet', disabled: place === data.commodities.length - 1, ariaLabel: 'Move ' + c.name + ' down', onclick: () => move(1) }, 'Down')),
-    el('p', { className: 'note' }, count(c.records) + ' mineral records. ' + (c.isMetal
+    el('p', { className: 'note' }, count(c.records) + ' mineral records. ' + (c.metalsDoubt ? 'Land closed except to metals counts as open to it, with a warning. ' + c.metalsDoubt : c.isMetal
       ? 'A metal: land closed except to metals is open to it.' : 'Not a metal: land closed except to metals is closed to it.')),
     form);
 }

@@ -59,7 +59,7 @@ Township, section, and quarter-quarter section (40 acres). The map shows larger 
 A 0 to 100 score for a grid cell and commodity: mineral records (MRDS) matching the commodity (60%) plus claims BLM entered in the last 90 days, weighted by claimant size (40%), both in the cell or within 5 km of its edge. The weights are editable per commodity.
 
 **Availability**
-The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. It can differ between metals and non-metals.
+The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for rare earths and fluorite it carries a warning.
 
 **Candidate**
 A set of quarter-quarter sections saved by the geologist for one commodity. It cannot be saved over an active claim or closed ground.

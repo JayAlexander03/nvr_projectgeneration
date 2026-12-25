@@ -246,12 +246,35 @@ test('a candidate is saved, listed, read, changed and deleted', async () => {
   assert.equal((await rows('SELECT count(*)::int AS n FROM app.candidate_comment'))[0].n, 0);
 });
 
-test('a claimed or closed cell is never saved, whatever the page sends', async () => {
+test('ground closed except to metals is open to rare earths and fluorite, always with the warning', async () => {
+  const { cells } = (await open()).data.townships[0];
+  const share = (name) => cells.find((c) => c.id === cellId(name)).metalsOnly;
+  assert.ok(share('NWNE') > 0.99 && share('SWNE') === 0);
+  const read = async (made) => {
+    assert.equal(made.status, 201);
+    const c = (await send('/api/candidates/' + made.data.id)).data;
+    const p = (await fetch(base + '/api/candidates/' + made.data.id + '/export.geojson').then((r) => r.json())).features[0].properties;
+    const kml = await fetch(base + '/api/candidates/' + made.data.id + '/export.kml').then((r) => r.text());
+    assert.equal((await fetch(base + '/api/candidates/' + made.data.id + '/export.zip')).status, 200);
+    return [c.hasMetalsOnly, c.availability > 99, p.closed_except_to_metals, /Holds ground closed except to metals/.test(kml)];
+  };
+  for (const commodity of ['ree', 'f']) assert.deepEqual(await read(await save(['NWNE', 'SWNE'], { commodity, name: commodity })), [true, true, 'yes', true]);
+  assert.deepEqual(await read(await save(['NWNE'], { commodity: 'au' })), [false, true, 'no', false], 'no doubt for gold');
+  assert.deepEqual(await read(await save(['SWNE'], { commodity: 'f', name: 'elsewhere' })), [false, true, 'no', false]);
+  // The check after a sync keeps the mark right.
+  await db.query("UPDATE land.withdrawal SET effect = 'open'");
+  await syncCandidates(db);
+  assert.ok((await send('/api/candidates')).data.candidates.every((c) => !c.hasMetalsOnly));
+});
+
+test('a claimed or closed cell is never saved, whatever the page sends', async (t) => {
   await open();
   const refused = await save(['SWNE', 'SENE', 'SWSW', 'SESE']);
   assert.equal(refused.status, 409);
   assert.match(refused.data.error, /2 covered by an open claim and 1 closed to gold/);
   assert.deepEqual(refused.data.cells.map((c) => c.id + ' ' + c.state).sort(), [cellId('SENE') + ' claimed', cellId('SESE') + ' closed', cellId('SWSW') + ' claimed'].sort());
+  await db.query("UPDATE app.commodity SET is_metal = false WHERE code = 'f'");
+  t.after(() => db.query("UPDATE app.commodity SET is_metal = true WHERE code = 'f'"));
   assert.equal((await save(['NWNE'], { commodity: 'f' })).status, 409, 'closed except to metals');
   assert.equal((await rows('SELECT count(*)::int AS n FROM app.candidate'))[0].n, 0);
   const { id } = (await save(['NWNE'])).data;
