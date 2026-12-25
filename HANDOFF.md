@@ -40,7 +40,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
 | Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes on the data of 24 December; run it again after the weekly sync due 31 December. See section 10, Phase 2 |
 | Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The owner confirmed the sample sections and the district list. See section 10, Phase 3 |
-| Other pages | Candidates (Phase 4) not started |
+| Other pages | Candidates (Phase 4): surveyed and decided on 25 December 2026, not built. See section 10, Phase 4 |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
 | Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
 
@@ -181,7 +181,7 @@ claimant names, so it belongs with Phase 2.
 | Competitor staking | Raises prospectivity of neighbouring ground, weighted by claimant tier: large tracked company 3, other tracked company 2, untracked company 1, Private Individuals 0.5 |
 | Large company | Market capitalization above US$100 million |
 | Availability | Share of the cell that is open land and not covered by an active claim |
-| Active claims | Never available; candidates must not overlap them. A quarter-quarter touched by any active claim footprint counts as claimed |
+| Active claims | Never available; candidates must not overlap them. A quarter-quarter counts as claimed when an active claim footprint covers 0.1 acre of it or more; less is a hairline along a shared boundary (owner, 25 December 2026; before that, any touch) |
 | Base map | OpenStreetMap only. The owner decided on 25 December 2026 that "never query a government server at map time" covers background tiles too, so no USGS topographic tiles |
 | Map library | MapLibre GL JS as an npm dependency, served by the app from `node_modules`; nothing is fetched from a CDN |
 | Availability | Computed in Phase 3 with prospectivity, not in Phase 1 (owner, 25 December 2026) |
@@ -195,6 +195,9 @@ claimant names, so it belongs with Phase 2.
 | Mineral estate | **Left out.** Surface management only. State mineral-estate layers exist (WY, NM, UT, USFS) and are parked for a later phase |
 | Grid by zoom | Township, then section, then quarter-quarter. Townships and sections are scored during sync; quarter-quarters on demand |
 | Candidate unit | Quarter-quarter section (40 acres), shown only when outlining candidates |
+| Quarter-quarter source | BLM's own cells, copied one township at a time the first time the geologist outlines there, then kept in `land.quarter_quarter` (owner, 25 December 2026). This is the one exception to "never query a government server at map time" |
+| Candidate export | KML, GeoJSON and Shapefile of the outline. No printable report (owner, 25 December 2026) |
+| Later conflict | Each sync checks saved candidates again. A new claim or closure marks the candidate and its cells and raises an alert; the app never changes an outline by itself (owner, 25 December 2026) |
 | Unsurveyed townships | The app builds an approximate 40-acre grid, labelled approximate |
 | Candidate statuses | Candidate, Reviewing, then Project or Rejected; changed manually; comments on each candidate |
 | Claimant names | Company names shown; masked claimants shown as "Private Individuals" |
@@ -628,6 +631,16 @@ Settled since: the grid, surface management and wilderness were loaded by
 paging the services, so the bulk download addresses are no longer needed.
 Distinct claims per listing are counted at load. 2,483 open claims listed by
 the Oregon service lie in Washington.
+
+### Phase 4: survey, 25 December 2026
+
+Nothing is built yet. The owner's decisions are in section 3. Measured:
+
+- BLM's PLSS layer 3 holds 15,717,963 cells in the 11 states, so they are not loaded in bulk. One township (481 to 591 cells, about 0.25 MB) comes back in about half a second. `FRSTDIVID` equals our `section_id`; `QSEC` and `QQSEC` were empty in the sampled aliquot parts, so names have to come from other fields or from the cell's position.
+- Cutting a section into 16 from its four corners is good in regular sections (half of BLM's aliquot parts within 0.6 m) but not where there are lots: in 22 of 52 surveyed sample sections at least one cell overlapped BLM's by less than 95%. Cut cells are for ground where BLM has none, labelled approximate. 14 of 66 sample sections came back whole, not all of them unsurveyed.
+- BLM draws claims as whole aliquot parts: the median lode claim shape is 268 acres, though a lode claim cannot exceed about 20.7. A cell that counts as claimed may be partly free.
+- In 400 partly claimed sections cut into 6,400 cells, 44% are free if any touch counts, 59% if under 0.1 acre is ignored, 61% under 1 acre.
+- `app.candidate`, `app.candidate_cell` and `app.candidate_comment` exist and are empty.
 
 ## 11. Open items
 

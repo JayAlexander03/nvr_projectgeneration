@@ -13,6 +13,8 @@ agreed decision, the data audit, the current state and the next steps.
 - Do not scrape `reports.blm.gov`.
 - The app never queries a government server at map time; sync into PostGIS first.
   This covers background tiles too: OpenStreetMap is the only background.
+  One exception (owner, 25 December 2026): the 40-acre cells of a township are copied
+  from BLM the first time the geologist outlines there, then kept.
 - `legacy/v0.2` is reference only. Do not reuse its data access code.
 
 ## Commands
