@@ -131,6 +131,8 @@ const remember = () => {
 
 let setup = null;
 let map = null;
+let mapIsUp;
+const mapUp = new Promise((resolve) => { mapIsUp = resolve; }); // a place found before that waits for it
 let lastPlace = null;
 let lastCell = null; // the 40-acre cell the open report starts with
 let groundCells = null; // the 40-acre cells of ground to stake, once the map is up
@@ -703,6 +705,7 @@ async function showPlace(lon, lat) {
   $('report-body').replaceChildren();
   try {
     const place = await ask('/api/explorer/place?lon=' + lon.toFixed(6) + '&lat=' + lat.toFixed(6));
+    await mapUp;
     if (mine === latestAsk) drawReport(place);
   } catch (err) {
     if (mine !== latestAsk) return;
@@ -907,6 +910,7 @@ async function start() {
       },
     });
     startOutline();
+    mapIsUp();
     groundCells.refresh();
   });
   map.on('moveend', () => groundCells?.refresh());
