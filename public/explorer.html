@@ -16,6 +16,7 @@
     <a href="/activity.html">Activity</a>
     <a href="/falling-open.html">Falling open</a>
     <a href="/companies.html">Companies</a>
+    <a href="/commodities.html">Commodities</a>
     <a href="/alerts.html">Alerts</a>
     <a href="/data-health.html">Data health</a>
   </nav>
@@ -35,6 +36,15 @@
     <label for="commodity">Commodity</label>
     <select id="commodity"></select>
 
+    <label for="colour">Colour the grid by</label>
+    <select id="colour">
+      <option value="">Nothing</option>
+      <option value="prospectivity">Prospectivity</option>
+      <option value="availability">Availability</option>
+    </select>
+    <ul class="key scores" id="score-key" hidden></ul>
+    <p id="score-note" class="note" hidden></p>
+
     <fieldset id="layers">
       <legend>Layers</legend>
 
@@ -47,6 +57,11 @@
       <label class="layer"><input type="checkbox" data-group="placed" checked> Claims without a shape</label>
       <ul class="key" data-for="placed">
         <li><span class="swatch placed"></span>Placed on the section named for them, approximate</li>
+      </ul>
+
+      <label class="layer"><input type="checkbox" data-group="minerals" checked> Mineral records</label>
+      <ul class="key" data-for="minerals">
+        <li><span class="dot mineral"></span><span id="minerals-key">Mines and occurrences, USGS MRDS up to 2011, from zoom 8</span></li>
       </ul>
 
       <label class="layer"><input type="checkbox" data-group="surface" checked> Surface manager</label>

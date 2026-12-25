@@ -13,6 +13,8 @@ const { syncClaimsOnGrid } = require('./claims-on-grid');
 const { syncClosedClaims } = require('./closed-claims');
 const { syncOperations } = require('./operations');
 const { syncAlerts } = require('./alerts');
+const { syncMrds } = require('./mrds');
+const { syncAvailability, syncProspectivity } = require('./scores');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue. `after` names the steps a derived step
@@ -38,13 +40,21 @@ const STEPS = {
   'usfs-wilderness': { source: 'usfs_wilderness', run: syncDesignation('usfs_wilderness') },
   surface: { source: 'blm_sma', run: syncSurface },
   grid: { source: 'blm_plss', once: true, run: syncGrid },
-  // Reads only what the claims, names and grid steps stored, so it comes last.
+  // The USGS stopped updating it in 2011. After the grid, to say how many records lie outside it.
+  mrds: { source: 'usgs_mrds', once: true, run: syncMrds },
+  // Reads only what the claims, names and grid steps stored, so it follows them.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the open claims and the grid: it measures each closed claim against both.
   'closed-claims': { source: 'blm_claims_closed', after: ['claims', 'grid'], run: syncClosedClaims },
   // Notices and Plans of Operations; after the grid, which gives each its township.
   notices: { source: 'blm_notices', after: ['grid'], run: syncOperations('blm_notices') },
   plans: { source: 'blm_plans', after: ['grid'], run: syncOperations('blm_plans') },
+  // The two scores of every township and section, after everything they rest on.
+  availability: {
+    source: 'cell_land', run: syncAvailability,
+    after: ['claims', 'claims-on-grid', 'withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'surface', 'grid'],
+  },
+  prospectivity: { source: 'cell_prospectivity', after: ['mrds', 'claims', 'claim-owners', 'claims-on-grid', 'grid'], run: syncProspectivity },
   // Reads only what the steps above stored, so it comes last.
   alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans'], run: syncAlerts },
 };

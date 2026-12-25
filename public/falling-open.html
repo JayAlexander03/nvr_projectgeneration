@@ -16,6 +16,7 @@
     <a href="/activity.html">Activity</a>
     <a href="/falling-open.html" aria-current="page">Falling open</a>
     <a href="/companies.html">Companies</a>
+    <a href="/commodities.html">Commodities</a>
     <a href="/alerts.html">Alerts</a>
     <a href="/data-health.html">Data health</a>
   </nav>
@@ -73,10 +74,12 @@
       <li><span class="swatch heat5"></span>200 and more</li>
     </ul>
 
-    <h2 class="small">Townships with the most</h2>
+    <h2 class="small"><label for="rank">Townships ranked by</label></h2>
+    <select id="rank"><option value="claims">Number of claims</option></select>
+    <p id="rank-note" class="note"></p>
     <ol id="hotspots"></ol>
     <p id="mix" class="note"></p>
-    <p class="note">This page looks at claims only. Whether the land itself is open to location (withdrawals, wilderness, surface manager) is shown in the Explorer.</p>
+    <p class="note">Likely open, on this page, means that no open claim is recorded on the ground. Whether the land itself is open to location (withdrawals, wilderness, surface manager) is shown section by section in the Explorer.</p>
   </aside>
 
   <div id="map-wrap">

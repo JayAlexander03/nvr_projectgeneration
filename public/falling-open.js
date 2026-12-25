@@ -59,7 +59,7 @@ let askedTownship = 0;
 let opener = null; // what had the keyboard when the report opened
 
 // What is asked for; kept in the page's address so that a view can be linked.
-const filters = { list: 'closed', when: 'recent', ground: false, tier: '', type: '', state: '' };
+const filters = { list: 'closed', when: 'recent', ground: false, tier: '', type: '', state: '', rank: '' };
 
 function readAddress() {
   const q = new URLSearchParams(location.search);
@@ -69,6 +69,7 @@ function readAddress() {
   if (q.get('tier') in TIERS && q.get('tier') !== 'none') filters.tier = q.get('tier');
   if (setup.types.includes(q.get('type'))) filters.type = q.get('type');
   if (setup.states.includes(q.get('state'))) filters.state = q.get('state');
+  filters.rank = q.get('rank') === 'claims' || setup.commodities.some((c) => c.code === q.get('rank')) ? q.get('rank') : setup.commodities[0]?.code ?? 'claims';
 }
 
 // Only the choices of the list on show are sent.
@@ -81,6 +82,7 @@ function query() {
   } else if (filters.tier) q.set('tier', filters.tier);
   if (filters.type) q.set('type', filters.type);
   if (filters.state) q.set('state', filters.state);
+  if (filters.rank !== (setup.commodities[0]?.code ?? 'claims')) q.set('rank', filters.rank);
   return q.toString();
 }
 
@@ -226,7 +228,11 @@ function drawPanel() {
 
   $('hotspots').replaceChildren(...d.top.map((t) => el('li', {},
     el('button', { type: 'button', className: 'plain', onclick: () => showTownship(t.plss_id, t) },
-      el('span', {}, t.label + ', ' + t.state), el('span', { className: 'n' }, count(t.n))))));
+      el('span', {}, t.label + ', ' + t.state), el('span', { className: 'n' }, (d.commodity && t.prospectivity !== null ? t.prospectivity + ' · ' : '') + plural(t.n, 'claim'))))));
+  const ranked = setup.commodities.find((c) => c.code === d.commodity);
+  $('rank-note').textContent = ranked
+    ? 'The first figure is the prospectivity of the township for ' + ranked.name.toLowerCase() + ', 0 to 100, from mineral records and recent staking nearby. The map colours still count claims.'
+    : '';
   if (d.top.length === 0) $('hotspots').replaceChildren(el('li', { className: 'note' }, 'No township has a claim under these choices.'));
 }
 
@@ -337,7 +343,9 @@ async function showTownship(plssId, known) {
       el('li', {}, first + (narrowed ? ', under the choices on the left' : '') + '.'),
       closed && t.total > 0 ? el('li', {}, t.uncovered === 0 ? 'Open claims are recorded on the ground of all of them now, at least in part.'
         : count(t.uncovered) + ' of them on ground likely open: no open claim is recorded on it now.') : null,
-      el('li', {}, plural(place.openClaims, 'open claim') + ' in this township in all.')),
+      el('li', {}, plural(place.openClaims, 'open claim') + ' in this township in all.'),
+      t.scores ? el('li', {}, 'Prospectivity for ' + t.scores.name.toLowerCase() + ': ' + t.scores.prospectivity + ' of 100, with ' + plural(t.scores.points, 'mineral record') + ' in or near the township.' +
+        (t.scores.availability === null ? '' : ' About ' + t.scores.availability + '% of the township is likely open.')) : null),
     el('p', {}, el('a', { href: '/explorer.html#11.5/' + place.lat + '/' + place.lon }, 'Open this township in the Explorer'),
       ' to see the open claims and the land status.'),
     ...(t.total === 0 ? [el('p', {}, 'No claim here under these choices.')] : [
@@ -376,6 +384,7 @@ async function showTownship(plssId, known) {
       (setup.stored.elsewhere === 1 ? 'is' : 'are') + ' stored and not shown.' : '');
   $('overdue-note').textContent = setup.synced.listings ? 'The listings were last copied on ' + date(setup.synced.listings) + '.' : '';
   $('type').append(...setup.types.map((t) => el('option', { value: t }, t[0].toUpperCase() + t.slice(1))));
+  $('rank').prepend(...setup.commodities.map((c) => el('option', { value: c.code }, 'Prospectivity for ' + c.name.toLowerCase())));
   $('state').append(...setup.states.map((s) => el('option', { value: s }, s)));
   const form = $('filters');
   form.elements.list.value = filters.list;
@@ -384,6 +393,7 @@ async function showTownship(plssId, known) {
   $('tier').value = filters.tier;
   $('type').value = filters.type;
   $('state').value = filters.state;
+  $('rank').value = filters.rank;
 
   if (setup.stored.closed === 0) problem('No closed claims are stored yet. Run a sync from Data health.');
   startMap();
@@ -398,6 +408,7 @@ async function showTownship(plssId, known) {
     filters.state = $('state').value;
     refresh();
   });
+  $('rank').addEventListener('change', () => { filters.rank = $('rank').value; refresh(); });
   $('report-close').addEventListener('click', closeReport);
   await refresh();
 })();

@@ -2,6 +2,8 @@
 'use strict';
 
 const { getSetting } = require('./sync/run');
+const { readCellScores, countsFor } = require('./scores');
+const { near } = require('./sync/scores');
 const { layerList, townshipName } = require('./tiles');
 
 // A surface manager or designation next door that only shares a boundary
@@ -98,6 +100,24 @@ const TYPE_NAME = `
   (SELECT x.product_name FROM land.withdrawal_rule x
     WHERE x.agency = w.agency AND x.product_code = w.product_code AND x.product_code <> '*' LIMIT 1) AS type_name`;
 
+// The mineral records that give a section its MRDS part: the ten nearest per commodity, inside it first.
+async function nearbyMinerals(db, sectionId, km) {
+  const { rows } = await db.query(
+    `WITH found AS MATERIALIZED (
+       SELECT m.*, ST_Distance(m.geom::geography, s.geom::geography) / 1000 AS km
+         FROM land.section s JOIN geo.mrds m ON m.geom && ST_Expand(s.geom, 0.09, 0.05) AND ${near('m.geom', 's.geom', '$2::float8')}
+        WHERE s.section_id = $1 AND NOT m.is_district
+     )
+     SELECT commodity, dep_id AS id, site_name AS name, dev_status AS status, url, km::float8 AS km,
+            (SELECT string_agg(x.name, ', ' ORDER BY x.line, x.name) FROM geo.mrds_commodity x WHERE x.dep_id = r.dep_id) AS commodities
+       FROM (SELECT c.code AS commodity, m.*, row_number() OVER (PARTITION BY c.code ORDER BY m.km, m.dep_id) AS place
+               FROM found m JOIN app.commodity c ON ${countsFor('m', 'c')}) r
+      WHERE place <= 10 ORDER BY commodity, place`,
+    [sectionId, km]
+  );
+  return rows;
+}
+
 // What lies on the section at a point: its surface managers, designations,
 // withdrawals and claims, each with the share of the section it covers. Where
 // no section is loaded, what lies at the point itself.
@@ -172,6 +192,7 @@ async function readPlace(db, lon, lat) {
      ORDER BY claim_name, serial_number`,
     argsWithPoint
   );
+  const scores = section ? await readCellScores(db, 'section', section.section_id) : null;
   // The open ones are mostly Status Records, dozens to a section: counted, with the first few named.
   const closing = withdrawals.rows.filter((w) => w.effect !== 'open');
   const open = withdrawals.rows.filter((w) => w.effect === 'open');
@@ -189,6 +210,8 @@ async function readPlace(db, lon, lat) {
     },
     claims: await withHolders(db, claims.rows),
     placedClaims: await withHolders(db, placed.rows),
+    scores,
+    minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
   };
 }
 

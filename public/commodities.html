@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commodities</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <span class="brand">NV Resources</span>
+  <nav aria-label="Pages">
+    <a href="/explorer.html">Explorer</a>
+    <a href="/activity.html">Activity</a>
+    <a href="/falling-open.html">Falling open</a>
+    <a href="/companies.html">Companies</a>
+    <a href="/commodities.html" aria-current="page">Commodities</a>
+    <a href="/alerts.html">Alerts</a>
+    <a href="/data-health.html">Data health</a>
+  </nav>
+</header>
+
+<main class="commodities companies">
+  <section class="status" aria-labelledby="headline">
+    <div>
+      <h1 id="headline">Commodities</h1>
+      <p id="summary">Reading the commodities.</p>
+    </div>
+    <p id="notice" role="status"></p>
+  </section>
+
+  <div id="content">
+    <section aria-labelledby="how-title">
+      <h2 id="how-title">How ground is scored</h2>
+      <p id="how-prospect"></p>
+      <p id="how-available"></p>
+    </section>
+    <div id="list"></div>
+    <datalist id="mrds-names"></datalist>
+  </div>
+</main>
+<script src="/commodities.js"></script>
+<script type="module" src="/alerts-badge.js"></script>
+</body>
+</html>

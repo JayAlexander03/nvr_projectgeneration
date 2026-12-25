@@ -7,6 +7,7 @@ const { explain } = require('./db');
 const { readHealth, currentRun, lastRunAt } = require('./health');
 const { readSetup, readPlace, readClaim, findClaims } = require('./explorer');
 const { createTiles } = require('./tiles');
+const { createCommodities } = require('./scores');
 const { createCompanies } = require('./companies/companies');
 const { readActivity, readTownship, readActivitySetup, readOperations } = require('./activity');
 const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./falling-open');
@@ -22,6 +23,7 @@ function createApp({ db, sync, tileDb = db }) {
   const app = express();
   const tiles = createTiles(tileDb);
   const companies = createCompanies(db);
+  const commodities = createCommodities(db);
   app.disable('x-powered-by');
 
   // The app has no login, so it answers only to this PC's own address, and
@@ -103,7 +105,7 @@ function createApp({ db, sync, tileDb = db }) {
     res.set('cache-control', 'no-store').json(await readFallingSetup(db));
   });
 
-  // Closed or overdue claims per township: ?list=closed|overdue&when=recent|alt|all&type=&state=&ground=open&tier=
+  // Closed or overdue claims per township: ?list=closed|overdue&when=recent|alt|all&type=&state=&ground=open&tier=&rank=au|...|claims
   app.get('/api/falling-open', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readFallingOpen(db, req.query));
   });
@@ -147,6 +149,20 @@ function createApp({ db, sync, tileDb = db }) {
 
   app.put('/api/claimants/company', body, async (req, res) => {
     res.json(await companies.tagName(req.body));
+  });
+
+  // ---------------------------------------------------------- Commodities
+
+  app.get('/api/commodities', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await commodities.list());
+  });
+
+  app.put('/api/commodities/order', body, async (req, res) => {
+    res.json(await commodities.reorder(req.body));
+  });
+
+  app.put('/api/commodities/:code', body, async (req, res) => {
+    res.json(await commodities.save(req.params.code, req.body));
   });
 
   // --------------------------------------------------------------- Alerts

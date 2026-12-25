@@ -1,6 +1,8 @@
 // Vector tiles for the Explorer map, built from the local database only.
 'use strict';
 
+const { scoreJoins, PROSPECTIVITY, countsFor } = require('./scores');
+
 const EXTENT = 4096;
 const BUFFER = 64;
 
@@ -8,6 +10,11 @@ const BUFFER = 64;
 // Oregon and Washington already carry the letters, with leading zeros: 'T03N R21E'.
 const townshipName = (column) => `CASE WHEN ${column} ~ '^T' THEN regexp_replace(${column}, '(T|R)0+(?=[0-9])', '\\1', 'g')
                                       ELSE 'T' || replace(${column}, ' ', ' R') END`;
+
+// The scores of a cell as tile attributes: p_au, p_ag ... for prospectivity, a_metal and a_nonmetal for availability.
+const scoreColumns = (level, id) => `
+  (SELECT jsonb_object_agg('p_' || c.code, round(${PROSPECTIVITY}::numeric)::int) FROM app.commodity c ${scoreJoins(level, id)}) AS scores,
+  round(l.avail_metal)::int AS a_metal, round(l.avail_nonmetal)::int AS a_nonmetal`;
 
 // Each layer: the zoom levels it is served at, and SQL giving its rows for one
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and
@@ -76,6 +83,26 @@ const LAYERS = {
     sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.section_id, s.plss_id, s.label, s.is_surveyed
                        FROM land.section s, tile WHERE s.geom && tile.box`,
   },
+  'township-scores': {
+    minzoom: 3, maxzoom: 10, detailFrom: 11,
+    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${scoreColumns('township', 't.plss_id')}
+                       FROM land.township t LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = t.plss_id, tile
+                      WHERE t.geom && tile.box`,
+  },
+  'section-scores': {
+    minzoom: 11, detailFrom: 11,
+    sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.section_id, ${scoreColumns('section', 's.section_id')}
+                       FROM land.section s LEFT JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = s.section_id, tile
+                      WHERE s.geom && tile.box`,
+  },
+  // Mineral records that count for a commodity, with an attribute c_au, c_ag ... for each it counts for.
+  mrds: {
+    minzoom: 8, detailFrom: 8,
+    sql: (shape) => `SELECT ${shape('m.geom')} AS geom, m.dep_id, m.site_name, m.dev_status, x.counts
+                       FROM geo.mrds m CROSS JOIN tile CROSS JOIN LATERAL (
+                         SELECT jsonb_object_agg('c_' || c.code, true) AS counts FROM app.commodity c WHERE ${countsFor('m', 'c')}) x
+                      WHERE m.geom && tile.box AND x.counts IS NOT NULL`,
+  },
 };
 
 const isTileNumber = (n, z) => Number.isInteger(n) && n >= 0 && n < 2 ** z;
@@ -95,7 +122,7 @@ function tileQuery(name, z) {
 
 // Builds tiles and keeps the latest ones in memory. `db` should allow as many
 // connections as `concurrent`. A cached tile is dropped once a later sync has
-// finished, checked at most every `checkMs`.
+// finished or an edit has changed a score, checked at most every `checkMs`.
 function createTiles(db, { maxBytes = 96 * 1024 * 1024, concurrent = 4, checkMs = 10000 } = {}) {
   const cache = new Map(); // key -> Buffer, oldest first
   const pending = new Map(); // key -> { build: Promise, readers: [wanted] }
@@ -108,7 +135,7 @@ function createTiles(db, { maxBytes = 96 * 1024 * 1024, concurrent = 4, checkMs 
   async function refreshVersion() {
     if (Date.now() - checkedAt < checkMs) return;
     checkedAt = Date.now();
-    const { rows } = await db.query("SELECT coalesce(max(id), 0)::text AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')");
+    const { rows } = await db.query("SELECT coalesce(max(id), 0) || ' ' || (SELECT changed_at FROM app.score_state) AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')");
     if (rows[0].v !== version) {
       version = rows[0].v;
       cache.clear();

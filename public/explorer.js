@@ -60,9 +60,15 @@ const BASES = {
 // Map colours. The interface colours are in app.css.
 const COLOR = {
   blm: '#f2d76b', usfs: '#8fc47f', private: '#c4c4c4', excluded: '#8a7a99',
-  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', grid: '#b0281a', ink: '#1c2018',
+  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c',
 };
 const DENSITY = ['step', ['get', 'open_claims'], '#c6dbef', 10, '#6baed6', 50, '#3182bd', 200, '#08519c', 500, '#08306b'];
+
+// The scores: where each step starts, its colour, and what the key says.
+const SCORES = {
+  prospectivity: [[1, '#fff3c4', '1 to 19'], [20, '#fed976', '20 to 39'], [40, '#fd8d3c', '40 to 59'], [60, '#d7301f', '60 to 79'], [80, '#7f0000', '80 to 100']],
+  availability: [[1, '#e5f5e0', '1% to 24% likely open'], [25, '#a1d99b', '25% to 49%'], [50, '#41ab5d', '50% to 74%'], [75, '#006d2c', '75% to 94%'], [95, '#00331a', '95% and more']],
+};
 
 // Each tick box shows or hides these map layers.
 const GROUPS = {
@@ -73,6 +79,7 @@ const GROUPS = {
   // without outlines: an outline would show every cut.
   designations: ['designations-fill', 'wsa-fill'],
   withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
+  minerals: ['minerals'],
   grid: ['townships-line', 'sections-line', 'township-labels', 'section-labels'],
   background: ['osm'],
 };
@@ -80,7 +87,7 @@ const GROUPS = {
 const saved = (() => {
   try { return JSON.parse(localStorage.getItem('nvr.explorer')) || {}; } catch { return {}; }
 })();
-const state = { layers: { ...saved.layers }, commodity: saved.commodity || null };
+const state = { layers: { ...saved.layers }, commodity: saved.commodity || null, colour: saved.colour in SCORES ? saved.colour : '' };
 const remember = () => {
   try { localStorage.setItem('nvr.explorer', JSON.stringify(state)); } catch { /* private window */ }
 };
@@ -124,6 +131,9 @@ function buildStyle() {
     { id: 'withdrawals-part-line', type: 'line', ...from('withdrawals'), filter: ['!=', ['get', 'effect'], 'closes'],
       paint: { 'line-color': COLOR.withdrawn, 'line-width': 1.2, 'line-dasharray': [3, 2] } },
 
+    { id: 'township-scores-fill', type: 'fill', ...from('township-scores'), maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    { id: 'section-scores-fill', type: 'fill', ...from('section-scores'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+
     { id: 'density-fill', type: 'fill', ...from('claim-density'), maxzoom: 10,
       paint: { 'fill-color': DENSITY, 'fill-opacity': 0.7, 'fill-outline-color': 'rgba(255,255,255,0.5)' } },
     { id: 'claims-fill', type: 'fill', ...from('claims'), minzoom: 10, paint: { 'fill-color': COLOR.claim, 'fill-opacity': 0.14 } },
@@ -139,6 +149,10 @@ function buildStyle() {
       paint: { 'line-color': COLOR.grid, 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.4, 12, 1.6] } },
     { id: 'states-line', type: 'line', ...from('states'),
       paint: { 'line-color': COLOR.ink, 'line-opacity': ['case', ['get', 'covered'], 0.9, 0.3], 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 0.8, 10, 2] } },
+
+    { id: 'minerals', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 11, 4, 14, 6], 'circle-color': COLOR.mineral,
+      'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.5] } },
 
     { id: 'selected-casing', type: 'line', source: 'selected', paint: { 'line-color': '#ffffff', 'line-width': 5 } },
     { id: 'selected-line', type: 'line', source: 'selected', paint: { 'line-color': COLOR.ink, 'line-width': 2.5 } },
@@ -169,8 +183,33 @@ function addLabels() {
 const isOn = (group) => state.layers[group] !== false;
 function applyVisibility(group, only) {
   for (const id of only ? [only] : GROUPS[group]) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) ? 'visible' : 'none');
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !(id === 'density-fill' && state.colour) ? 'visible' : 'none');
   }
+}
+
+// Prospectivity or availability for the commodity picked, by township and from zoom 11 by section.
+function applyScores() {
+  const c = commodity();
+  const steps = SCORES[state.colour];
+  if (steps) {
+    const field = state.colour === 'prospectivity' ? 'p_' + c.code : c.is_metal ? 'a_metal' : 'a_nonmetal';
+    const value = ['coalesce', ['get', field], 0];
+    for (const id of ['township-scores-fill', 'section-scores-fill']) {
+      map.setPaintProperty(id, 'fill-color', ['step', value, 'rgba(0,0,0,0)', ...steps.flatMap(([from, color]) => [from, color])]);
+      map.setPaintProperty(id, 'fill-opacity', ['step', value, 0, 1, 0.8]);
+    }
+    $('score-key').replaceChildren(...steps.map(([, color, text]) => {
+      const swatch = el('span', { className: 'swatch' });
+      swatch.style.background = color;
+      return el('li', {}, swatch, text);
+    }));
+    $('score-note').textContent = state.colour === 'prospectivity'
+      ? 'How promising the ground is for ' + c.name.toLowerCase() + ', claimed or not. Zero has no colour.'
+      : 'Likely open to ' + c.name.toLowerCase() + ': open land under no closure or open claim. Zero has no colour. Forest Service withdrawals are not loaded, so its land can look more open than it is.';
+  }
+  for (const id of ['township-scores-fill', 'section-scores-fill']) map.setLayoutProperty(id, 'visibility', steps ? 'visible' : 'none');
+  $('score-key').hidden = $('score-note').hidden = !steps;
+  applyVisibility('claims');
 }
 
 // "Closed except to metals" closes ground for some commodities only.
@@ -182,6 +221,9 @@ function applyCommodity() {
     ? 'Closed except to metals: open to ' + c.name.toLowerCase()
     : 'Closed except to metals: closed to ' + c.name.toLowerCase();
   document.querySelector('.swatch.metals').classList.toggle('open', c.is_metal);
+  map.setFilter('minerals', ['has', 'c_' + c.code]);
+  $('minerals-key').textContent = c.name + ' mines and occurrences, USGS MRDS up to 2011, from zoom 8';
+  applyScores();
   if (lastPlace) drawReport(lastPlace);
 }
 
@@ -192,7 +234,7 @@ function drawZoomNote() {
   if (zoom < 7 && (isOn('surface') || isOn('withdrawals'))) notes.push('Surface managers and withdrawals appear from zoom 7.');
   if (zoom < 11) notes.push('Click the map at zoom 11 or closer for a report on one section.');
   $('zoom-note').textContent = notes.join(' ');
-  $('density-key').hidden = zoom >= 10;
+  $('density-key').hidden = zoom >= 10 || Boolean(state.colour);
 }
 
 // ------------------------------------------------------------------ report
@@ -236,6 +278,44 @@ function claimRows(claims, extra = () => null) {
 }
 const CLAIM_HEAD = ['Claim', 'Serial number', 'Type', 'Holder', 'Located'];
 
+// Both scores of the section for the commodity picked, with what they are made of.
+function scoreBlock(place) {
+  const c = commodity();
+  const { land, at, nearbyKm, days } = place.scores;
+  const s = place.scores.commodities.find((x) => x.code === c.code);
+  // Under a twentieth of a percent is only a shared edge.
+  const percent = (n) => (n < 0.05 ? '0%' : n < 1 ? 'under 1%' : Math.round(n) + '%');
+  const rows = [];
+  if (at.prospectivity) {
+    rows.push(row('Prospectivity for ' + c.name.toLowerCase(), num(Math.round(s.prospectivity) + ' of 100'),
+      Math.round(s.wMrds * 100) + '% mineral records (' + Math.round(s.mrds) + '), ' + Math.round(s.wStaking * 100) + '% recent staking (' + Math.round(s.staking) + '): ' +
+      plural(s.points, 'record') + ' and ' + plural(Math.round(s.claims), 'claim') + ' entered in ' + days + ' days, here or within ' + nearbyKm + ' km'));
+  }
+  if (at.availability && land) {
+    const why = [[c.is_metal ? land.withdrawn : Math.max(land.withdrawn, land.withdrawnNonMetal), 'withdrawn'], [land.designation, 'in a closing designation'], [land.claimed, 'claimed']]
+      .filter(([n]) => n >= 0.05).map(([n, text]) => percent(n) + ' ' + text);
+    rows.push(row('Availability', num(percent(c.is_metal ? land.metal : land.nonMetal)),
+      percent(land.open) + ' is open land' + (why.length ? '; of the whole section ' + why.join(', ') : '') + (land.private >= 0.05 ? '. ' + percent(land.private) + ' is private: possible, not recommended' : '')));
+  }
+  if (rows.length === 0) return block('Scores', el('p', { className: 'note' }, 'Not scored yet: run a sync from Data health.'));
+  const when = at.availability && at.prospectivity ? (at.availability < at.prospectivity ? at.availability : at.prospectivity) : at.availability ?? at.prospectivity;
+  return block('Scores', table(['Score', { text: 'Value', n: true }, 'Made of'], rows),
+    el('p', { className: 'note' }, 'Scored on ' + date(when) + '. A claim placed on this section counts as covering all of it.'));
+}
+
+function mineralBlock(place) {
+  const c = commodity();
+  const here = place.minerals.filter((m) => m.commodity === c.code);
+  const total = place.scores.commodities.find((x) => x.code === c.code).points;
+  if (here.length === 0) return block('Mineral records', el('p', { className: 'note' }, 'No ' + c.name.toLowerCase() + ' record here or within ' + place.scores.nearbyKm + ' km.'));
+  const more = total > here.length;
+  return block('Mineral records of ' + c.name.toLowerCase(),
+    el('p', { className: 'note' }, (more ? 'The ' + here.length + ' nearest of ' + count(total) + '. ' : '') + 'From USGS MRDS, which ended in 2011. A status is of that time, and positions are approximate.'),
+    table(['Site', 'Status', 'Commodities', { text: 'Distance', n: true }], here.map((m) => row(
+      /^https?:/.test(m.url || '') ? el('a', { href: m.url, target: '_blank', rel: 'noopener noreferrer' }, m.name || m.id) : m.name || m.id,
+      m.status || '', m.commodities || '', num(m.km < 0.05 ? 'here' : m.km.toFixed(1) + ' km')))));
+}
+
 function drawReport(place) {
   lastPlace = place;
   const { section } = place;
@@ -254,7 +334,7 @@ function drawReport(place) {
   const scope = section ? 'this section' : 'this point';
   const body = [];
 
-  // In short: the facts, without a verdict. Availability is scored in a later phase.
+  // In short: the facts, without a verdict.
   const closed = place.designations.filter((d) => d.closes_land);
   const study = place.designations.filter((d) => !d.closes_land);
   const closing = place.withdrawals.filter(closesFor);
@@ -277,6 +357,7 @@ function drawReport(place) {
     ? el('li', {}, 'No open claim is on record on ' + scope + '.')
     : el('li', { className: 'bad' }, plural(claimCount, 'open claim covers', 'open claims cover') + ' part of ' + scope + '.'));
   body.push(el('ul', { className: 'facts' }, ...lines));
+  if (section) body.push(scoreBlock(place));
 
   body.push(block('Surface manager', place.surface.length === 0 ? el('p', { className: 'note' }, 'None on record.')
     : table(['Manager', 'Counts as', { text: 'Share', n: true }], place.surface.map((s) => row(
@@ -323,6 +404,8 @@ function drawReport(place) {
         ' · ' + (p.quarters.length > 0 ? p.quarters.join(', ') + ' quarter' + (p.quarters.length > 1 ? 's' : '') : 'whole section') + ', from ' + BASES[p.basis] +
           (p.reading === 'plain_number' ? ', with its township or range read as a plain number' : ''))))));
   }
+
+  if (section) body.push(mineralBlock(place));
 
   body.push(el('p', { className: 'note foot' },
     (setup.claims.asOf ? 'Claims copied from BLM on ' + date(setup.claims.asOf) + '. ' : '') +
@@ -473,6 +556,7 @@ async function start() {
   if (!setup.commodities.some((c) => c.code === state.commodity)) state.commodity = setup.commodities[0]?.code ?? null;
   $('commodity').replaceChildren(...setup.commodities.map((c) => el('option', { value: c.code, selected: c.code === state.commodity }, c.name)));
   for (const box of document.querySelectorAll('#layers input[data-group]')) box.checked = isOn(box.dataset.group);
+  $('colour').value = state.colour;
   drawDataNote();
 
   try {
@@ -521,6 +605,12 @@ async function start() {
     state.commodity = event.target.value;
     remember();
     applyCommodity();
+  });
+  $('colour').addEventListener('change', (event) => {
+    state.colour = event.target.value;
+    remember();
+    applyScores();
+    drawZoomNote();
   });
   $('report-close').addEventListener('click', closeReport);
   $('find').addEventListener('submit', submitFind);

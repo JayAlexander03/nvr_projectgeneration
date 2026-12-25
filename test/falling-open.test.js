@@ -182,7 +182,7 @@ test('the page counts closed claims per township, by period, type, state and gro
   // In 90 days: k1, k2 (on the 90th day), k4, k5 (no shape), s1 and o3. k3 is 91 days old, k6 400; ak is not covered.
   assert.deepEqual([data.list, data.when, data.days, data.since, data.total, data.unmapped], ['closed', 'recent', 90, daysAgo(90), 6, 1]);
   assert.deepEqual(data.townships, [[A, 5]]);
-  assert.deepEqual(data.top, [{ plss_id: A, n: 5, label: 'T26N R48E', state: 'NV', lon: -116.95, lat: 39.05 }]);
+  assert.deepEqual(data.top, [{ plss_id: A, n: 5, prospectivity: 0, availability: null, label: 'T26N R48E', state: 'NV', lon: -116.95, lat: 39.05 }]);
   assert.deepEqual(data.ground, { open: 3, claimed: 2, unknown: 1 });
   assert.deepEqual(data.states, [{ state: 'NV', n: 6 }]);
   assert.deepEqual(data.types, { lode: 6 });

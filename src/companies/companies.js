@@ -10,6 +10,7 @@
 'use strict';
 
 const { getSetting, LOCK_KEY } = require('../sync/run');
+const { rebuildStakingPart, markChanged } = require('../sync/scores');
 const { rebuildClaimOwners } = require('../sync/claim-owners');
 
 const CURRENT = "h.is_current AND h.basis IN ('source', 'inferred')";
@@ -282,7 +283,19 @@ function createCompanies(pool) {
       }
       if (!locked) throw refuse(409, 'A sync is running. Try again when it has finished.');
       const { result, claimantIds } = await work(db);
-      if (claimantIds.length > 0) await rebuildClaimOwners(db, { claimantIds });
+      if (claimantIds.length > 0) {
+        await rebuildClaimOwners(db, { claimantIds });
+        // A tier weighs in the staking part of the scores, through recent claims only.
+        const weighs = await db.query(
+          `SELECT 1 FROM claims.claim_holder h JOIN claims.claim c USING (serial_number)
+            WHERE h.claimant_id = ANY ($1) AND ${CURRENT} AND c.is_open AND ${ENTERED} >= ${TODAY} - $2::int LIMIT 1`,
+          [claimantIds, Number(await getSetting(db, 'activity_window_days'))]
+        );
+        if (weighs.rowCount > 0) {
+          await rebuildStakingPart(db);
+          await markChanged(db);
+        }
+      }
       await db.query('COMMIT');
       edits += 1;
       return result;

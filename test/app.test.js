@@ -57,7 +57,7 @@ test('an empty database reports nothing loaded and everything due', async () => 
   const claims = find(health, 'blm_claims_open');
   assert.deepEqual([claims.built, claims.latest, claims.lastGood, claims.isDue], [true, null, null, true]);
   assert.equal(find(health, 'usfs_ownership'), undefined);
-  assert.equal(find(health, 'usgs_mrds').built, false);
+  assert.equal(find(health, 'usgs_mrds').built, true);
   assert.ok((await schedule(pool)).every((s) => s.isDue));
 });
 
@@ -84,7 +84,7 @@ test('weekly sources fall due after 7 days, state boundaries never do', async ()
   const due = async (now) => (await schedule(pool, now)).filter((s) => s.isDue).map((s) => s.name);
   assert.deepEqual(await due(), []);
   // The claims are due, and with them what is worked out from them.
-  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'alerts']);
+  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'availability', 'prospectivity', 'alerts']);
 });
 
 test('a derived step is due whenever a step it is worked out from is due', async () => {

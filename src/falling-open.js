@@ -7,12 +7,14 @@
 //             covers now is likely open, as far as claims go.
 //   overdue - open claims whose maintenance fee date, as the state listing
 //             gives it, has passed. BLM has not closed them; they may lapse.
-// Only the states the app covers are shown. Land status (withdrawals, surface
-// manager) is not checked here.
+// Only the states the app covers are shown. Townships are ranked by the
+// prospectivity of their ground; whether a closed claim's own ground is open is
+// judged by claims alone, and the availability shown is the whole township's.
 'use strict';
 
 const { getSetting } = require('./sync/run');
 const { townshipName } = require('./tiles');
+const { PROSPECTIVITY, scoreJoins } = require('./scores');
 const { TIERS, TYPES } = require('./activity');
 
 const TODAY = "(now() AT TIME ZONE 'UTC')::date";
@@ -31,11 +33,12 @@ async function context(db) {
   const altDays = Number(await getSetting(db, 'activity_window_alt_days'));
   const states = (await getSetting(db, 'states')).split(',').map((s) => s.trim());
   const today = (await db.query(`SELECT to_char(${TODAY}, 'YYYY-MM-DD') AS today`)).rows[0].today;
-  return { days, altDays, states, today };
+  const commodities = (await db.query('SELECT code, name, is_metal AS "isMetal" FROM app.commodity ORDER BY priority, code')).rows;
+  return { days, altDays, states, today, commodities };
 }
 
 // The filters of a request, checked. `query` is Express's req.query.
-function readFilters(query, { days, altDays, states }) {
+function readFilters(query, { days, altDays, states, commodities = [] }) {
   const one = (name) => (typeof query[name] === 'string' && query[name] !== '' ? query[name] : null);
   const f = { list: one('list') ?? 'closed', days, type: one('type'), state: one('state'), tier: one('tier'), ground: one('ground') };
   if (!LISTS.includes(f.list)) throw refuse('That is not a list the page offers.');
@@ -47,6 +50,10 @@ function readFilters(query, { days, altDays, states }) {
   if (f.state !== null && !states.includes(f.state)) throw refuse('That is not a state the app covers.');
   if (f.tier !== null && !TIERS.includes(f.tier)) throw refuse('That is not a tier.');
   if (f.ground !== null && f.ground !== 'open') throw refuse('That is not a choice the page offers.');
+  // What townships are ranked by: a commodity's prospectivity, the first in priority if none is named, or the number of claims.
+  const rank = one('rank') ?? commodities[0]?.code ?? 'claims';
+  if (rank !== 'claims' && !commodities.some((c) => c.code === rank)) throw refuse('That is not a ranking the page offers.');
+  f.commodity = rank === 'claims' ? null : rank;
   // Each list has its own choices; the others are ignored, not refused, so a switch of list keeps the address valid.
   if (f.list === 'closed') f.tier = null;
   else Object.assign(f, { days: null, ground: null });
@@ -88,6 +95,7 @@ async function readFallingOpen(db, query) {
   const f = readFilters(query, ctx);
   const s = source(f, ctx);
   const closed = f.list === 'closed';
+  const commodity = '$' + s.params.push(f.commodity);
   const found = (
     await db.query(
       `WITH base AS MATERIALIZED (
@@ -101,11 +109,17 @@ async function readFallingOpen(db, query) {
        SELECT (SELECT count(*)::int FROM base) AS total,
               (SELECT count(*)::int FROM base WHERE plss_id IS NULL) AS unmapped,
               (SELECT coalesce(json_agg(json_build_array(plss_id, n)), '[]') FROM per) AS townships,
-              (SELECT coalesce(json_agg(x ORDER BY x.n DESC, x.plss_id), '[]')
-                 FROM (SELECT per.plss_id, per.n, ${townshipName('w.label')} AS label, w.state,
+              (SELECT coalesce(json_agg(x ORDER BY x.prospectivity DESC NULLS LAST, x.n DESC, x.plss_id), '[]')
+                 FROM (SELECT per.plss_id, per.n, per.prospectivity, per.availability, ${townshipName('w.label')} AS label, w.state,
                               round(ST_X(ST_PointOnSurface(w.geom))::numeric, 4)::float8 AS lon,
                               round(ST_Y(ST_PointOnSurface(w.geom))::numeric, 4)::float8 AS lat
-                         FROM (SELECT * FROM per ORDER BY n DESC, plss_id LIMIT 20) per
+                         FROM (SELECT per.*, round(p.score)::int AS prospectivity, round(p.available)::int AS availability
+                                 FROM per LEFT JOIN LATERAL (
+                                   SELECT ${PROSPECTIVITY} AS score, CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END AS available
+                                     FROM app.commodity c ${scoreJoins('township', 'per.plss_id')}
+                                     LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = per.plss_id
+                                    WHERE c.code = ${commodity}::text) p ON true
+                                ORDER BY prospectivity DESC NULLS LAST, n DESC, plss_id LIMIT 20) per
                          JOIN land.township w USING (plss_id)) x) AS top,
               (SELECT coalesce(json_agg(x ORDER BY x.n DESC, x.state), '[]')
                  FROM (SELECT state, count(*)::int AS n FROM base GROUP BY state) x) AS states,
@@ -122,7 +136,7 @@ async function readFallingOpen(db, query) {
   ).rows[0];
   if (closed) delete found.tiers; else delete found.ground;
   return {
-    list: f.list, when: f.when, days: f.days, today: ctx.today,
+    list: f.list, when: f.when, days: f.days, today: ctx.today, commodity: f.commodity,
     since: f.days === null ? null : new Date(Date.parse(ctx.today) - f.days * 86400000).toISOString().slice(0, 10),
     ...found,
   };
@@ -183,7 +197,17 @@ async function readFallingTownship(db, plssId, query) {
       args
     )
   ).rows[0];
-  return { township, ...totals, claims: claims.rows };
+  // The scores of the ground, for the commodity ranked by.
+  const scores = f.commodity === null ? null : (
+    await db.query(
+      `SELECT c.name, round(${PROSPECTIVITY})::int AS prospectivity, coalesce(m.points, 0) AS points,
+              round(CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END)::int AS availability
+         FROM app.commodity c ${scoreJoins('township', '$2')}
+         LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = $2 WHERE c.code = $1`,
+      [f.commodity, plssId]
+    )
+  ).rows[0];
+  return { township, scores, ...totals, claims: claims.rows };
 }
 
 // What the page needs before its first question.
@@ -214,7 +238,7 @@ async function readFallingSetup(db) {
     )
   ).rows[0];
   return {
-    days: ctx.days, altDays: ctx.altDays, types: TYPES, states: ctx.states, stored, synced,
+    days: ctx.days, altDays: ctx.altDays, commodities: ctx.commodities, types: TYPES, states: ctx.states, stored, synced,
     extent: extent.west === null ? null : [extent.west, extent.south, extent.east, extent.north],
   };
 }

@@ -78,6 +78,9 @@ test.beforeEach(async () => {
     ('NV1', 1, 'source', 'claims_nv', '2020-03-01', now(), now(), NULL, NULL, NULL),
     ('NV1', 2, 'source', 'claims_nv', '2020-03-01', now(), now(), NULL, NULL, NULL),
     ('NV3', 1, 'inferred', 'claims_inferred', NULL, now(), now(), 'name_stem', 2, 2)`);
+  await pool.query('TRUNCATE geo.mrds CASCADE');
+  await pool.query("INSERT INTO geo.mrds (dep_id, site_name, geom) VALUES ('10000001', 'Bar Mine', ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
+  await pool.query("INSERT INTO geo.mrds_commodity VALUES ('10000001', 1, 'Gold', 'AU', 'Primary')");
   await finishSync();
 });
 

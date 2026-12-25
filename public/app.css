@@ -26,7 +26,7 @@ a { color: inherit; }
 
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 32px; padding: 0 max(4vw, 16px); border-bottom: 1px solid var(--line); }
 .brand { font-size: 18px; padding: 12px 0; }
-.bar nav { display: flex; gap: 24px; }
+.bar nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
 .bar nav a { padding: 12px 0; text-decoration: none; border-bottom: 3px solid transparent; }
 .bar nav a[aria-current] { border-color: var(--contour); }
 
@@ -231,6 +231,20 @@ textarea { padding: 8px 10px; resize: vertical; }
 #hotspots button span:first-of-type { flex: 1; }
 #panel[aria-busy] #summary { opacity: .6; }
 @media (max-width: 600px) { #report-close { width: auto; } }
+
+/* --------------------------------------------------------- Commodities */
+
+.card-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.card-head h2 { flex: 1 1 260px; margin: 0; }
+.card-head button { min-height: 36px; padding: 0 14px; width: auto; }
+.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; padding: 0; }
+.chips li { display: flex; align-items: center; padding-left: 12px; border: 1px solid var(--line); border-radius: 4px; }
+.chips button { width: auto; text-decoration: underline; }
+.commodities #how-title ~ p + p { margin-top: 10px; }
+.commodities .said { grid-column: 1 / -1; }
+.key.scores { margin-left: 0; margin-top: 8px; }
+.dot.mineral { background: #00798c; }
+#rank-note:empty { display: none; }
 
 /* -------------------------------------------------------- Falling open */
 
