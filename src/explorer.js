@@ -2,7 +2,8 @@
 'use strict';
 
 const { getSetting } = require('./sync/run');
-const { readCellScores, countsFor, scoredAt } = require('./scores');
+const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
+const { mappedStates } = require('./sync/cell-minerals');
 const { near } = require('./sync/scores');
 const { layerList, dataVersion, townshipName } = require('./tiles');
 
@@ -52,6 +53,8 @@ async function readSetup(db) {
     layers: layerList(),
     version: await dataVersion(db), // in the tile addresses, so the browser drops its own copies too
     scored: await scoredAt(db),
+    mineralStates: await mappedStates(db),
+    sampled: (await db.query('SELECT EXISTS (SELECT 1 FROM app.township_geochem) AS yes')).rows[0].yes,
     claims: { ...claims, asOf },
     withdrawalsWithoutShape: hidden,
   };
@@ -102,22 +105,57 @@ const TYPE_NAME = `
   (SELECT x.product_name FROM land.withdrawal_rule x
     WHERE x.agency = w.agency AND x.product_code = w.product_code AND x.product_code <> '*' LIMIT 1) AS type_name`;
 
-// The mineral records that give a section its MRDS part: the ten nearest per commodity, inside it first.
+// Lets an index find the points: the test of near() starts from the point, which none can serve. No covered state reaches 50 north.
+const around = (geom, km) => `ST_Expand(${geom}, ${km} / (111.195 * cos(radians(50))) * 1.01, ${km} / 111.195 * 1.01)`;
+
+// The mineral records near a section, inside it first: per commodity the ten nearest that give it its mineral
+// part, then the five nearest that are only shown, with the reason.
 async function nearbyMinerals(db, sectionId, km) {
   const { rows } = await db.query(
     `WITH found AS MATERIALIZED (
        SELECT m.*, ST_Distance(m.geom::geography, s.geom::geography) / 1000 AS km
-         FROM land.section s JOIN geo.mrds m ON m.geom && ST_Expand(s.geom, 0.09, 0.05) AND ${near('m.geom', 's.geom', '$2::float8')}
+         FROM land.section s JOIN geo.mrds m ON m.geom && ${around('s.geom', '$2::float8')} AND ${near('m.geom', 's.geom', '$2::float8')}
         WHERE s.section_id = $1 AND NOT m.is_district
      )
-     SELECT commodity, dep_id AS id, site_name AS name, dev_status AS status, url, km::float8 AS km,
-            (SELECT string_agg(x.name, ', ' ORDER BY x.line, x.name) FROM geo.mrds_commodity x WHERE x.dep_id = r.dep_id) AS commodities
-       FROM (SELECT c.code AS commodity, m.*, row_number() OVER (PARTITION BY c.code ORDER BY m.km, m.dep_id) AS place
-               FROM found m JOIN app.commodity c ON ${countsFor('m', 'c')}) r
-      WHERE place <= 10 ORDER BY commodity, place`,
+, rated AS (
+       SELECT c.code AS commodity, NULL AS "whyNot", m.* FROM found m JOIN app.commodity c ON ${countsFor('m', 'c')}
+       UNION ALL
+       SELECT c.code, ${whyNotFor('m', 'c')}, m.* FROM found m JOIN app.commodity c ON ${showsUncounted('m', 'c')}
+     )
+     SELECT commodity, "whyNot", dep_id AS id, site_name AS name, dev_status AS status, url, note, km::float8 AS km,
+            (SELECT s.title FROM meta.source s WHERE s.code = r.source_code) AS source,
+            coalesce(all_commodities, (SELECT string_agg(x.name, ', ' ORDER BY x.line, x.name) FROM geo.mrds_commodity x WHERE x.dep_id = r.dep_id)) AS commodities
+       FROM (SELECT *, row_number() OVER (PARTITION BY commodity, "whyNot" IS NULL ORDER BY km, dep_id) AS place FROM rated) r
+      WHERE place <= CASE WHEN "whyNot" IS NULL THEN 10 ELSE 5 END ORDER BY commodity, "whyNot" IS NOT NULL, place`,
     [sectionId, km]
   );
   return rows;
+}
+
+// The geochemistry of a section: the figure of its township, and the nearest samples with a value that says something.
+const SAMPLES = 8;
+async function readGeochem(db, section, km) {
+  const figures = (await db.query('SELECT commodity_code AS code, sites, blank_sites AS blanks, score::float8 AS score, top_share::float8 AS "topShare" FROM app.township_geochem WHERE plss_id = $1', [section.plss_id])).rows;
+  const { rows } = await db.query(
+    `SELECT p.sample_key AS id, p.medium, p.collected, p.more_than AS "moreThan", p.au::float8, p.ag::float8, p.cu::float8, p.la::float8, p.ce::float8, p.y::float8, p.f::float8,
+            p.au_rank::float8 AS r_au, p.ag_rank::float8 AS r_ag, p.cu_rank::float8 AS r_cu, p.ree_rank::float8 AS r_ree,
+            ST_Distance(p.geom::geography, s.geom::geography) / 1000 AS km
+       FROM land.section s JOIN geo.sample p ON p.geom && ${around('s.geom', '$2::float8')} AND ${near('p.geom', 's.geom', '$2::float8')}
+      WHERE s.section_id = $1 AND NOT p.corner_only ORDER BY km, p.sample_key`,
+    [section.section_id, km]
+  );
+  const samples = {};
+  for (const code of ['au', 'ag', 'cu', 'ree', 'f']) {
+    const usable = rows.filter((r) => (code === 'f' ? r.f !== null : r['r_' + code] !== null));
+    samples[code] = {
+      total: usable.length,
+      nearest: usable.slice(0, SAMPLES).map((r) => ({
+        id: r.id, medium: r.medium, km: r.km, rank: r['r_' + code] ?? null,
+        values: (code === 'ree' ? ['la', 'ce', 'y'] : [code]).map((e) => ({ element: e, ppm: r[e], more: r.moreThan.includes(e) })),
+      })),
+    };
+  }
+  return { figures, samples, minSites: Number(await getSetting(db, 'geochem_min_sites')) };
 }
 
 // What lies on the section at a point: its surface managers, designations,
@@ -194,6 +232,21 @@ async function readPlace(db, lon, lat) {
      ORDER BY claim_name, serial_number`,
     argsWithPoint
   );
+  // Who owns the minerals, where a map says so.
+  const mapped = (await mappedStates(db)).includes(section ? section.state : state?.code);
+  const estate = !mapped ? [] : (
+    await db.query(
+      `SELECT * FROM (SELECT e.class, sum(${share('e.geom')})::float8 AS share ${from('land.mineral_estate e')} WHERE ST_Intersects(e.geom, a.geom) GROUP BY 1) x ${kept} ORDER BY share DESC`,
+      args
+    )
+  ).rows;
+  const under = !mapped || !section ? null : (
+    await db.query(
+      `SELECT split_share::float8 AS split, split_metal::float8 AS metal, split_nonmetal::float8 AS "nonMetal", unshown_share::float8 AS unshown
+         FROM app.cell_minerals WHERE grid_level = 'section' AND cell_id = $1`,
+      args
+    )
+  ).rows[0] ?? null;
   // Saved candidates with a cell in this section.
   const candidates = !section ? [] : (
     await db.query(
@@ -222,6 +275,8 @@ async function readPlace(db, lon, lat) {
     placedClaims: await withHolders(db, placed.rows),
     scores,
     candidates,
+    estate: { mapped, classes: estate, under },
+    geochem: section ? await readGeochem(db, section, scores.nearbyKm) : null,
     minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
   };
 }

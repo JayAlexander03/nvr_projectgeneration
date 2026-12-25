@@ -100,8 +100,8 @@ function card(c, place) {
   const form = el('form', { className: 'company-form' },
     el('label', {}, 'Mineral records count for, in %', percent, rest),
     el('label', {}, 'Records nearby for a full mineral score', full, el('small', {}, 'Fewer records give part of the score; the first ones count most.')),
-    el('div', { className: 'wide' }, el('strong', {}, 'MRDS names that count'), chips),
-    el('label', {}, 'Add an MRDS name', adder),
+    el('div', { className: 'wide' }, el('strong', {}, 'Names in the mineral records that count'), chips),
+    el('label', {}, 'Add a name', adder),
     el('div', { className: 'actions wide' },
       el('button', { type: 'button', className: 'quiet', onclick: add }, 'Add name'),
       el('button', { type: 'submit' }, 'Save')),
@@ -135,7 +135,8 @@ function draw() {
     d.tiers.tracked + ' for another tracked company, ' + d.tiers.untracked + ' for an untracked claimant and ' + d.tiers.private +
     ' for private individuals; ' + d.stakingFull + ' or more nearby gives the full staking part. Claims name no commodity, so that part is the same for all.';
   $('how-available').textContent = 'Availability, 0 to 100, is the share of the ground that is BLM or Forest Service land and under no closing designation, withdrawal or open claim. ' +
-    'It is a separate score: prospective ground can be fully claimed. The mineral records (USGS MRDS) stopped being updated in 2011 and are uneven, thin for rare earths and fluorite.';
+    'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and for rare earths and fluorite also the newer USGS and state records. ' +
+    'Records that are shown but do not count, such as the placers of Idaho\'s own list and fluorine in phosphate rock, are left out of the numbers below.';
   $('mrds-names').replaceChildren(...d.names.map((n) => el('option', { value: n.name })));
   $('list').replaceChildren(...d.commodities.map(card));
 }

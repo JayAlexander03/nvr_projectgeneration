@@ -85,6 +85,8 @@ test.beforeEach(async () => {
 });
 
 test('serves a tile for every layer, cut from the stored shapes', async () => {
+  await pool.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_ut', 'UT', 'X', 'hardrock', ${box(-117, 39, 0.01)})`);
+  await pool.query("INSERT INTO geo.sample (sample_key, medium, cu, cu_rank, geom) VALUES ('t', 'soil', 40, 80, ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
   for (const [name, layer] of Object.entries(LAYERS)) {
     const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));
     const [, x, y] = tileAt(-116.997, 39.003, z);
@@ -94,6 +96,7 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
     const tile = Buffer.from(await reply.arrayBuffer());
     assert.ok(tile.includes(Buffer.from(name)), name + ' names its layer');
   }
+  await pool.query('TRUNCATE land.mineral_estate, geo.sample');
   const [z, x, y] = tileAt(-116.997, 39.003, 12);
   const claims = Buffer.from(await (await fetch(`${base}/tiles/claims/${z}/${x}/${y}.pbf`)).arrayBuffer());
   assert.ok(claims.includes(Buffer.from('GOLD BAR 1')));
@@ -168,6 +171,41 @@ test('reports what lies on the section clicked', async () => {
   assert.equal(place.claims[0].location_date, '2020-03-01');
   assert.deepEqual(place.placedClaims.map((c) => [c.serial_number, c.quarters, c.basis, c.reading, c.holders[0].inferred]),
     [['NV3', ['NE'], 'listed_section', 'plain_number', true]]);
+});
+
+test('reports mineral ownership and geochemistry beside the scores', async () => {
+  const read = async () => (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
+  let place = await read();
+  assert.deepEqual(place.estate, { mapped: false, classes: [], under: null });
+  assert.deepEqual([place.geochem.figures, place.geochem.samples.au], [[], { total: 0, nearest: [] }]);
+
+  await pool.query("UPDATE land.section SET state = 'UT'");
+  await pool.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('minerals_ut', 'ok', now())");
+  await pool.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_ut', 'UT', 'X', 'hardrock', ${box(-117, 39, 0.005, 0.01)})`);
+  await pool.query("INSERT INTO app.cell_minerals VALUES ('section', 'NV210260N0480E0SN010', 50, 25, 10, 0)");
+  await pool.query("INSERT INTO app.township_geochem VALUES ('NV210260N0480E0', 'au', 7, 81, 20), ('NV210260N0480E0', 'cu', 2, NULL, 0)");
+  await pool.query(`INSERT INTO geo.sample (sample_key, medium, au, au_rank, f, more_than, corner_only, geom) VALUES
+    ('a', 'sediment', 0.02, 91, 1200, '{f}', false, ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326)),
+    ('b', 'rock', -10, NULL, NULL, '{}', false, ST_SetSRID(ST_MakePoint(-116.997, 39.004), 4326)),
+    ('c', 'soil', 5, 99, NULL, '{}', true, ST_SetSRID(ST_MakePoint(-116.997, 39.004), 4326)),
+    ('d', 'soil', 5, 99, NULL, '{}', false, ST_SetSRID(ST_MakePoint(-116, 39.004), 4326))`);
+  await finishSync();
+  const { version } = await readSetup(pool);
+  place = await read();
+  assert.equal(place.estate.mapped, true);
+  assert.deepEqual(place.estate.classes.map((x) => [x.class, Math.round(x.share * 100)]), [['hardrock', 50]]);
+  assert.deepEqual(place.estate.under, { split: 50, metal: 25, nonMetal: 10, unshown: 0 });
+  assert.deepEqual(place.geochem.figures.map((x) => [x.code, x.sites, x.score]).sort(), [['au', 7, 81], ['cu', 2, null]]);
+  // A value that says nothing, a sample placed only on a map corner and one far away are left out.
+  assert.deepEqual(place.geochem.samples.au.nearest.map((x) => [x.id, x.rank]), [['a', 91]]);
+  assert.deepEqual(place.geochem.samples.f.nearest[0].values, [{ element: 'f', ppm: 1200, more: true }]);
+  const tile = async (name, z) => { const [, x, y] = tileAt(-116.997, 39.003, z); return Buffer.from(await (await fetch(`${base}/tiles/${name}/${z}/${x}/${y}.pbf?v=${version}`)).arrayBuffer()); };
+  const townships = await tile('township-scores', 10);
+  assert.ok(townships.includes('g_au') && !townships.includes('g_cu'), 'too few samples is not a figure');
+  assert.ok((await tile('section-scores', 12)).includes('s_metal'));
+  assert.ok((await tile('mineral-estate', 12)).includes('hardrock'));
+  assert.ok((await tile('samples', 12)).includes('r_au'));
+  await pool.query('TRUNCATE land.mineral_estate, app.cell_minerals, app.township_geochem, geo.sample');
 });
 
 test('where no section is loaded, reports what lies at the point', async () => {

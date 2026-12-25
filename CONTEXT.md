@@ -38,7 +38,19 @@ Designated wilderness, national monuments, national conservation areas and simil
 A table, reviewed by the geologist, that says which withdrawal types and statuses close land to location.
 
 **Mineral estate**
-Who owns the minerals, which can differ from who manages the surface. Not handled yet: the app considers surface management only until Phase 5 adds it.
+Who owns the minerals, which can differ from who manages the surface. Mapped for seven states; the others read "not mapped". It never changes availability.
+
+**Private land over federal minerals (split estate)**
+Private surface under which the United States kept the hardrock minerals. A category of its own: possible under special rules, can be picked for a candidate, never counted as likely open.
+
+**Minerals not shown**
+Federal land where the map shows no federal minerals open to claims. Flagged; it stays open in the scores, because the maps have gaps.
+
+**Not counted**
+A mineral record that is shown and does not enter the score: a placer of Idaho's own list, fluorine in phosphate rock, or a trace.
+
+**Geochemistry**
+A 0 to 100 figure for a township: where its sediment and soil samples stand among all samples of the same kind and method. About 50 is ordinary. Shown beside prospectivity, never part of it.
 
 **Grid**
 Township, section, and quarter-quarter section (40 acres). The map shows larger cells when zoomed out and smaller cells when zoomed in.

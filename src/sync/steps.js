@@ -16,11 +16,21 @@ const { syncAlerts } = require('./alerts');
 const { syncMrds } = require('./mrds');
 const { syncCandidates } = require('./candidates');
 const { syncAvailability, syncProspectivity } = require('./scores');
+const { createHubClient } = require('../hub');
+const { syncUsfsWithdrawals } = require('./usfs-withdrawals');
+const { SOURCES: MINE_SOURCES, syncMines } = require('./mines');
+const { SOURCES: ESTATE_SOURCES, syncMineralEstate } = require('./mineral-estate');
+const { syncCellMinerals } = require('./cell-minerals');
+const { syncGeochem, syncTownshipGeochem } = require('./geochem');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue. `after` names the steps a derived step
 // is worked out from: it is due whenever one of them is, whatever its own age.
 const HOLDERS = ['claims', ...LISTINGS.map((source) => source.replace('claims_', 'names-').replaceAll('_', '-'))];
+const stepName = (source) => source.replaceAll('_', '-');
+const MINES = MINE_SOURCES.map(stepName); // mines-usmin, mines-id ... mines-or
+const ESTATE = Object.keys(ESTATE_SOURCES).map(stepName); // minerals-co ... minerals-or-wa
+const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'surface'];
 const STEPS = {
   states: { source: 'blm_states', once: true, run: syncStates },
   claims: { source: 'blm_claims_open', run: syncOpenClaims },
@@ -34,6 +44,8 @@ const STEPS = {
   // Who holds each claim and at what tier: after every listed and inferred holder is known.
   'claim-owners': { source: 'claim_owners', after: [...HOLDERS, 'inferred-owners'], run: syncClaimOwners },
   withdrawals: { source: 'blm_withdrawals', run: syncWithdrawals },
+  // From the Forest Service's open data site: its own server does not answer.
+  'usfs-withdrawals': { source: 'usfs_withdrawals', run: (db, arcgis, options) => syncUsfsWithdrawals(db, createHubClient(), options) },
   wilderness: { source: 'blm_wilderness_wsa', run: syncDesignation('blm_wilderness_wsa') },
   'study-areas': { source: 'blm_wsa', run: syncDesignation('blm_wsa') },
   monuments: { source: 'blm_monuments_nca', run: syncDesignation('blm_monuments_nca') },
@@ -43,6 +55,13 @@ const STEPS = {
   grid: { source: 'blm_plss', once: true, run: syncGrid },
   // The USGS stopped updating it in 2011. After the grid, to say how many records lie outside it.
   mrds: { source: 'usgs_mrds', once: true, run: syncMrds },
+  // Rare earths and fluorite from newer sources; after MRDS, whose record of a mine is the one that counts.
+  ...Object.fromEntries(MINE_SOURCES.map((source) => [stepName(source), { source, run: syncMines(source) }])),
+  // Who owns the minerals, a step per BLM state office. A layer not edited since is not read again.
+  ...Object.fromEntries(Object.keys(ESTATE_SOURCES).map((source) => [stepName(source), { source, run: syncMineralEstate(source) }])),
+  // The USGS samples are read again only when the USGS changed them.
+  geochem: { source: 'usgs_geochem', run: syncGeochem },
+  'township-geochem': { source: 'township_geochem', after: ['geochem', 'grid'], run: syncTownshipGeochem },
   // Reads only what the claims, names and grid steps stored, so it follows them.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the open claims and the grid: it measures each closed claim against both.
@@ -53,13 +72,14 @@ const STEPS = {
   // The two scores of every township and section, after everything they rest on.
   availability: {
     source: 'cell_land', run: syncAvailability,
-    after: ['claims', 'claims-on-grid', 'withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'surface', 'grid'],
+    after: ['claims', 'claims-on-grid', ...CLOSURES, 'grid'],
   },
-  prospectivity: { source: 'cell_prospectivity', after: ['mrds', 'claims', 'claim-owners', 'claims-on-grid', 'grid'], run: syncProspectivity },
+  'cell-minerals': { source: 'cell_minerals', after: [...ESTATE, 'claims', 'claims-on-grid', ...CLOSURES, 'grid'], run: syncCellMinerals },
+  prospectivity: { source: 'cell_prospectivity', after: ['mrds', ...MINES, 'claims', 'claim-owners', 'claims-on-grid', 'grid'], run: syncProspectivity },
   // Saved candidates against the new claims and closures; the holders, to name who claimed.
   candidates: {
     source: 'candidate_check', run: syncCandidates,
-    after: ['claims', 'claims-on-grid', 'claim-owners', 'withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'surface'],
+    after: ['claims', 'claims-on-grid', 'claim-owners', ...CLOSURES, ...ESTATE],
   },
   // Reads only what the steps above stored, so it comes last.
   alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans'], run: syncAlerts },

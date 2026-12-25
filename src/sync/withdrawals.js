@@ -29,7 +29,7 @@ function syncWithdrawals(db, arcgis, { date = today(), onProgress = () => {} } =
     if (odd > 0) throw new Error('stopped: ' + odd + ' records repeat a case number or have none. Nothing was changed.');
 
     const result = await inTransaction(db, async () => {
-      const known = (await db.query('SELECT count(*)::int AS n FROM land.withdrawal')).rows[0].n;
+      const known = (await db.query('SELECT count(*)::int AS n FROM land.withdrawal WHERE agency = $1', [AGENCY])).rows[0].n;
       const saved = await db.query(
         `INSERT INTO land.withdrawal AS w (agency, case_number, case_name, product_code, disposition,
                 last_action, mineral_segregation, geo_state, acres, land_description,
@@ -60,7 +60,8 @@ function syncWithdrawals(db, arcgis, { date = today(), onProgress = () => {} } =
         await db.query(
           `SELECT count(*) FILTER (WHERE effect IS NULL)::int AS undecided,
                   count(*) FILTER (WHERE effect IS DISTINCT FROM 'open' AND geom IS NULL)::int AS closing_no_shape
-             FROM land.withdrawal WHERE is_current`
+             FROM land.withdrawal WHERE is_current AND agency = $1`,
+          [AGENCY]
         )
       ).rows[0];
       const n = (x) => x.toLocaleString('en-US');
@@ -73,8 +74,9 @@ function syncWithdrawals(db, arcgis, { date = today(), onProgress = () => {} } =
         await db.query(
           `SELECT DISTINCT upper(trim(part)) AS term
              FROM land.withdrawal, regexp_split_to_table(mineral_segregation, ',(?!\\s)') AS part
-            WHERE is_current AND trim(part) <> ''
-              AND NOT EXISTS (SELECT 1 FROM land.segregation_rule s WHERE s.term = upper(trim(part))) ORDER BY 1`
+            WHERE is_current AND agency = $1 AND trim(part) <> ''
+              AND NOT EXISTS (SELECT 1 FROM land.segregation_rule s WHERE s.term = upper(trim(part))) ORDER BY 1`,
+          [AGENCY]
         )
       ).rows.map((r) => r.term);
       if (newWordings.length > 0) warnings.push('Segregation wordings without a rule: ' + newWordings.join('; ') + '.');

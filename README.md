@@ -10,11 +10,11 @@ Commodities at launch: gold, silver, copper, rare earth elements, fluorite.
 
 ## Status
 
-Version 0.4.0, Phase 1 built; the geologist's checks remain.
+Phases 1 to 5 are built; the state of each is in [HANDOFF.md](HANDOFF.md).
 
 | Done | Next |
 | --- | --- |
-| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; claims without a shape placed on sections; Explorer map; Data health page | The geologist's review of the draft withdrawal rules and hand check of 20 sections; then Phase 2, claim monitoring |
+| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; claims without a shape placed on sections; Explorer map; Data health page; claim monitoring; prospectivity; candidates; Forest Service withdrawals, more mine records, mineral ownership and geochemistry | The geologist's review of the withdrawal rules and of the mineral ownership codes |
 
 ## Layout
 
@@ -51,7 +51,9 @@ notes, is in the `meta.source` table (see `db/migrations`).
 - Land status: BLM surface management, withdrawals and designations, which include USFS land.
 - Grid: BLM PLSS townships, sections and quarter-quarters.
 - Map background: OpenStreetMap tiles, the only thing fetched while the map is in use.
-- Geology: USGS MRDS.
+- Geology: USGS MRDS, USMIN and nine states' mine records; USGS rock, sediment and soil samples.
+- Mineral ownership: BLM state offices.
+- Forest Service withdrawals: ArcGIS Hub.
 
 The app reports ground as likely open, never as confirmed open. County
 records and a field check remain necessary before staking.

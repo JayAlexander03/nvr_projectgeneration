@@ -2,8 +2,8 @@
 
 Written 24 December 2026, at the end of the planning session, for whoever
 continues the build in Claude Code, and kept current after each build session.
-Last checked against the code and the database on 25 December 2026, after the
-Explorer map was built. This file is self-contained: the planning
+Last checked against the code and the database on 26 December 2026, after
+Phase 5 was built. This file is self-contained: the planning
 conversation and the online spec are not needed to carry on.
 
 - Repository: https://github.com/JayAlexander03/nvr_projectgeneration
@@ -41,6 +41,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes on the data of 24 December; run it again after the weekly sync due 31 December. See section 10, Phase 2 |
 | Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The owner confirmed the sample sections and the district list. See section 10, Phase 3 |
 | Phase 4, candidates | Built on 25 December 2026: 40-acre cells copied one township at a time, outlining in the Explorer, the Candidates page, export as KML, GeoJSON and Shapefile, a check of every candidate after each sync with an alert, and links from Falling open (migration 025, step `candidates`). The acceptance check passes. See section 10, Phase 4 |
+| Phase 5, more evidence | Built, loaded and reviewed on 25 December 2026: Forest Service withdrawals, mine records of ten more sources, mineral ownership, geochemistry (migrations 026 to 030). Two review sheets wait for the geologist. See section 10, Phase 5 |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
 | Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
 
@@ -87,7 +88,12 @@ exploration and land status reports), vrify.com (prospectivity).
 | `public/outline.js` | The outline mode of the Explorer |
 | `src/export.js` | A candidate as KML, GeoJSON or zipped Shapefile, written by hand, no library |
 | `src/sync/candidates.js` | Step `candidates`: judges every saved candidate again, marks cells in conflict and raises the alert |
-| `src/sync/steps.js` | The 30 sync steps in running order; add new ones here |
+| `db/migrations/026_usfs_withdrawals.sql` to `029_geochemistry.sql`, `030_phase5_review.sql` | Phase 5: the withdrawal kinds and their draft rules, the sources beside MRDS, mineral ownership, samples and township figures; 030 holds what the review changed |
+| `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
+| `src/sync/mines.js` | Steps `mines-*`: records of rare earths and fluorite from the USGS and nine states, and `markMineRepeats`, so that a mine counts once |
+| `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
+| `src/sync/geochem.js` | Steps `geochem` and `township-geochem`: USGS samples, their ranks, and a figure per township |
+| `src/sync/steps.js` | The 51 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -96,7 +102,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 176 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 250 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -113,8 +119,8 @@ spatial index; 27 sources, 5 commodities, 13 settings.
 After migrations 003 to 010, the same day: 12 geometry columns, still all
 EPSG:4326 with a spatial index; 30 sources, 27 of them active; 5 commodities;
 16 settings. Migrations 011 to 021, applied 25 December 2026, make it 14 geometry
-columns, 32 sources and 29 active. Migrations 022 to 025, the same day, add the scores and the candidates (section 10). This database applied 007 and 008 before 006, and 010 before 009,
-because 006 and 009 arrived from the parallel session. The tests apply all twenty-one
+columns, 32 sources and 29 active. Migrations 022 to 025, the same day, add the scores and the candidates (section 10). With 026 to 030 (Phase 5) there are 55 sources, 53 of them active, and 32 settings. This database applied 007 and 008 before 006, and 010 before 009,
+because 006 and 009 arrived from the parallel session. The tests apply all of them
 in name order on an empty database, and pass.
 
 - No passwords for now. The container uses trust authentication and is bound
@@ -199,7 +205,7 @@ claimant names, so it belongs with Phase 2.
 | Withdrawals | Closed by a rule table of withdrawal type and status (`land.withdrawal_rule`), drafted by the app and reviewed by the geologist before Phase 1 ends; pending applications count as closed |
 | Status Records | Do not close land |
 | Closed except to metals | Open for gold, silver and copper; closed for fluorite and rare earths (`app.commodity.is_metal`) |
-| Mineral estate | Not in the app yet; Phase 5 adds it (owner, 25 December 2026). Federal minerals under private surface become their own category, pickable with a warning, never likely open. Federal surface without claimable federal minerals is flagged and stays open |
+| Mineral estate | In the app since Phase 5 (owner, 25 December 2026). Federal minerals under private surface become their own category, pickable with a warning, never likely open. Federal surface without claimable federal minerals is flagged and stays open |
 | Grid by zoom | Township, then section, then quarter-quarter. Townships and sections are scored during sync; quarter-quarters on demand |
 | Candidate unit | Quarter-quarter section (40 acres), shown only when outlining candidates |
 | Quarter-quarter source | BLM's own cells, copied one township at a time the first time the geologist outlines there, then kept in `land.quarter_quarter` (owner, 25 December 2026). This is the one exception to "never query a government server at map time" |
@@ -257,7 +263,7 @@ Everything is copied into the local database first.
 | 2. Claim monitoring | Claimant enrichment, inferred owners, Activity, Companies and Falling open pages | A week's new claims match BLM's service; top 20 stakers match a manual tally |
 | 3. Prospectivity | MRDS load, aliases, both scores at township and section level, Commodities page | Known districts for each commodity rank in the top tier; availability agrees with the hand-checked sections of Phase 1 |
 | 4. Candidates | Quarter-quarter outlining, on-demand scoring, Candidates page with report and export | A candidate can be outlined, saved, reopened and exported without overlapping an active claim |
-| 5. More evidence | Forest Service withdrawals, mine records, mineral ownership, geochemistry. No cloud: the app stays on this PC | Surveyed and decided, not built: [docs/phase-5-survey.md](docs/phase-5-survey.md). Acceptance checks to be agreed with the plan |
+| 5. More evidence | Forest Service withdrawals, mine records, mineral ownership, geochemistry. No cloud: the app stays on this PC | Built (section 10). The checks of Phase 3 pass again: 20 of 20 sections, 23 of 25 districts |
 
 Suggested order inside Phase 1:
 
@@ -613,7 +619,7 @@ Agreed with the owner: the seven steps built in one go, a 5 km radius for minera
 - Staking part: claims weighted by tier (3, 2, 1, 0.5; a claim with no known holder counts 1), full at 100 (`staking_full_weight`). It is the same for every commodity, since claims name none. The cell's own claims count too.
 - So ground with no matching record never passes 40, and ground with the full number of records is at least 60.
 
-**Availability** is the share of the cell that is BLM or Forest Service surface and under no closing designation, closing withdrawal or open claim. A claim placed without a shape takes its whole section. There are two figures, for metals and for non-metals. Private land is given apart. Townships are worked out themselves, not summed from sections. The overlays snap to a grid of 1e-9 degrees: without it, PostGIS 3.4 with GEOS 3.9 silently lost whole shapes where another only grazed the cell, and 13 sections or more were wrong. Each run now checks that no cell's shares contradict each other and warns if one does. It will not run until every source that closes ground was loaded once. It is an upper bound: Forest Service withdrawals are not loaded, 105 closing withdrawals have no shape, 6,914 claims cannot be placed, and mineral estate is not checked. California's private land is stored as undetermined, so it shows as excluded and not as private.
+**Availability** is the share of the cell that is BLM or Forest Service surface and under no closing designation, closing withdrawal or open claim. A claim placed without a shape takes its whole section. There are two figures, for metals and for non-metals. Private land is given apart. Townships are worked out themselves, not summed from sections. The overlays snap to a grid of 1e-9 degrees: without it, PostGIS 3.4 with GEOS 3.9 silently lost whole shapes where another only grazed the cell, and 13 sections or more were wrong. Each run now checks that no cell's shares contradict each other and warns if one does. It will not run until every source that closes ground was loaded once. It is an upper bound: 105 closing withdrawals have no shape, 6,914 claims cannot be placed, and mineral estate does not enter it (Phase 5 added Forest Service withdrawals and shows mineral estate beside it). California's private land is stored as undetermined, so it shows as excluded and not as private.
 
 **When it is worked out.** Both steps run in every weekly sync, together about four minutes. A weight edit counts at once; new names or a new full count redo that commodity (gold about 20 seconds); a company edit that touches recent claims redoes the staking part (about 3 seconds). Any of these makes the map drop its old tiles, the browser's copies too, since the tile addresses carry a data version. `npm run companies:load` redoes the staking part as well.
 
@@ -657,20 +663,36 @@ The owner's decisions are in section 5. Measured before building:
 - **Scores.** Availability is that of the outline itself. Prospectivity is that of its sections, weighted by acres, since MRDS positions are not good to 40 acres.
 - **After a sync** the step `candidates` marks cells now claimed or closed, clears marks that no longer hold, and raises one alert per candidate for newly marked cells; none for rejected candidates. The page and the exports judge the cells when asked, so they are right even when that step did not run.
 - **Acceptance check**, in the browser on real data (NV T18N R53E): a candidate was outlined, saved, reopened, enlarged and saved again, commented on, moved to Reviewing, exported in the three formats and deleted. A claimed cell was refused by the map and, sent directly, by the server. The files were read back by the tests, not in a GIS program: open one in QGIS or Google Earth once.
-- **Limits.** BLM draws claims as whole quarter sections, so a claimed cell may be partly free. Forest Service withdrawals are not loaded. Candidates exist only in this database: no sync can bring them back, so the daily backup (section 11) is the only second copy.
+- **Limits.** BLM draws claims as whole quarter sections, so a claimed cell may be partly free. Candidates exist only in this database: no sync can bring them back, so the daily backup (section 11) is the only second copy.
 
 ### Phase 5: survey, 25 December 2026
 
-The sources, corrected figures, proposed order and the owner's decisions are in
-[docs/phase-5-survey.md](docs/phase-5-survey.md). Nothing is built. Until it is,
-about 0.8 million acres of Forest Service ground show as open although they are
-probably closed: North Fork (Flathead, Montana), Valle Vidal (New Mexico) and
-Bull Run (Oregon) are the largest.
+The sources, corrected figures and the owner's decisions are in
+[docs/phase-5-survey.md](docs/phase-5-survey.md).
+
+### Phase 5: more evidence, built 25 December 2026
+
+All four parts are loaded into the real database (migrations 026 to 030), reviewed independently, and corrected.
+
+- **Forest Service withdrawals** (step `usfs-withdrawals`): 2,968 records in the covered states beside BLM's: 2,531 close land, 118 close all but metals, 319 stay open. Every kind has a draft rule for the geologist: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md). Power sites stay open, but licensed or unclear power projects close (248 records, about 189,400 acres). Only 68 records are in California, so its forest ground can still look open wrongly. Hub gives a dated copy; ids change between copies and are followed by name and acreage. A decision on a single withdrawal (`land.withdrawal_case_rule`) that cannot be followed raises a warning.
+- **Effect on availability**: metals 217.60 to 216.56 million acres, non-metals 217.13 to 214.57. No section went up.
+- **Mine records** (steps `mines-usmin` and one per state): 1,420 records of rare earths and fluorite from ten sources in `geo.mrds`, 852 of them repeats of a mine already recorded. Gold, silver and copper stay on MRDS. Sections with a record nearby: rare earths 20,556, fluorite 29,293 (30,559 before, as fluorine in phosphate rock no longer counts). Idaho's own placers, phosphate fluorine and Wyoming's trace code are shown as "not counted".
+- **When two records are one mine** (`markMineRepeats`): the same name within 500 m; the same commodity in two sources within 500 m, unless the state lists the mine itself beside it; the same full name and commodity in two sources within 1,500 m (`mines_same_name_m`).
+- **Mineral ownership** (steps `minerals-*`, `cell-minerals`): seven states. 27.3 million acres are private land over federal minerals; 6.28 million acres of federal land show none that can be claimed. Neither changes a score. AZ, CA, ID and NV read "not mapped", never "none". How the codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md). A few border sections are flagged wrongly.
+- **Geochemistry** (steps `geochem`, `township-geochem`): 776,926 USGS samples. Each value is ranked within its medium and method; a township's figure is the average of at least 5 sediment or soil sites, else "not enough samples". Townships with a figure: copper 11,316, rare earths 12,869, silver 11,180, gold 8,972. It is beside the score, never in it.
+- **Crude methods.** Much gold and silver was measured by methods that find only rich samples. A find is ranked above all samples in which its method found nothing at or below that value. Those blanks enter the township average at their middle place (`blank_sites`), but do not count towards the 5 sites.
+- **How far to trust it.** Compared with townships that hold a mineral record of the commodity, where 0.5 is chance: rare earths 0.66, copper 0.59, silver 0.57, gold 0.55. It is weak evidence, weakest for gold. Figures can also step where one survey ends and another begins.
+- **Checks.** 20 of 20 sample sections agree. 23 of 25 known districts reach 60 (22 before): Bear Lodge went from 19 to 60; Cortez has 56 and Northgate 58. The ownership shares of 40 sections agree with random points within 2 percentage points. Reports take about 0.3 seconds.
+- **Time and size.** All steps take about 17 minutes. The samples are read again only when the USGS changes them. The database is 4.4 GB, a backup 1.08 GB.
 
 ## 11. Open items
 
-- [ ] Build Phase 5, Forest Service withdrawals first (section 10).
-- [ ] The geologist's review of the Forest Service withdrawal rules, once drafted.
+- [x] Build Phase 5 (section 10).
+- [ ] The geologist's review of the Forest Service withdrawal rules, 7 questions: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
+- [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md).
+- [ ] Owner decision: do rare earth placers of Idaho in MRDS count? Only those of Idaho's own list are left out now. 105 MRDS records with "placer" in the name still count, as do some repeats of the same placers.
+- [ ] Owner decisions on defaults of Phase 5: Wyoming's trace code `T` (6 records, not counted) and rare earths in phosphate rock (30 records, counted).
+- [ ] The folder `legacy/v0.2` was missing from the disk on 26 December 2026; git still has it. Ask the owner whether to restore it or to commit the deletion.
 - [ ] Owner decision, not asked yet: may probably-private land in California, now stored as undetermined, be picked as a candidate?
 - [x] Database up on the owner's PC with PostGIS; migrations applied (section 3).
 - [x] `git init`, first commit and push to GitHub.
@@ -710,5 +732,5 @@ Bull Run (Oregon) are the largest.
 | The claimant services are run by one state agency with no published schedule or terms | Local history; manual import of the BLM report as fallback |
 | Claimant data lags BLM by weeks | Inferred owner, labelled |
 | Claim footprints are quarter sections | Conservative availability, clear labelling, field verification outside the app |
-| MRDS is old and uneven, thin for rare earths and fluorite | USMIN, state records and geochemistry in Phase 5 |
+| MRDS is old and uneven, thin for rare earths and fluorite | USMIN, state records and geochemistry, added in Phase 5; still thin for gold, silver and copper after 2011 |
 | The app says "likely open", never "confirmed open" | Keep that wording everywhere in the interface |

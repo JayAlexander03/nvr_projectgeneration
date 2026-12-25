@@ -16,12 +16,25 @@ const scoreJoins = (level, id) => `
   LEFT JOIN app.cell_mrds m ON m.grid_level = '${level}' AND m.cell_id = ${id} AND m.commodity_code = c.code
   LEFT JOIN app.cell_staking k ON k.grid_level = '${level}' AND k.cell_id = ${id}`;
 
-// Whether MRDS record `m` counts for commodity `c`: not a district summary, and of the records of one mine only the first that has the commodity.
+// Whether mineral record `m` counts for commodity `c`: not a district summary, not one that is only shown
+// (geo.mrds_commodity.why_not), and of the records of one mine only the first that has the commodity.
 const countsFor = (m, c) => `(NOT ${m}.is_district
-  AND EXISTS (SELECT 1 FROM geo.mrds_commodity x WHERE x.dep_id = ${m}.dep_id AND x.name = ANY (${c}.mrds_aliases))
+  AND EXISTS (SELECT 1 FROM geo.mrds_commodity x WHERE x.dep_id = ${m}.dep_id AND x.counts AND x.name = ANY (${c}.mrds_aliases))
   AND NOT EXISTS (SELECT 1 FROM geo.mrds o JOIN geo.mrds_commodity x USING (dep_id)
-                   WHERE x.name = ANY (${c}.mrds_aliases)
+                   WHERE x.counts AND x.name = ANY (${c}.mrds_aliases)
                      AND (o.dep_id = ${m}.duplicate_of OR (o.duplicate_of = ${m}.duplicate_of AND o.dep_id < ${m}.dep_id))))`;
+
+// Why record `m` is shown for commodity `c` and does not count: placer, phosphate or trace. Null when it counts or lacks it.
+const whyNotFor = (m, c) => `(SELECT min(x.why_not) FROM geo.mrds_commodity x
+  WHERE x.dep_id = ${m}.dep_id AND NOT x.counts AND NOT ${m}.is_district AND x.name = ANY (${c}.mrds_aliases)
+    AND NOT EXISTS (SELECT 1 FROM geo.mrds_commodity y WHERE y.dep_id = ${m}.dep_id AND y.counts AND y.name = ANY (${c}.mrds_aliases)))`;
+
+// Whether the map and the report show record `m` as not counted for `c`: once per mine, and not where another record of
+// the mine counts. A mine can be known by a record that does not name the commodity at all, so repeats are looked at too.
+const showsUncounted = (m, c) => `CASE WHEN ${whyNotFor(m, c)} IS NULL THEN false ELSE NOT EXISTS (
+  SELECT 1 FROM geo.mrds_commodity x JOIN geo.mrds o USING (dep_id)
+   WHERE o.dep_id <> ${m}.dep_id AND coalesce(o.duplicate_of, o.dep_id) = coalesce(${m}.duplicate_of, ${m}.dep_id) AND x.name = ANY (${c}.mrds_aliases)
+     AND (x.counts OR o.dep_id = ${m}.duplicate_of OR (o.duplicate_of = ${m}.duplicate_of AND o.dep_id < ${m}.dep_id))) END`;
 
 // When both scores were last worked out; null until they are.
 async function scoredAt(db) {
@@ -71,7 +84,7 @@ async function readCommodities(db) {
            SELECT o.code, count(DISTINCT coalesce(m.duplicate_of, m.dep_id))::int AS records
              FROM (SELECT code, unnest(mrds_aliases) AS name FROM app.commodity) o
              JOIN geo.mrds_commodity x ON x.name = o.name JOIN geo.mrds m USING (dep_id)
-            WHERE NOT m.is_district
+            WHERE NOT m.is_district AND x.counts
             GROUP BY o.code) r USING (code) ORDER BY c.priority, c.code`
     )
   ).rows;
@@ -157,4 +170,4 @@ function createCommodities(pool) {
   return { list: () => readCommodities(pool), save, reorder };
 }
 
-module.exports = { createCommodities, commodityFields, readCellScores, countsFor, scoreJoins, PROSPECTIVITY, scoredAt };
+module.exports = { createCommodities, commodityFields, readCellScores, countsFor, whyNotFor, showsUncounted, scoreJoins, PROSPECTIVITY, scoredAt };

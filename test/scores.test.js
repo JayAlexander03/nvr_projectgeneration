@@ -8,6 +8,7 @@ const { connect, createPool } = require('../src/db');
 const { createApp } = require('../src/app');
 const { syncMrds } = require('../src/sync/mrds');
 const { syncAvailability, syncProspectivity } = require('../src/sync/scores');
+const { syncCellMinerals } = require('../src/sync/cell-minerals');
 const { createTiles } = require('../src/tiles');
 const { LOCK_KEY } = require('../src/sync/run');
 const { createScratchDatabase } = require('./helpers/scratch-database');
@@ -51,7 +52,7 @@ test.after(async () => {
 // Section 2, to its east, is all Forest Service land.
 test.beforeEach(async () => {
   await db.query(`TRUNCATE claims.claim, claims.claim_owner, claims.claim_placement, land.state, land.township, land.section, land.surface,
-                  land.designation, land.withdrawal, geo.mrds, app.cell_land, app.cell_staking, app.cell_mrds, app.township_score_history, meta.sync_run CASCADE`);
+                  land.designation, land.withdrawal, geo.mrds, land.mineral_estate, app.cell_minerals, app.cell_land, app.cell_staking, app.cell_mrds, app.township_score_history, meta.sync_run CASCADE`);
   await db.query("UPDATE meta.setting SET value = 'NV' WHERE key = 'states'");
   await db.query("UPDATE app.commodity SET w_mrds = 0.6, w_staking = 0.4, mrds_full = 3");
   await db.query("UPDATE app.commodity SET mrds_aliases = '{Gold}', priority = 1 WHERE code = 'au'");
@@ -69,7 +70,7 @@ test.beforeEach(async () => {
     ('BLM', 'W2', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), ${box(-117, 39, 0.01)}),
     ('BLM', 'W3', '231201', 'Status Record', NULL, now(), now(), ${box(-117, 39, 0.02)})`);
   await db.query('SELECT land.apply_withdrawal_rules()');
-  for (const source of ['blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'blm_sma', 'blm_plss', 'usgs_mrds']) {
+  for (const source of ['blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_withdrawals', 'usfs_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'blm_sma', 'blm_plss', 'usgs_mrds']) {
     await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
   }
   await claim('C1', box(-117, 39, 0.005));
@@ -129,6 +130,59 @@ test('a closure that only grazes a cell does not hide the others', async () => {
   await syncAvailability(db);
   near((await land('section', S2)).avail_metal, 0);
   assert.equal((await rows('SELECT status FROM meta.sync_run ORDER BY id DESC LIMIT 1'))[0].status, 'ok');
+});
+
+test('a Forest Service withdrawal closes land like one of BLM', async () => {
+  await db.query(`INSERT INTO land.withdrawal (agency, case_number, product_code, disposition, first_seen, last_seen, geom) VALUES
+    ('USFS', '1', 'USFS RECLAMATION', 'Authorized', now(), now(), ${box(-116.99, 39, 0.005, 0.01)}),
+    ('USFS', '2', 'USFS COAL CLASSIFICATION', 'Authorized', now(), now(), ${box(-116.985, 39, 0.0025, 0.01)}),
+    ('USFS', '3', 'USFS POWER', 'Authorized', now(), now(), ${box(-116.99, 39, 0.01)})`);
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  await syncAvailability(db);
+  const s2 = await land('section', S2);
+  near(s2.avail_metal, 50);
+  near(s2.avail_nonmetal, 25);
+});
+
+// Federal minerals lie under all of section 1 and the west half of section 2.
+const mapMinerals = async () => {
+  await db.query("UPDATE land.township SET state = 'UT'");
+  await db.query("UPDATE land.section SET state = 'UT'");
+  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('minerals_ut', 'ok', now())");
+  await db.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES
+    ('minerals_ut', 'UT', 'X', 'hardrock', ${box(-117, 39, 0.015, 0.01)}), ('minerals_ut', 'UT', 'A', 'acquired', ${box(-116.985, 39, 0.005, 0.01)})`);
+};
+
+test('private land over federal minerals is its own figure and never likely open', async () => {
+  await assert.rejects(syncCellMinerals(db), /load the mineral ownership first/);
+  await syncAvailability(db);
+  const before = await rows('SELECT * FROM app.cell_land ORDER BY 1, 2');
+  await mapMinerals();
+  const r = await syncCellMinerals(db);
+  assert.match(r.message, /^In UT: /);
+  assert.ok(r.warnings.some((w) => /Mineral ownership of CO, /.test(w)), 'says which maps are missing');
+  const cell = async (id) => (await rows("SELECT * FROM app.cell_minerals WHERE cell_id = $1", [id]))[0];
+  const s1 = await cell(S1);
+  // The private half: its south is wilderness, its north claimed.
+  near(s1.split_share, 50);
+  near(s1.split_metal, 0);
+  near(s1.unshown_share, 0);
+  await db.query("UPDATE claims.claim SET is_open = false WHERE serial_number = 'C2'");
+  await syncCellMinerals(db);
+  near((await cell(S1)).split_metal, 25);
+  near((await cell(S1)).split_nonmetal, 0, 'closed except to metals');
+  const s2 = await cell(S2);
+  near(s2.split_share, 0);
+  near(s2.unshown_share, 50, 'acquired minerals are not claimable');
+  await syncAvailability(db);
+  assert.equal((await land('section', S2)).avail_metal, before.find((x) => x.cell_id === S2).avail_metal, 'availability does not change');
+});
+
+test('a state whose minerals are not mapped has no figure, not a zero', async () => {
+  await mapMinerals();
+  await db.query("UPDATE land.section SET state = 'NV'");
+  await syncCellMinerals(db);
+  assert.deepEqual((await rows('SELECT cell_id FROM app.cell_minerals')).map((r) => r.cell_id), [T]);
 });
 
 test('availability waits until every source that closes ground was loaded', async () => {
@@ -272,6 +326,23 @@ test('the Commodities page edits weights, names and order, and the map follows',
   await db.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);
   assert.equal((await send('/api/commodities/au', 'PUT', good)).status, 409);
   await db.query('SELECT pg_advisory_unlock($1)', [LOCK_KEY]);
+});
+
+test('a record that is only shown never counts, nor hides one that does', async () => {
+  await mineral('10', -116.995, 39.005, ['Gold']);
+  await mineral('11', -116.995, 39.005, ['Gold'], { twin: '10' });
+  await db.query("UPDATE geo.mrds_commodity SET counts = false, why_not = 'placer' WHERE dep_id = '10'");
+  await syncProspectivity(db);
+  const points = async () => (await rows("SELECT points FROM app.cell_mrds WHERE cell_id = $1 AND commodity_code = 'au'", [S1]))[0]?.points ?? 0;
+  assert.equal(await points(), 1, 'the repeat counts in its place');
+  let place = (await send('/api/explorer/place?lon=-116.997&lat=39.003')).data;
+  assert.deepEqual(place.minerals.map((m) => [m.id, m.whyNot]), [['11', null]], 'not shown as uncounted where the mine counts');
+  assert.equal((await send('/api/commodities')).data.commodities.find((c) => c.code === 'au').records, 1);
+  await db.query("UPDATE geo.mrds_commodity SET counts = false, why_not = 'placer'");
+  await syncProspectivity(db);
+  assert.equal(await points(), 0);
+  place = (await send('/api/explorer/place?lon=-116.997&lat=39.003')).data;
+  assert.deepEqual(place.minerals.map((m) => m.id), ['10'], 'shown once');
 });
 
 test('Falling open ranks townships by prospectivity, or by number of claims', async () => {

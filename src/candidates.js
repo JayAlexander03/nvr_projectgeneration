@@ -7,7 +7,7 @@ const { GRID } = require('./sync/scores');
 const { scoreJoins, PROSPECTIVITY, scoredAt } = require('./scores');
 const { townshipName } = require('./tiles');
 const { WITHDRAWAL_COLUMNS, WITHDRAWAL_RULE, TYPE_NAME } = require('./explorer');
-const { readFacts, requireLand, PICKABLE, refuse } = require('./cells');
+const { readFacts, requireLand, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
 
 const STATUSES = ['Candidate', 'Reviewing', 'Project', 'Rejected'];
 const MAX_CELLS = 1000;
@@ -88,8 +88,9 @@ async function writeOutline(db, id, cells, commodity) {
 // What the last check found about the land: `cells` carry their facts.
 async function refreshLand(db, id, cells, commodity) {
   await db.query(
-    'UPDATE app.candidate SET availability_now = $2, in_study_area = $3, has_private = $4, checked_at = now() WHERE id = $1',
-    [id, 100 * mean(cells, (c) => availOf(c.facts, commodity)), cells.some((c) => c.facts.study >= 0.01), cells.some((c) => c.facts.private >= 0.01)]
+    'UPDATE app.candidate SET availability_now = $2, in_study_area = $3, has_private = $4, has_split = $5, has_unshown = $6, checked_at = now() WHERE id = $1',
+    [id, 100 * mean(cells, (c) => availOf(c.facts, commodity)), cells.some((c) => c.facts.study >= 0.01), cells.some((c) => c.facts.private >= 0.01),
+      cells.some((c) => c.facts.split >= 0.01), cells.some((c) => c.facts.unshown >= UNSHOWN_FROM)]
   );
 }
 
@@ -104,7 +105,7 @@ const COLUMNS = `
   d.id, d.name, d.status, d.status_since AS "statusSince", d.commodity_code AS commodity, k.name AS "commodityName", k.is_metal AS "isMetal",
   d.acres::float8 AS acres, d.created_at AS created, d.updated_at AS updated, d.outlined_at AS outlined, d.checked_at AS checked,
   d.prospectivity::float8 AS "prospectivitySaved", d.availability::float8 AS "availabilitySaved", d.availability_now::float8 AS availability,
-  d.in_study_area AS "inStudyArea", d.has_private AS "hasPrivate", ${CONFLICTS('d.id')},
+  d.in_study_area AS "inStudyArea", d.has_private AS "hasPrivate", d.has_split AS "hasSplit", d.has_unshown AS "hasUnshown", ${CONFLICTS('d.id')},
   (SELECT count(*) FROM app.candidate_comment m WHERE m.candidate_id = d.id)::int AS comments,
   round(ST_X(ST_PointOnSurface(d.geom))::numeric, 5)::float8 AS lon, round(ST_Y(ST_PointOnSurface(d.geom))::numeric, 5)::float8 AS lat,
   (SELECT jsonb_agg(p ORDER BY p->>'township', p->>'plss') FROM (
@@ -176,7 +177,9 @@ async function read(db, id) {
   // Worked out now, so that it is right even when the check after a sync did not run.
   const facts = await readFacts(db, cells.map((c) => c.id));
   const judgedCells = cells.map((c) => ({ ...c, facts: facts.get(c.id) }));
-  const land = Object.fromEntries(['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study'].map((key) => [key, mean(judgedCells, (c) => c.facts[key])]));
+  const land = Object.fromEntries(['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study', 'split', 'unshown'].map((key) => [key, mean(judgedCells, (c) => c.facts[key])]));
+  // The share in states without a map of the minerals. There `split` and `unshown` are not known, which is not zero.
+  land.mineralsUnmapped = mean(judgedCells, (c) => (c.facts.split === null ? 1 : 0));
 
   const GROUND = '(SELECT geom, ST_Area(geom) AS area FROM app.candidate WHERE id = $1) g';
   const share = (geom) => `ST_Area(ST_Intersection(${geom}, g.geom, ${GRID})) / nullif(g.area, 0)`;

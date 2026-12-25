@@ -5,18 +5,20 @@
 const STATES = {
   free: ['#1a7f37', 'Free: open land, no closure, no open claim'],
   partly: ['#c2600a', 'Free in part: a closure covers some of it'],
+  split: ['#00798c', 'Private land over federal minerals: possible, under special rules'],
   private: ['#8d8d8d', 'Private: possible, not recommended'],
   claimed: ['#0b4f9e', 'Claimed: cannot be picked'],
   closed: ['#5c1a12', 'Closed to this commodity: cannot be picked'],
 };
-const PICKABLE = ['free', 'partly', 'private'];
+const PICKABLE = ['free', 'partly', 'split', 'private'];
+const SPLIT = 'Private land over federal minerals: never counted as likely open. On old stock-raising homesteads a notice to BLM and to the surface owner comes first; check the patent.';
 const PICKED = '#ffd400';
 const ZOOM = 11; // closer than this a click picks; further out it could hit any of several cells
 
 export const cellLayers = [
   { id: 'cells-fill', type: 'fill', source: 'cells', paint: {
     'fill-color': ['match', ['get', 'state'], ...Object.entries(STATES).flatMap(([key, [color]]) => [key, color]), '#000000'],
-    'fill-opacity': ['match', ['get', 'state'], 'free', 0.16, 'partly', 0.25, 'private', 0.35, 0.45] } },
+    'fill-opacity': ['match', ['get', 'state'], 'free', 0.16, 'partly', 0.25, 'split', 0.35, 'private', 0.35, 0.45] } },
   { id: 'cells-picked', type: 'fill', source: 'cells', paint: {
     'fill-color': PICKED, 'fill-opacity': ['case', ['boolean', ['feature-state', 'picked'], false], 0.65, 0] } },
   { id: 'cells-line', type: 'line', source: 'cells', paint: { 'line-color': '#1c2018', 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.3, 14, 1] } },
@@ -69,6 +71,8 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
       const scored = chosen.every((x) => x.sectionRow?.scores);
       const notes = [];
       if (chosen.some((x) => x.private >= 0.01)) notes.push('Includes private land: possible, not recommended.');
+      if (chosen.some((x) => x.split >= 0.01)) notes.push('Includes private land over federal minerals: special rules apply, and it is not counted as likely open.');
+      if (chosen.some((x) => x.unshown >= 0.1)) notes.push('Includes federal land where the mineral map shows no federal minerals open to claims: check the Master Title Plat.');
       if (chosen.some((x) => stateOf(x) === 'partly')) notes.push('Includes cells that are closed in part.');
       if (chosen.some((x) => x.study >= 0.01)) notes.push('Inside a Wilderness Study Area: open, with stricter surface rules.');
       if (chosen.some((x) => x.approximate)) notes.push('Includes approximate cells: BLM has no 40-acre cells there.');
@@ -238,7 +242,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, onM
       if (state === 'claimed') { say(name + ' cannot be picked: ' + (c.claims > 0 ? plural(c.claims, 'open claim covers', 'open claims cover') + ' part of it, as BLM maps them.' : 'an open claim covers it.'), true); return; }
       if (state === 'closed') { say(name + ' cannot be picked: ' + why(c) + '.', true); return; }
       pick(c.id, true);
-      say('Picked: ' + name + ', ' + Math.round(c.acres) + ' acres.' + (state === 'private' ? ' Private land: possible, not recommended.' : state === 'partly' ? ' ' + why(c)[0].toUpperCase() + why(c).slice(1) + '.' : ''));
+      say('Picked: ' + name + ', ' + Math.round(c.acres) + ' acres.' + (state === 'split' ? ' ' + SPLIT : state === 'private' ? ' Private land: possible, not recommended.' : state === 'partly' ? ' ' + why(c)[0].toUpperCase() + why(c).slice(1) + '.' : ''));
     }
     drawPanel();
   }

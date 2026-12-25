@@ -72,6 +72,8 @@
       <option value="">Nothing</option>
       <option value="prospectivity">Prospectivity</option>
       <option value="availability">Availability</option>
+      <option value="split">Private land over federal minerals</option>
+      <option value="geochem">Geochemistry, by township</option>
     </select>
     <ul class="key scores" id="score-key" hidden></ul>
     <p id="score-note" class="note" hidden></p>
@@ -97,7 +99,16 @@
 
       <label class="layer"><input type="checkbox" data-group="minerals" checked> Mineral records</label>
       <ul class="key" data-for="minerals">
-        <li><span class="dot mineral"></span><span id="minerals-key">Mines and occurrences, USGS MRDS up to 2011, from zoom 8</span></li>
+        <li><span class="dot mineral"></span><span id="minerals-key">Mines and occurrences, from zoom 8</span></li>
+        <li id="uncounted-key"><span class="dot uncounted"></span>Shown, not counted in the score: placer, phosphate or trace</li>
+      </ul>
+
+      <label class="layer"><input type="checkbox" data-group="samples"> Geochemical samples</label>
+      <ul class="key" data-for="samples">
+        <li><span class="dot low"></span><span id="sample-low"></span></li>
+        <li><span class="dot high"></span><span id="sample-high"></span></li>
+        <li><span class="dot top"></span><span id="sample-top"></span></li>
+        <li>Rock samples have a dark edge. From zoom 10.</li>
       </ul>
 
       <label class="layer"><input type="checkbox" data-group="surface" checked> Surface manager</label>
@@ -106,6 +117,14 @@
         <li><span class="swatch usfs"></span>Forest Service: open land</li>
         <li><span class="swatch private"></span>Private: possible, not recommended</li>
         <li><span class="swatch excluded"></span>Any other manager: excluded</li>
+      </ul>
+
+      <label class="layer"><input type="checkbox" data-group="estate"> Mineral ownership</label>
+      <ul class="key" data-for="estate">
+        <li><span class="swatch hardrock"></span>Federal minerals of the kind claims are made for</li>
+        <li><span class="swatch leased"></span>Federal, but leased and not claimed</li>
+        <li><span class="swatch unknown"></span>Tribal or undetermined</li>
+        <li id="estate-states"></li>
       </ul>
 
       <label class="layer"><input type="checkbox" data-group="designations" checked> Designations</label>

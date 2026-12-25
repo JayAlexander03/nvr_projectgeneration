@@ -96,7 +96,7 @@ test.beforeEach(async () => {
     feature('NV999999N9999E9SN010', 'A', 'NENE', ring(-100, 39, w, h)),
   );
   await db.query(`TRUNCATE claims.claim, claims.closed_claim, claims.claim_owner, claims.claim_holder, claims.claimant, claims.company, claims.claim_placement, land.state, land.township,
-                  land.section, land.surface, land.designation, land.withdrawal, land.quarter_quarter, land.township_cells, app.candidate, app.alert, app.cell_mrds, app.cell_staking, meta.sync_run CASCADE`);
+                  land.section, land.surface, land.designation, land.withdrawal, land.mineral_estate, land.quarter_quarter, land.township_cells, app.candidate, app.alert, app.cell_mrds, app.cell_staking, meta.sync_run CASCADE`);
   await db.query("UPDATE meta.setting SET value = 'NV' WHERE key = 'states'");
   await db.query("UPDATE app.commodity SET w_mrds = 0.6, w_staking = 0.4");
   await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)})`);
@@ -180,6 +180,31 @@ test('each cell is free, partly closed, private, closed or claimed', async () =>
   // Ground no surface manager is on record for counts as closed.
   await db.query("DELETE FROM land.surface WHERE agency_code = 'BLM'");
   assert.equal((await open()).data.townships[0].cells.find((c) => c.id === cellId('NENW')).metal, 'closed');
+});
+
+test('private land over federal minerals is a category of its own, and missing minerals are flagged', async () => {
+  const cellsNow = async () => (await open()).data.townships[0].cells;
+  const nwnw = (cells) => cells.find((c) => c.id === cellId('NWNW'));
+  assert.deepEqual([nwnw(await cellsNow()).metal, nwnw(await cellsNow()).split, nwnw(await cellsNow()).unshown], ['private', null, null], 'Nevada is not mapped');
+  await db.query("UPDATE land.township SET state = 'UT'");
+  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('minerals_ut', 'ok', now())");
+  assert.equal(nwnw(await cellsNow()).metal, 'private', 'mapped, and none there');
+  // Under the west column and the one next to it.
+  await db.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_ut', 'UT', 'X', 'hardrock', ${box(-117, 39, 2 * w, H)})`);
+  const c = nwnw(await cellsNow());
+  assert.deepEqual([c.metal, c.availMetal, c.split > 0.99], ['split', 0, true], 'never counted as open');
+  const { id } = (await save(['NWNW', 'NENW', 'NWNE'], { name: 'Split' })).data;
+  const [listed] = (await send('/api/candidates')).data.candidates;
+  assert.deepEqual([listed.hasPrivate, listed.hasSplit, listed.hasUnshown], [true, true, true]);
+  assert.ok(Math.abs(listed.availability - 200 / 3) < 0.5, 'federal land without mapped minerals stays open');
+  const { land } = (await send('/api/candidates/' + id)).data;
+  assert.ok(land.mineralsUnmapped === 0 && Math.abs(land.split - 1 / 3) < 0.01 && Math.abs(land.unshown - 1 / 3) < 0.01);
+  const told = await fetch(base + '/api/candidates/' + id + '/export.geojson').then((r) => r.json());
+  assert.deepEqual([told.features[0].properties.private_over_federal_minerals, told.features[0].properties.federal_land_minerals_not_shown], ['yes', 'yes']);
+  assert.equal((await fetch(base + '/api/candidates/' + id + '/export.zip')).status, 200);
+  // One of its three cells in a state without a map: that part is told apart, not taken for none.
+  await db.query("UPDATE land.quarter_quarter SET plss_id = 'AZ1' WHERE qq_id = $1", [cellId('NENW')]);
+  assert.ok(Math.abs((await send('/api/candidates/' + id)).data.land.mineralsUnmapped - 1 / 3) < 0.01);
 });
 
 test('a candidate is saved, listed, read, changed and deleted', async () => {
@@ -411,6 +436,7 @@ test('a candidate is exported as GeoJSON, KML and Shapefile', async () => {
   assert.equal(JSON.parse((await get('geojson')).data).features[0].properties.conflicts, 1);
   assert.match((await get('kml')).data.toString(), /1 of its cells now overlap/);
   assert.equal((await fetch(base + '/api/candidates/' + mixed + '/export.geojson').then((r) => r.json())).features[0].properties.private_land, 'yes');
+  assert.equal((await fetch(base + '/api/candidates/' + mixed + '/export.geojson').then((r) => r.json())).features[0].properties.private_over_federal_minerals, 'not mapped');
   assert.equal((await fetch(base + '/api/candidates/' + id + '/export.dwg')).status, 404);
   assert.equal((await fetch(base + '/api/candidates/999999/export.kml')).status, 404);
 });

@@ -29,15 +29,15 @@ The command returns once the database is ready.
 
     npm run db:migrate
 
-The first run prints one `applying` line per file, then `applied 10 migration(s)`. Running it again prints `database is up to date`.
+The first run prints one `applying` line per file, then `applied 30 migration(s)`. Running it again prints `database is up to date`.
 
 ## 4. Start the app
 
     npm start
 
 Open http://localhost:3210. The first start copies every source into the
-database: open claims, claimant names, the grid, land status and withdrawals.
-That takes about half an hour; the page shows the progress. After that a sync
+database: open claims, claimant names, the grid, land status, withdrawals, mineral
+ownership, mine records and rock samples. That takes about 45 minutes; the page shows the progress. After that a sync
 runs at start when the last one is more than 7 days old, or when you press
 **Run sync**. `npm run sync` copies every source again without the app, whether
 it is due or not. To start the app without a sync, put the line
@@ -53,7 +53,7 @@ the data stays as it was before that sync.
 Then, at the `nvr=#` prompt:
 
     SELECT postgis_version();
-    SELECT count(*) FROM meta.source;     -- 30
+    SELECT count(*) FROM meta.source;     -- 55
     SELECT code, name FROM app.commodity ORDER BY priority;
     \q
 
@@ -80,7 +80,7 @@ Have Windows copy it every day at 12:30, or as soon as the PC is on again:
 
 - The copies go to `D:\Backups\nvr_projectgeneration`, on another disk than
   Docker's. For another folder, set `BACKUP_DIR` in `.env`.
-- Kept: the latest 14, and the last one of each of 12 months. About 1 GB each.
+- Kept: the latest 14, and the last one of each of 12 months. About 1.1 GB each since Phase 5.
 - Docker Desktop must be running; the task waits up to 15 minutes for it.
 - The Data health page shows the last backup and warns when it is over 3 days old.
   `backup.log` in the folder says what each run did.

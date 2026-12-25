@@ -2,7 +2,8 @@
 
 Every source below was read live from the owner's PC, read-only. A second
 checker repeated the figures a decision rests on; where the two differed, the
-corrected figure is given. Nothing is built yet. `mrdata.usgs.gov`,
+corrected figure is given. This is the survey before building; what was built
+and the final figures are in [HANDOFF.md](../HANDOFF.md), section 10, Phase 5. `mrdata.usgs.gov`,
 `apps.fs.usda.gov` and `data.fs.usda.gov` still do not answer this PC.
 
 ## The owner's decisions

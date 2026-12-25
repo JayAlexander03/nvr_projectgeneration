@@ -1,7 +1,7 @@
 // Vector tiles for the Explorer map, built from the local database only.
 'use strict';
 
-const { scoreJoins, PROSPECTIVITY, countsFor } = require('./scores');
+const { scoreJoins, PROSPECTIVITY, countsFor, showsUncounted } = require('./scores');
 
 const EXTENT = 4096;
 const BUFFER = 64;
@@ -11,10 +11,13 @@ const BUFFER = 64;
 const townshipName = (column) => `CASE WHEN ${column} ~ '^T' THEN regexp_replace(${column}, '(T|R)0+(?=[0-9])', '\\1', 'g')
                                       ELSE 'T' || replace(${column}, ' ', ' R') END`;
 
-// The scores of a cell as tile attributes: p_au, p_ag ... for prospectivity, a_metal and a_nonmetal for availability.
+// The scores of a cell as tile attributes: p_au, p_ag ... for prospectivity, a_metal and a_nonmetal for availability,
+// s_metal and s_nonmetal for private land over federal minerals (missing where minerals are not mapped).
 const scoreColumns = (level, id) => `
   (SELECT jsonb_object_agg('p_' || c.code, round(${PROSPECTIVITY}::numeric)::int) FROM app.commodity c ${scoreJoins(level, id)}) AS scores,
-  round(l.avail_metal)::int AS a_metal, round(l.avail_nonmetal)::int AS a_nonmetal`;
+  round(l.avail_metal)::int AS a_metal, round(l.avail_nonmetal)::int AS a_nonmetal,
+  (SELECT jsonb_build_object('s_metal', round(e.split_metal)::int, 's_nonmetal', round(e.split_nonmetal)::int)
+     FROM app.cell_minerals e WHERE e.grid_level = '${level}' AND e.cell_id = ${id}) AS minerals`;
 
 // Each layer: the zoom levels it is served at, and SQL giving its rows for one
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and
@@ -85,7 +88,10 @@ const LAYERS = {
   },
   'township-scores': {
     minzoom: 3, maxzoom: 10, detailFrom: 11,
-    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${scoreColumns('township', 't.plss_id')}
+    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${scoreColumns('township', 't.plss_id')},
+                            -- g_au, g_ag ...: the geochemistry figure. Missing where there are too few samples: that is not zero.
+                            (SELECT jsonb_object_agg('g_' || g.commodity_code, round(g.score)::int) FROM app.township_geochem g
+                              WHERE g.plss_id = t.plss_id AND g.score IS NOT NULL) AS geochem
                        FROM land.township t LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = t.plss_id, tile
                       WHERE t.geom && tile.box`,
   },
@@ -95,13 +101,29 @@ const LAYERS = {
                        FROM land.section s LEFT JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = s.section_id, tile
                       WHERE s.geom && tile.box`,
   },
-  // Mineral records that count for a commodity, with an attribute c_au, c_ag ... for each it counts for.
+  // Mineral records, with an attribute c_au, c_ag ... for each commodity it counts for, and n_ree ... where it is only shown.
   mrds: {
     minzoom: 8, detailFrom: 8,
-    sql: (shape) => `SELECT ${shape('m.geom')} AS geom, m.dep_id, m.site_name, m.dev_status, x.counts
+    sql: (shape) => `SELECT ${shape('m.geom')} AS geom, m.dep_id, m.site_name, m.dev_status, x.shown
                        FROM geo.mrds m CROSS JOIN tile CROSS JOIN LATERAL (
-                         SELECT jsonb_object_agg('c_' || c.code, true) AS counts FROM app.commodity c WHERE ${countsFor('m', 'c')}) x
-                      WHERE m.geom && tile.box AND x.counts IS NOT NULL`,
+                         SELECT jsonb_object_agg(y.kind || y.code, true) AS shown FROM (
+                           SELECT 'c_' AS kind, c.code FROM app.commodity c WHERE ${countsFor('m', 'c')}
+                           UNION ALL SELECT 'n_', c.code FROM app.commodity c WHERE ${showsUncounted('m', 'c')}) y) x
+                      WHERE m.geom && tile.box AND x.shown IS NOT NULL`,
+  },
+  // Who owns the minerals. Only the states of src/sync/mineral-estate.js have any.
+  'mineral-estate': {
+    minzoom: 8, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('e.geom')} AS geom, e.class
+                       FROM land.mineral_estate e, tile WHERE e.class <> 'none' AND e.geom && tile.box`,
+  },
+  // Samples with their place among those of the same kind and method: r_au, r_ag ... And v_f, the fluorine in ppm.
+  samples: {
+    minzoom: 10, detailFrom: 10,
+    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.medium, round(p.au_rank)::int AS r_au, round(p.ag_rank)::int AS r_ag,
+                            round(p.cu_rank)::int AS r_cu, round(p.ree_rank)::int AS r_ree, CASE WHEN p.f > 0 THEN round(p.f)::int END AS v_f
+                       FROM geo.sample p, tile
+                      WHERE NOT p.corner_only AND (coalesce(p.au_rank, p.ag_rank, p.cu_rank, p.ree_rank) IS NOT NULL OR p.f > 0) AND p.geom && tile.box`,
   },
 };
 

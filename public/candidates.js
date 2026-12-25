@@ -68,6 +68,8 @@ const tags = (c) => [
   conflicts(c) > 0 ? el('span', { className: 'tag alarm' }, conflictText(c)) : null,
   c.inStudyArea ? el('span', { className: 'tag' }, 'in a study area') : null,
   c.hasPrivate ? el('span', { className: 'tag' }, 'has private land') : null,
+  c.hasSplit ? el('span', { className: 'tag' }, 'federal minerals under private land') : null,
+  c.hasUnshown ? el('span', { className: 'tag' }, 'federal minerals not shown') : null,
 ];
 
 // ------------------------------------------------------------------ list
@@ -234,6 +236,14 @@ function drawFacts(c) {
     : table(['Surface manager', 'Counts as', { text: 'Share', n: true }], c.surface.map((s) => row(AGENCIES[s.agency] || s.agency, LAND[s.class], num(percent(s.share))))));
   body.push(c.designations.length === 0 ? note('No designation covers it.')
     : table(['Designation', 'Effect', { text: 'Share', n: true }], c.designations.map((d) => row((d.name || '(no name)') + ' (' + KINDS[d.kind] + ')', d.closes ? 'Closed' : 'Open, with stricter surface rules', num(percent(d.share))))));
+  const unmapped = c.land.mineralsUnmapped;
+  body.push(unmapped > 0.999 ? note('Mineral ownership is not mapped here: BLM publishes no usable map for this state.')
+    : c.land.split >= 0.001 || c.land.unshown >= 0.001 || unmapped > 0 ? table(['Mineral ownership', 'What it means', { text: 'Share', n: true }], [
+      c.land.split >= 0.001 ? row('Private land over federal minerals', 'Possible under special rules; not counted as likely open. On old stock-raising homesteads a notice to BLM and to the surface owner comes first.', num(percent(c.land.split))) : null,
+      c.land.unshown >= 0.001 ? row('Federal land, no claimable federal minerals shown', 'This does not change the scores. The map has gaps: check the Master Title Plat.', num(percent(c.land.unshown))) : null,
+      unmapped > 0 ? row('Not mapped', 'BLM publishes no usable map for the state this part lies in.', num(percent(unmapped))) : null,
+    ].filter(Boolean))
+    : note('Mineral ownership: the map shows federal hardrock minerals under all of its federal land, and no federal hardrock minerals under private land. It can still show other kinds or undetermined ones there: click the ground in the Explorer.'));
   const effect = (w) => (w.effect === 'closes' ? 'Closed' : w.effect === 'closes_nonmetallic' ? (c.isMetal ? 'Open to ' : 'Closed to ') + c.commodityName.toLowerCase() + ' (closed except to metals)' : 'Not decided: counts as closed');
   body.push(c.withdrawals.length === 0 ? note('No mapped withdrawal closes any of it.')
     : table(['Withdrawal', 'Effect', { text: 'Share', n: true }], c.withdrawals.slice(0, 20).map((w) => row((w.case_name || w.type_name || w.product_name || '(no name)') + ', ' + w.case_number, effect(w), num(percent(w.share))))));
@@ -340,7 +350,7 @@ async function show(id, { stay = false } = {}) {
   drawComments(c);
   drawMap(c);
   $('detail-foot').textContent = (c.cellList.some((x) => x.approximate) ? 'Some of its cells are approximate: BLM has no 40-acre cells there. ' : '') + (c.asOf ? 'Claims copied from BLM on ' + date(c.asOf) + '. ' : '') +
-    'Likely, never confirmed: mineral estate is not checked, Forest Service withdrawals are not loaded, and claims or withdrawals without a shape may be missing. BLM maps most claims to the quarter section. Check the Master Title Plat before staking.';
+    'Likely, never confirmed: mineral ownership is mapped for seven of the eleven states and has gaps, the Forest Service publishes few of its withdrawals in California, and claims or withdrawals without a shape may be missing. BLM maps most claims to the quarter section. Check the Master Title Plat before staking.';
   if (!stay) $('detail-title').focus();
 }
 

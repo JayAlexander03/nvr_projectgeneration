@@ -256,6 +256,13 @@ textarea { padding: 8px 10px; resize: vertical; }
 .dot { flex: none; display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .35); }
 .dot.notice { background: #0b62c4; }
 .dot.plan { background: #1c2018; }
+.dot.uncounted { background: #fff; box-shadow: inset 0 0 0 2px #00798c, 0 0 0 1px rgb(0 0 0 / .2); }
+.dot.low { background: #b9b3a5; }
+.dot.high { background: #d08a1e; }
+.dot.top { background: #8c1c13; }
+.swatch.hardrock { background: rgb(0 121 140 / .4); }
+.swatch.leased { background: rgb(122 82 48 / .4); }
+.swatch.unknown { background: rgb(120 120 120 / .4); }
 #ops-box { margin-top: 18px; }
 .cases { list-style: none; margin: 6px 0 0; padding: 0; }
 .cases li + li { border-top: 1px solid var(--line); }

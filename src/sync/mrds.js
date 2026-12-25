@@ -23,6 +23,15 @@ const ADDED = '( (mines?|prospects?|claims?|groups?|property|deposits?|placers?|
 const MINERALS = '(gold|silver|copper|lead|zinc|iron|uranium|manganese|tungsten|barite|fluorite|fluorspar|mercury|antimony|gravel|sand|sand and gravel|clay|stone|limestone|gypsum|perlite|pumice|mica|mineral|mineralized|dredge|cinder|borrow|materials?|chromite|titanium|thorium|rare earth)';
 const GENERIC = `(^| )(unnamed|unknown|unidentified|unk|reported|no name|noname)( |$)|^(${MINERALS} )?${KINDS}$|^${MINERALS}$`;
 
+// SQL for a WITH clause: `usable` holds the records of `from` whose name can tell a mine, as `name`, and as `stem`
+// without the added words. $1 is GENERIC and $2 is ADDED. Two records are named alike when their stems are equal.
+const usableNames = (from) => `named AS (
+       SELECT dep_id, grade, geom, trim(lower(regexp_replace(site_name, '[^[:alnum:]]+', ' ', 'g'))) AS name
+         FROM ${from} AS n WHERE NOT is_district AND site_name IS NOT NULL
+     ), usable AS MATERIALIZED (
+       SELECT *, regexp_replace(name, $2, '') AS stem FROM named WHERE name !~ $1 AND regexp_replace(name, $2, '') !~ $1 AND regexp_replace(name, $2, '') <> ''
+     )`;
+
 // The same mine often has two or three records under one name, or under names
 // that differ only in a word such as Mine; those must lie closer together. The fullest
 // record stands (grade A before E, then the lowest number); the others point to it.
@@ -30,20 +39,15 @@ async function markDuplicates(db) {
   const metres = Number(await getSetting(db, 'mrds_duplicate_m'));
   const similar = Number(await getSetting(db, 'mrds_similar_m'));
   const { rowCount } = await db.query(
-    `WITH named AS (
-       SELECT dep_id, grade, geom, trim(lower(regexp_replace(site_name, '[^[:alnum:]]+', ' ', 'g'))) AS name
-         FROM stage_mrds WHERE NOT is_district AND site_name IS NOT NULL
-     ), usable AS MATERIALIZED (
-       SELECT *, regexp_replace(name, $3, '') AS stem FROM named WHERE name !~ $2 AND regexp_replace(name, $3, '') !~ $2 AND regexp_replace(name, $3, '') <> ''
-     )
+    `WITH ${usableNames('stage_mrds')}
      UPDATE stage_mrds m SET duplicate_of = best.dep_id
        FROM (SELECT DISTINCT ON (a.dep_id) a.dep_id AS twin, b.dep_id
                FROM usable a
                JOIN usable b ON b.stem = a.stem AND (coalesce(b.grade, 'Z'), b.dep_id) < (coalesce(a.grade, 'Z'), a.dep_id)
-                            AND ST_DWithin(a.geom::geography, b.geom::geography, CASE WHEN a.name = b.name THEN $1::float8 ELSE $4 END)
+                            AND ST_DWithin(a.geom::geography, b.geom::geography, CASE WHEN a.name = b.name THEN $3::float8 ELSE $4 END)
               ORDER BY a.dep_id, coalesce(b.grade, 'Z'), b.dep_id) AS best
       WHERE best.twin = m.dep_id`,
-    [metres, GENERIC, ADDED, similar]
+    [GENERIC, ADDED, metres, similar]
   );
   // A repeat of a repeat points to the record kept. It ends: each step goes to a fuller record or a lower number.
   while ((await db.query(
@@ -52,13 +56,31 @@ async function markDuplicates(db) {
   return rowCount;
 }
 
+// Fills in the state of every record of a temporary table and drops those that lie neither in a covered state nor near one.
+async function cutToStates(db, table, states, nearDegrees) {
+  await db.query('CREATE INDEX ON ' + table + ' USING gist (geom)');
+  await db.query('DROP TABLE IF EXISTS pg_temp.near_state');
+  await db.query('CREATE TEMP TABLE near_state AS SELECT code, ST_Subdivide(geom, 128) AS geom FROM land.state');
+  await db.query('CREATE INDEX ON near_state USING gist (geom)');
+  await db.query('ANALYZE near_state');
+  await db.query('ANALYZE ' + table);
+  await db.query(`UPDATE ${table} m SET state = s.code FROM near_state s WHERE ST_Intersects(s.geom, m.geom)`);
+  await db.query(
+    `DELETE FROM ${table} m WHERE NOT coalesce(m.state = ANY ($1), false)
+        AND NOT EXISTS (SELECT 1 FROM near_state s WHERE s.code = ANY ($1) AND ST_DWithin(s.geom, m.geom, $2))`,
+    [states, nearDegrees]
+  );
+  await db.query('DROP TABLE near_state');
+}
+const nearStates = async (db) => Number(await getSetting(db, 'nearby_km')) / 70; // in degrees: at least as far as that many km, up to 49 north
+
 async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
   return recordSync(db, SOURCE, async (source, runId, { finish, progress }) => {
     if ((await db.query('SELECT count(*)::int AS n FROM land.state')).rows[0].n === 0) {
       throw new Error('load the state boundaries first: npm run sync -- states');
     }
     const states = await coveredStates(db);
-    const nearDegrees = Number(await getSetting(db, 'nearby_km')) / 70; // at least as far as that many km, up to 49 north
+    const nearDegrees = await nearStates(db);
     const layers = {
       points: await arcgis.findLayer(source.url, /^MRDS$/i),
       commodities: await arcgis.findLayer(source.url, /^Commodity$/i),
@@ -67,7 +89,7 @@ async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
     await stopIfShrunk(db, SOURCE, expected);
     await progress(0, expected);
 
-    await db.query('DROP TABLE IF EXISTS pg_temp.stage_mrds, pg_temp.stage_mrds_commodity, pg_temp.near_state');
+    await db.query('DROP TABLE IF EXISTS pg_temp.stage_mrds, pg_temp.stage_mrds_commodity');
     await db.query(
       `CREATE TEMP TABLE stage_mrds (dep_id text, site_name text, dev_status text, grade text, url text, state text,
               is_district boolean, duplicate_of text, geom geometry(Point, 4326))`
@@ -117,28 +139,19 @@ async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
     });
 
     // Keep what lies in a covered state or near one.
-    await db.query('CREATE INDEX ON stage_mrds USING gist (geom)');
-    await db.query('CREATE TEMP TABLE near_state AS SELECT code, ST_Subdivide(geom, 128) AS geom FROM land.state');
-    await db.query('CREATE INDEX ON near_state USING gist (geom)');
-    await db.query('ANALYZE near_state');
-    await db.query('ANALYZE stage_mrds');
-    await db.query('UPDATE stage_mrds m SET state = s.code FROM near_state s WHERE ST_Intersects(s.geom, m.geom)');
-    await db.query(
-      `DELETE FROM stage_mrds m WHERE NOT coalesce(m.state = ANY ($1), false)
-          AND NOT EXISTS (SELECT 1 FROM near_state s WHERE s.code = ANY ($1) AND ST_DWithin(s.geom, m.geom, $2))`,
-      [states, nearDegrees]
-    );
+    await cutToStates(db, 'stage_mrds', states, nearDegrees);
     await db.query('ANALYZE stage_mrds');
     const twins = await markDuplicates(db);
 
     const result = await inTransaction(db, async () => {
-      const before = (await db.query('SELECT count(*)::int AS n FROM geo.mrds')).rows[0].n;
-      // Deleted, not truncated, so that the map can go on reading.
-      await db.query('DELETE FROM geo.mrds');
+      const before = (await db.query('SELECT count(*)::int AS n FROM geo.mrds WHERE source_code = $1', [SOURCE])).rows[0].n;
+      // Deleted, not truncated, so that the map can go on reading. The other sources of mine records keep theirs.
+      await db.query('DELETE FROM geo.mrds WHERE source_code = $1', [SOURCE]);
       const kept = await db.query(
-        `INSERT INTO geo.mrds (dep_id, site_name, dev_status, grade, url, state, is_district, duplicate_of, geom)
-         SELECT DISTINCT ON (dep_id) dep_id, site_name, dev_status, grade, url, state, is_district, duplicate_of, geom
-           FROM stage_mrds ORDER BY dep_id, grade`
+        `INSERT INTO geo.mrds (dep_id, site_name, dev_status, grade, url, state, is_district, duplicate_of, geom, source_code)
+         SELECT DISTINCT ON (dep_id) dep_id, site_name, dev_status, grade, url, state, is_district, duplicate_of, geom, $1
+           FROM stage_mrds ORDER BY dep_id, grade`,
+        [SOURCE]
       );
       if (kept.rowCount === 0) throw new Error('stopped: no record lies in the covered states. Nothing was changed.');
       await db.query(
@@ -146,13 +159,22 @@ async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
          SELECT DISTINCT ON (c.dep_id, c.name) c.dep_id, c.line, c.name, c.code, c.importance
            FROM stage_mrds_commodity c JOIN geo.mrds m USING (dep_id) ORDER BY c.dep_id, c.name, c.line`
       );
+      // Fluorine in phosphate rock is not fluorite.
+      await db.query(
+        `UPDATE geo.mrds_commodity c SET counts = false, why_not = 'phosphate'
+           FROM geo.mrds m
+          WHERE m.dep_id = c.dep_id AND m.source_code = $1 AND c.name = 'Fluorine-Fluorite' AND EXISTS (
+                SELECT 1 FROM geo.mrds_commodity p WHERE p.dep_id = c.dep_id AND p.name = 'Phosphorus-Phosphates' AND p.importance = 'Primary')`,
+        [SOURCE]
+      );
+      await require('./mines').markMineRepeats(db); // here, since mines.js needs this file
       const tally = (
         await db.query(
           `SELECT count(*) FILTER (WHERE state = ANY ($1))::int AS inside, count(*) FILTER (WHERE is_district)::int AS districts,
                   count(*) FILTER (WHERE state = ANY ($1) AND NOT EXISTS (
                     SELECT 1 FROM land.township t WHERE ST_Intersects(t.geom, m.geom)))::int AS ungridded
-             FROM geo.mrds m`,
-          [states]
+             FROM geo.mrds m WHERE m.source_code = $2`,
+          [states, SOURCE]
         )
       ).rows[0];
       const say = (n) => Number(n).toLocaleString('en-US');
@@ -166,11 +188,11 @@ async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
       await finish(merged);
       return merged;
     });
-    await db.query('DROP TABLE stage_mrds, stage_mrds_commodity, near_state').catch(() => {});
+    await db.query('DROP TABLE stage_mrds, stage_mrds_commodity').catch(() => {});
     await db.query('ANALYZE geo.mrds').catch(() => {});
     await db.query('ANALYZE geo.mrds_commodity').catch(() => {});
     return result;
   });
 }
 
-module.exports = { syncMrds };
+module.exports = { syncMrds, usableNames, cutToStates, nearStates, GENERIC, ADDED };

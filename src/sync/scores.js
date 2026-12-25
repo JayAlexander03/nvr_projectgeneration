@@ -19,7 +19,7 @@ const WORKERS = 6;
 // PostGIS can lose a whole shape, silently, where another only grazes the cell.
 // Snapping can leave a line behind, which the next overlay refuses: only areas are kept.
 const GRID = '1e-9';
-const LAND_INPUTS = ['blm_claims_open', 'claims_on_grid', 'blm_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'blm_sma', 'blm_plss'];
+const LAND_INPUTS = ['blm_claims_open', 'claims_on_grid', 'blm_withdrawals', 'usfs_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'blm_sma', 'blm_plss'];
 const PROSPECT_INPUTS = ['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_plss'];
 
 const say = (n) => Number(n).toLocaleString('en-US');
@@ -109,44 +109,53 @@ const IMPOSSIBLE = `
   OR avail_metal < open_share - designation_share - withdrawn_share - claimed_share - 0.1
   OR avail_nonmetal > least(avail_metal, 100 - withdrawn_nonmetal_share) + 0.1 OR avail_nonmetal < avail_metal - withdrawn_nonmetal_share - 0.1`;
 
+// The cells of each state, per level, the longest jobs first. Nevada has half of all claims, so it leads:
+// no worker is left with a long one at the end. `states`: only these.
+const stateJobs = async (db, states = null) => (
+  await db.query(
+    `SELECT * FROM (
+       SELECT 'section' AS level, state, count(*)::int AS n FROM land.section GROUP BY state
+       UNION ALL SELECT 'township', state, count(*)::int FROM land.township GROUP BY state) AS x
+     WHERE $1::text[] IS NULL OR state = ANY ($1) ORDER BY state = 'NV' DESC, n DESC, state`,
+    [states]
+  )
+).rows;
+
+// Runs `sql(level)` for the state of every job, several at a time, each on a connection of its own.
+async function inParallel(db, jobs, cells, { sql, progress, onProgress }) {
+  let done = 0;
+  await progress(0, cells);
+  const failures = [];
+  const work = async () => {
+    const worker = await connect({ database: db.database });
+    try {
+      await worker.query("SET work_mem = '64MB'");
+      while (jobs.length > 0 && failures.length === 0) {
+        const job = jobs.shift();
+        await worker.query(sql(job.level), [job.state]);
+        done += job.n;
+        await progress(done, cells);
+        onProgress(done, cells);
+      }
+    } catch (err) {
+      failures.push(err);
+    } finally {
+      await worker.end().catch(() => {});
+    }
+  };
+  // allSettled: the stage is not touched again while any worker still writes to it.
+  await Promise.allSettled(Array.from({ length: WORKERS }, work));
+  if (failures.length > 0) throw failures[0];
+}
+
 async function syncAvailability(db, arcgis, { date = today(), onProgress = () => {} } = {}) {
   return recordSync(db, 'cell_land', async (source, runId, { finish, progress }) => {
-    // Nevada first, with half of all claims, then the largest: no worker is left with a long one at the end.
-    const jobs = (
-      await db.query(
-        `SELECT * FROM (
-           SELECT 'section' AS level, state, count(*)::int AS n FROM land.section GROUP BY state
-           UNION ALL SELECT 'township', state, count(*)::int FROM land.township GROUP BY state) AS x
-         ORDER BY state = 'NV' DESC, n DESC, state`
-      )
-    ).rows;
+    const jobs = await stateJobs(db);
     const cells = jobs.reduce((sum, r) => sum + r.n, 0);
     if (cells === 0) throw new Error('load the grid first: npm run sync -- grid');
     await requireInputs(db, LAND_INPUTS);
     await db.query('TRUNCATE app.cell_land_stage');
-    let done = 0;
-    await progress(0, cells);
-    const failures = [];
-    const work = async () => {
-      const worker = await connect({ database: db.database });
-      try {
-        await worker.query("SET work_mem = '64MB'");
-        while (jobs.length > 0 && failures.length === 0) {
-          const job = jobs.shift();
-          await worker.query(landSql(job.level), [job.state]);
-          done += job.n;
-          await progress(done, cells);
-          onProgress(done, cells);
-        }
-      } catch (err) {
-        failures.push(err);
-      } finally {
-        await worker.end().catch(() => {});
-      }
-    };
-    // allSettled: the stage is not touched again while any worker still writes to it.
-    await Promise.allSettled(Array.from({ length: WORKERS }, work));
-    if (failures.length > 0) throw failures[0];
+    await inParallel(db, jobs, cells, { sql: landSql, progress, onProgress });
 
     const warnings = await staleInputs(db, LAND_INPUTS);
     const result = await inTransaction(db, async () => {
@@ -213,7 +222,7 @@ async function rebuildMrdsPart(db, codes = null) {
         await db.query(
           `WITH aim AS (SELECT mrds_aliases, mrds_full FROM app.commodity WHERE code = $1), point AS MATERIALIZED (
              SELECT DISTINCT ON (coalesce(m.duplicate_of, m.dep_id)) m.dep_id, m.geom
-               FROM aim JOIN geo.mrds_commodity c ON c.name = ANY (aim.mrds_aliases) JOIN geo.mrds m USING (dep_id)
+               FROM aim JOIN geo.mrds_commodity c ON c.counts AND c.name = ANY (aim.mrds_aliases) JOIN geo.mrds m USING (dep_id)
               WHERE NOT m.is_district ORDER BY coalesce(m.duplicate_of, m.dep_id), m.duplicate_of IS NOT NULL, m.dep_id
            )
            INSERT INTO app.cell_mrds (grid_level, cell_id, commodity_code, points, score)
@@ -275,7 +284,9 @@ async function syncProspectivity(db, arcgis, { date = today() } = {}) {
     if (!has.grid) throw new Error('load the grid first: npm run sync -- grid');
     if (!has.mrds) throw new Error('load the mineral records first: npm run sync -- mrds');
     await requireInputs(db, PROSPECT_INPUTS);
-    const warnings = await staleInputs(db, PROSPECT_INPUTS);
+    // The newer mineral records are not required: without one of them the score only rests on fewer records.
+    const mines = (await db.query("SELECT code FROM meta.source WHERE code LIKE 'mines\\_%'")).rows.map((r) => r.code);
+    const warnings = await staleInputs(db, [...PROSPECT_INPUTS, ...mines]);
     const result = await inTransaction(db, async () => {
       await rebuildMrdsPart(db);
       await rebuildStakingPart(db);
@@ -320,4 +331,4 @@ async function rescoreStaking(db) {
   });
 }
 
-module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near, staleInputs, missingInputs, GRID, LAND_INPUTS };
+module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near, staleInputs, missingInputs, requireInputs, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS };
