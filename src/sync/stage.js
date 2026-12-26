@@ -13,9 +13,9 @@ const SAFE_NAME = /^[a-z_]+$/;
 // Land layers must be complete: a missing closure would make ground look open.
 // So one unreadable record is enough to stop, unlike in the claims sync.
 // `counted` is what the source said it holds, asked separately.
-// With `asParts`, a record becomes one row per part of its shape.
+// With `asParts`, a record becomes one row per part of its shape. `shape` gives the SQL that makes an area of the geometry.
 async function stageLayer(db, arcgis, {
-  table, url, counted, parts = ['1=1'], fields, pageSize, geometryPrecision, asParts = false, fallbackOffset, onRead = async () => {},
+  table, url, counted, parts = ['1=1'], fields, pageSize, geometryPrecision, asParts = false, shape = shapeFrom, fallbackOffset, onRead = async () => {},
 }) {
   if (!SAFE_NAME.test(table)) throw new Error('bad table name ' + table);
   await db.query('DROP TABLE IF EXISTS pg_temp.' + table);
@@ -36,7 +36,7 @@ async function stageLayer(db, arcgis, {
         const rows = features.map((f) => ({ id: f.properties[idField], props: f.properties, geometry: f.geometry }));
         await db.query(
           `INSERT INTO ${table} (object_id, props, geom)
-           SELECT id, props, ${asParts ? 'shape.part' : shapeFrom('geometry')}
+           SELECT id, props, ${asParts ? 'shape.part' : shape('geometry')}
              FROM jsonb_to_recordset($1::jsonb) AS t (id bigint, props jsonb, geometry jsonb)
              ${asParts ? 'LEFT JOIN LATERAL ' + partsFrom('geometry') + ' AS shape ON true' : ''}`,
           [JSON.stringify(rows).replaceAll('\\u0000', '')]

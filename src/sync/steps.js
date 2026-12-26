@@ -7,7 +7,7 @@ const { SOURCES: LISTINGS, syncClaimants } = require('./claimants');
 const { syncInferredOwners } = require('./inferred-owners');
 const { syncClaimOwners } = require('./claim-owners');
 const { syncGrid } = require('./grid');
-const { syncSurface, syncDesignation, syncAreasByLaw } = require('./land-status');
+const { syncSurface, syncDesignation, syncAreasByLaw, syncRivers } = require('./land-status');
 const { syncWithdrawals } = require('./withdrawals');
 const { syncClaimsOnGrid } = require('./claims-on-grid');
 const { syncClosedClaims } = require('./closed-claims');
@@ -44,7 +44,7 @@ const HOLDERS = ['claims', ...LISTINGS.map((source) => source.replace('claims_',
 const stepName = (source) => source.replaceAll('_', '-');
 const MINES = MINE_SOURCES.map(stepName); // mines-usmin, mines-id ... mines-or
 const ESTATE = Object.keys(ESTATE_SOURCES).map(stepName); // minerals-co ... minerals-or-wa
-const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'surface'];
+const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'forest-rivers', 'rivers', 'surface'];
 const STEPS = {
   states: { source: 'blm_states', once: true, run: syncStates },
   claims: { source: 'blm_claims_open', run: syncOpenClaims },
@@ -68,6 +68,9 @@ const STEPS = {
   // Monuments, recreation areas and the like on forest land that a law closes; one is too new for that source.
   'forest-areas': { source: 'usfs_designated', run: syncAreasByLaw },
   sattitla: { source: 'sattitla', once: true, run: syncDesignation('sattitla') },
+  // Strips along wild rivers. The Forest Service first: where it draws a corridor, its class decides.
+  'forest-rivers': { source: 'usfs_rivers', run: syncRivers('usfs_rivers') },
+  rivers: { source: 'blm_rivers', run: syncRivers('blm_rivers') },
   surface: { source: 'blm_sma', run: syncSurface },
   grid: { source: 'blm_plss', once: true, run: syncGrid },
   // The USGS stopped updating it in 2011. After the grid, to say how many records lie outside it.

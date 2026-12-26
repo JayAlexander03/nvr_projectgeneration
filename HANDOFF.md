@@ -111,7 +111,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 327 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 328 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -889,9 +889,18 @@ The owner approved closing Forest Service monuments, recreation areas and the li
 - **Result**: 5,651 sections lost availability and none gained; ground to stake is now silver 22,511, gold 29,687, copper 19,655, fluorite 2,513, rare earths 2,196 sections. 20 of 20 sample sections agree and 24 of 25 known districts pass, as before.
 - **Small known difference**: the Special Mining Management Zone at Clear Creek, Idaho, is open to cobalt inside a wilderness and is drawn closed.
 
+### Strips along wild rivers, 27 December 2026 (migration 053)
+
+- **The rule**: federal land within a quarter mile of a river classed wild is closed to lode and placer claims (16 U.S.C. 1280(a)(iii)). A scenic or recreational river stays open unless its own law closes it: Chetco, Whychus, Elk, Molalla, Nestucca, Merced, East Fork Jemez, Pecos, six small Oregon rivers and the Rogue tributaries of 2019. `land.river_law` lists those, each checked against the Code; all are `reviewed = false`.
+- **Sources**: the Forest Service's corridors of October 2024 in PAD-US 4.1 (step `forest-rivers`), closed as published, though a few reach further than a quarter mile (some 11,000 open acres in all); and BLM's lines, read live (step `rivers`), a quarter mile on each side of the line, not of the bank. Both keep every class in `land.river`; `land.draw_rivers()` makes the closures.
+- **BLM's classes are not always right.** Where the Forest Service draws a corridor of the same river, its class decides. For the Saint Joe (wild and recreational swapped), the Smith and Fuller Mill Creek nothing is closed from BLM's lines. BLM also draws the scenic end of the Rio Chama as wild (about 6 open acres) and part of the wild Surprise Canyon as recreational (no open ground).
+- A listed river that vanishes, or a class nobody knows, stops the step. A river of which less is closed than before, and a new river that is not wild, are reported.
+- **Result**: 894 sections lost availability and none gained; 214 went from half open or more to less (OR 96, CA 92, ID 16). Ground to stake is now silver 22,495, gold 29,616, copper 19,650, fluorite 2,513, rare earths 2,196 sections. The checks agree as before.
+- **Not drawn**: about ten western rivers whose study was never reported to Congress, so that 16 U.S.C. 1280(b) may still close a quarter mile along them (Klickitat, Blue, Chewaucan, North Fork Malheur, Steamboat Creek, South Fork McKenzie, Little Sur, Matilija, Lopez, Sespe above its designated part, North Fork Merced, 8 miles of the Rio Grande); withdrawals on record cover the Klickitat, North Fork Malheur and parts of Steamboat Creek. On the Salmon in Idaho, its tributaries and the Middle Fork, dredge and placer mining in the bed is banned (1274(a)(24)(E)); that is not a closure and the app does not say it.
+- **To know**: BLM records closing cases for the Klickitat (169,956 acres) and the Skagit (51,071), which the river law alone does not close. The app follows BLM.
+
 ### Closed land the app still misses (not built)
 
-- **Wild rivers**: only segments classed "wild" are closed, a quarter mile each side (16 U.S.C. 1280). About 105,900 acres beside them still read open. A few rivers are closed in every class: Chetco, Whychus, Elk, Molalla, Nestucca, Merced, East Fork Jemez, Pecos and the Rogue tributaries of 2019.
 - **Sales, exchanges and land classifications.** BLM's layer `nlsdbpubgis.blm.gov/arcgis/rest/services/Land_Tenure/Segregations_Lands_Minerals_Both/MapServer/0` holds 5,373 cases in the 11 states that are not withdrawals and close locatable or all minerals (NV 1,173, CA 1,054, ID 756). The app reads the withdrawals layer only. No field says when a closure ended, and the server fails now and then. How much of this ground the app shows open was not measured.
 - **Las Vegas Valley** (Public Law 105-263): about 20,400 acres of BLM land read open. Only an unofficial copy of the boundary is public.
 - Already closed: parks, refuges, military, reservations, Reclamation, Corps of Engineers and Energy land, BLM conservation areas, state and private land, and withdrawals that BLM or the Forest Service show closed.
@@ -928,8 +937,9 @@ The owner approved closing Forest Service monuments, recreation areas and the li
 - [ ] The geologist's review of the rules those answers do not cover, due before Phase 1 ends (section 5): 92 of the 94 type rules and all 16 segregation wordings are still `reviewed = false`. They were compared with law and orders on 26 December 2026 (section 10); the Master Title Plats were not read.
 - [x] Doubts that only the Master Title Plat can settle: open, with a warning on the map (owner, 26 December 2026; section 10, "Doubtful ground stays open").
 - [x] Close the Forest Service monuments, recreation areas and similar areas that a law closes (section 10, migrations 051 and 052).
-- [ ] Close the strips along wild rivers (section 10, last part).
-- [ ] Sales, exchanges and classifications that close minerals: BLM has a public layer the app does not read (section 10, last part). Measure first how much open ground it touches.
+- [x] Close the strips along wild rivers (section 10, migration 053).
+- [ ] Rivers under study that 16 U.S.C. 1280(b) may still close (section 10, "Strips along wild rivers"): no outline read, so they are open.
+- [ ] Sales, exchanges and classifications that close minerals: BLM has a public layer the app does not read (section 10, last part). The owner declined measuring it on 27 December 2026.
 - [ ] Overlay acquired land as a warning, which also answers the national grasslands (section 10, last part).
 - [ ] Which possible openings to look up on the Master Title Plat (section 10, "Rules checked against the law").
 - [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).

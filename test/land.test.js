@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connect } = require('../src/db');
 const { syncGrid } = require('../src/sync/grid');
-const { syncSurface, syncDesignation, syncAreasByLaw } = require('../src/sync/land-status');
+const { syncSurface, syncDesignation, syncAreasByLaw, syncRivers } = require('../src/sync/land-status');
 const { syncWithdrawals } = require('../src/sync/withdrawals');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
@@ -337,6 +337,50 @@ test('a one-time copy of a single monument is named by the app, with its law', a
   assert.deepEqual([again.status, again.message], ['ok', null], 'the same monument is not reported as gone');
   assert.deepEqual(await rows('SELECT name, kind, closes_land AS c, law FROM land.designation'),
     [{ name: 'Sáttítla Highlands National Monument', kind: 'national_monument', c: true, law: 'Proclamation of January 2025 (90 FR 6727)' }]);
+});
+
+test('rivers: a wild one closes a quarter mile each side, others only by a law of their own, and the Forest Service decides the class', async () => {
+  await db.query('DELETE FROM land.river_law');
+  await db.query("INSERT INTO land.river_law (source_code, name, state, law) VALUES ('blm_rivers', 'Own Law Creek', 'OR', 'Law 9')");
+  await db.query("INSERT INTO land.river_law (source_code, name, state, closes, law, note) VALUES ('blm_rivers', 'Mislabelled River', 'OR', false, 'Law 8', 'Wrong here.')");
+  // About 1 km of river each, along a meridian.
+  const line = (x, y = 39) => ({ type: 'LineString', coordinates: [[x, y], [x, y + 0.009]] });
+  const lines = (list) => source({ '/0': list.map(([NLCS_NAME, c, geometry]) => ({ NLCS_NAME, ADMIN_ST: 'OR', WSR_CTGY: 'Designated - ' + c, geometry })) });
+  const given = [['Loud Wild and Scenic River', 'Wild', line(-117)], ['Calm Creek', 'Recreational', line(-116.9)],
+    ['Own Law Creek', 'Scenic', line(-116.8)], ['Swapped River', 'Wild', line(-116.7)], ['Swapped River', 'Wild', line(-116.6)], ['Mislabelled River', 'Wild', line(-116.55)]];
+  const forest = (c) => source({ '/0': [
+    { Unit_Nm: 'Swapped, Oregon Wild and Scenic River', State_Nm: 'OR', Loc_Ds: c, geometry: box(-116.71, 38.98, 0.02, 0.05) },
+    // Another river's corridor, across a wild one where the two meet.
+    { Unit_Nm: 'Crossing, Oregon Wild and Scenic River', State_Nm: 'OR', Loc_Ds: 'Scenic', geometry: box(-117.01, 38.98, 0.02, 0.05) },
+    { Unit_Nm: 'Deep, Oregon Wild and Scenic River', State_Nm: 'OR', Loc_Ds: 'Wild', geometry: box(-116.5, 39) }] });
+  const stored = () => rows(`SELECT name, source_code AS s, law, bool_and(closes_land) AS c, round(sum(ST_Area(geom::geography)) / 1e4)::int AS ha
+    FROM land.designation WHERE kind = 'wild_scenic_river' GROUP BY 1, 2, 3 ORDER BY 1`);
+  assert.equal((await syncRivers('blm_rivers')(db, lines(given))).status, 'ok');
+  const alone = await stored();
+  assert.deepEqual(alone.map((r) => [r.name, r.law, r.c]), [['Loud', '16 U.S.C. 1280(a)(iii)', true], ['Own Law Creek', 'Law 9', true], ['Swapped River', '16 U.S.C. 1280(a)(iii)', true]]);
+  // 999 m by 805 m, and a half circle of 402 m at each end.
+  assert.ok(Math.abs(alone[0].ha - 131) <= 2, 'strip of ' + alone[0].ha + ' ha');
+  // The Forest Service calls one stretch recreational: that one opens, and the other stays.
+  assert.match((await syncRivers('usfs_rivers')(db, forest('Recreational'))).message, /^Less closed than in the last sync, so some ground opened: Swapped River\.$/);
+  const both = await stored();
+  assert.deepEqual(both.map((r) => [r.name, r.s]), [['Deep, Oregon', 'usfs_rivers'], ['Loud', 'blm_rivers'], ['Own Law Creek', 'blm_rivers'], ['Swapped River', 'blm_rivers']]);
+  assert.ok(Math.abs(both[3].ha - alone[2].ha / 2) <= 1);
+  assert.equal(both[1].ha, alone[0].ha, 'the river it meets is not cut');
+  assert.equal((await syncRivers('blm_rivers')(db, lines(given))).message, null, 'the same rivers again: nothing to report');
+  assert.deepEqual(await stored(), both);
+  // A stretch that is no longer wild opens, and is reported.
+  const changed = await syncRivers('blm_rivers')(db, lines([['Loud Wild and Scenic River', 'Scenic', line(-117)], ...given.slice(1)]));
+  assert.match(changed.message, /some ground opened: Loud\./);
+  await syncRivers('blm_rivers')(db, lines(given));
+  const more = await syncRivers('blm_rivers')(db, lines([...given, ['Fresh Creek', 'Scenic', line(-116.3)]]));
+  assert.equal(more.message, 'New, and open where not wild until its law is read: Fresh Creek.');
+  await db.query('DELETE FROM meta.sync_run'); // or one river fewer of so few would stop the next one
+  await syncRivers('blm_rivers')(db, lines(given));
+  // Neither a class nobody knows nor a listed river that vanished changes anything.
+  await assert.rejects(syncRivers('blm_rivers')(db, lines([...given, ['Odd Creek', 'Eligible', line(-116.4)]])), /class of Odd Creek is not known/);
+  await assert.rejects(syncRivers('blm_rivers')(db, lines([...given.slice(0, 2), ...given.slice(3), ['New Creek', 'Wild', line(-116.4)]])), /no longer has Own Law Creek/);
+  await assert.rejects(syncRivers('blm_rivers')(db, lines([...given.slice(1), ['Loud Wild and Scenic River', 'Wild', { type: 'LineString', coordinates: [] }]])), /have no shape/);
+  assert.deepEqual(await stored(), both);
 });
 
 test('overlapping parts of one area do not leave a hole', async () => {

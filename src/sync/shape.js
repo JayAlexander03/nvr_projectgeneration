@@ -28,4 +28,9 @@ const partsFrom = (json) => `(
             FROM ST_Dump(ST_GeomFromGeoJSON(NULLIF(${json}, 'null'::jsonb))) AS d) AS repaired
    WHERE NOT ST_IsEmpty(fixed))`;
 
-module.exports = { shapeFrom, partsFrom };
+// The strip within `metres` of a line, on both sides and round its ends.
+const stripFrom = (metres) => (json) => `(
+  SELECT CASE WHEN ST_IsEmpty(line) THEN NULL ELSE ST_Multi(ST_Buffer(line::geography, ${Number(metres)}, 16)::geometry) END
+    FROM (SELECT ST_Force2D(ST_GeomFromGeoJSON(NULLIF(${json}, 'null'::jsonb))) AS line) AS given)`;
+
+module.exports = { shapeFrom, partsFrom, stripFrom };

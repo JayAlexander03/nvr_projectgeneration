@@ -3,6 +3,7 @@
 
 const { inTransaction } = require('../db');
 const { recordSync } = require('./run');
+const { stripFrom } = require('./shape');
 const { stageLayer, stopIfShrunk, stopIfShapesLost, coveredStates, sqlList } = require('./stage');
 
 // Polygons are cut into pieces of at most this many corners, so that tests
@@ -199,4 +200,69 @@ function syncAreasByLaw(db, arcgis, { onProgress = () => {} } = {}) {
   });
 }
 
-module.exports = { syncSurface, syncDesignation, syncAreasByLaw, DESIGNATIONS };
+// Designated rivers. Land within a quarter mile of a wild one is closed; land.river_law lists the rivers that differ.
+const QUARTER_MILE = 402.336;
+const RIVERS = {
+  // Areas of rivers that were only studied are in this source too, with another class, and are left out.
+  usfs_rivers: {
+    where: async (db) => "Des_Tp = 'WSR' AND Mang_Name = 'USFS' AND State_Nm IN " + sqlList(await coveredStates(db)) + " AND Loc_Ds IN ('Wild', 'Scenic', 'Recreational')",
+    name: 'Unit_Nm', state: 'State_Nm', class: 'Loc_Ds', pageSize: 20,
+  },
+  blm_rivers: { where: async () => notAlaska('ADMIN_ST'), name: 'NLCS_NAME', state: 'ADMIN_ST', class: 'WSR_CTGY', pageSize: 200, shape: stripFrom(QUARTER_MILE) },
+};
+
+function syncRivers(code) {
+  const d = RIVERS[code];
+  return (db, arcgis, { onProgress = () => {} } = {}) => recordSync(db, code, async (source, runId, { finish, progress }) => {
+    const where = await d.where(db);
+    const expected = await arcgis.count(source.url, where);
+    await stopIfShrunk(db, code, expected);
+    await progress(0, expected);
+    let done = 0;
+    const { read, noShape } = await stageLayer(db, arcgis, {
+      table: 'stage_river', url: source.url, counted: expected, parts: [where], pageSize: d.pageSize, geometryPrecision: 7,
+      fields: [d.name, d.state, d.class], shape: d.shape,
+      onRead: async (n) => { done += n; await progress(done, expected); onProgress(done, expected); },
+    });
+    await stopIfShapesLost(db, code, noShape);
+    const result = await inTransaction(db, async () => {
+      const names = async (sql, values) => (await db.query(sql, values)).rows.map((r) => r.name);
+      const riverClass = `lower(regexp_replace(props->>'${d.class}', '^Designated - ', ''))`;
+      const unread = await names(`SELECT DISTINCT coalesce(props->>'${d.name}', '(no name)') AS name FROM stage_river
+        WHERE coalesce(${riverClass}, '') NOT IN ('wild', 'scenic', 'recreational') ORDER BY 1`);
+      // Which of them are closed is not known, so the stored ones stay.
+      if (unread.length > 0) throw new Error('stopped: the class of ' + some(unread) + ' is not known. Nothing was changed.');
+      const absent = await names(`SELECT name FROM land.river_law l WHERE source_code = $1 AND NOT EXISTS (
+        SELECT 1 FROM stage_river s WHERE s.geom IS NOT NULL AND s.props->>'${d.name}' = l.name AND s.props->>'${d.state}' = l.state) ORDER BY 1`, [code]);
+      if (absent.length > 0) throw new Error('stopped: the source no longer has ' + some(absent) + '. Nothing was changed.');
+      // Of both sources: what the Forest Service draws also decides what is closed along BLM's lines.
+      const closedNow = "SELECT source_code || ' ' || name AS key, name, sum(ST_Area(geom::geography)) AS size FROM land.designation WHERE kind = 'wild_scenic_river' GROUP BY 1, 2 ORDER BY 1";
+      const before = (await db.query(closedNow)).rows;
+      const added = await names(`SELECT DISTINCT props->>'${d.name}' AS name FROM stage_river s
+        WHERE ${riverClass} <> 'wild' AND EXISTS (SELECT 1 FROM land.river WHERE source_code = $1)
+          AND NOT EXISTS (SELECT 1 FROM land.river r WHERE r.source_code = $1 AND r.name = s.props->>'${d.name}' AND r.state IS NOT DISTINCT FROM s.props->>'${d.state}') ORDER BY 1`, [code]);
+      await db.query('DELETE FROM land.river WHERE source_code = $1', [code]);
+      await db.query(
+        `INSERT INTO land.river (source_code, name, state, class, geom)
+         SELECT $1, coalesce(props->>'${d.name}', '(no name)'), props->>'${d.state}', ${riverClass}, geom FROM stage_river WHERE geom IS NOT NULL`,
+        [code]
+      );
+      await db.query('SELECT land.draw_rivers()');
+      const after = new Map((await db.query(closedNow)).rows.map((r) => [r.key, r.size]));
+      // The name stays when a stretch of a river is dropped or gets another class.
+      const smaller = before.filter((r) => (after.get(r.key) ?? 0) < 0.99 * r.size).map((r) => r.name);
+      const warnings = [];
+      if (noShape > 0) warnings.push(noShape + ' rivers had no shape and were skipped.');
+      if (smaller.length > 0) warnings.push('Less closed than in the last sync, so some ground opened: ' + some(smaller) + '.');
+      if (added.length > 0) warnings.push('New, and open where not wild until its law is read: ' + some(added) + '.');
+      const merged = { read, noShape, warnings };
+      await finish(merged);
+      return merged;
+    });
+    await db.query('DROP TABLE stage_river').catch(() => {});
+    await db.query('VACUUM (ANALYZE) land.designation').catch(() => {});
+    return result;
+  });
+}
+
+module.exports = { syncSurface, syncDesignation, syncAreasByLaw, syncRivers, DESIGNATIONS };
