@@ -112,6 +112,9 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .claim-kind { white-space: nowrap; border-left: 4px solid #5f6368; padding-left: 6px; }
 .claim-kind.lode { border-color: #0b4f9e; }
 .claim-kind.placer { border-color: #9a6a00; }
+.swatch.near-deposit { background: #3fb8a5; }
+.diamond { flex: none; display: inline-block; width: 9px; height: 9px; margin: 0 3px; transform: rotate(45deg); background: #3fb8a5; border: 1.5px solid #1c2018; }
+.diamond.past { background: #fff; }
 .swatch.placed { background: rgb(11 79 158 / .15); border: 1px dashed #0b4f9e; }
 .swatch.blm { background: #f2d76b; }
 .swatch.usfs { background: #8fc47f; }

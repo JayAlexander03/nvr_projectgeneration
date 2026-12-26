@@ -25,7 +25,14 @@ const groundColumns = (from, value, doubtful, staked) => `
   (SELECT jsonb_object_agg('w_' || w.commodity_code, ${value})
           || coalesce(jsonb_object_agg('x_' || w.commodity_code, true) FILTER (WHERE ${doubtful}), '{}')
           || coalesce(jsonb_object_agg('k_' || w.commodity_code, true) FILTER (WHERE ${staked}), '{}')
-     FROM ${from}) AS ground`;
+     FROM ${from})`;
+// Open ground that only a known deposit nearby speaks for: d_li ..., e_li ... where it is open only to a metal, k_li ... as above.
+const depositColumns = (from, doubtful) => `
+  (SELECT jsonb_object_agg('d_' || w.commodity_code, true)
+          || coalesce(jsonb_object_agg('e_' || w.commodity_code, true) FILTER (WHERE ${doubtful}), '{}')
+          || coalesce(jsonb_object_agg('k_' || w.commodity_code, true) FILTER (WHERE w.staked::int > 0), '{}')
+     FROM ${from})`;
+const bothGrounds = (ground, deposit) => `nullif(coalesce(${ground}, '{}') || coalesce(${deposit}, '{}'), '{}') AS ground`;
 
 // Each layer: the zoom levels it is served at, and SQL giving its rows for one
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and
@@ -114,14 +121,16 @@ const LAYERS = {
     minzoom: 3, maxzoom: 10, detailFrom: 11,
     sql: (shape) => `SELECT * FROM (
                        SELECT ${shape('t.geom')} AS geom, t.plss_id,
-                              ${groundColumns('app.township_ground w WHERE w.plss_id = t.plss_id', 'w.sections', 'w.doubtful * 2 >= w.sections', 'w.staked > 0')}
-                         FROM land.township t, tile WHERE t.geom && tile.box AND EXISTS (SELECT 1 FROM app.township_ground w WHERE w.plss_id = t.plss_id)) x`,
+                              ${bothGrounds(groundColumns('app.township_ground w WHERE w.plss_id = t.plss_id', 'w.sections', 'w.doubtful * 2 >= w.sections', 'w.staked > 0'),
+                                depositColumns('app.township_deposit_ground w WHERE w.plss_id = t.plss_id', 'w.doubtful * 2 >= w.sections'))}
+                         FROM land.township t, tile WHERE t.geom && tile.box) x WHERE x.ground IS NOT NULL`,
   },
   'section-ground': {
     minzoom: 11, detailFrom: 11,
     sql: (shape) => `SELECT * FROM (
                        SELECT ${shape('s.geom')} AS geom, s.section_id, s.plss_id,
-                              ${groundColumns('app.section_ground w WHERE w.section_id = s.section_id', 'w.evidence', 'w.doubtful', 'w.staked')}
+                              ${bothGrounds(groundColumns('app.section_ground w WHERE w.section_id = s.section_id', 'w.evidence', 'w.doubtful', 'w.staked'),
+                                depositColumns('app.section_deposit_ground w WHERE w.section_id = s.section_id', 'w.doubtful'))}
                          FROM land.section s, tile WHERE s.geom && tile.box) x WHERE x.ground IS NOT NULL`,
   },
   // Mineral records, with an attribute c_au, c_ag ... for each commodity it counts for, and n_ree ... where it is only shown.
@@ -133,6 +142,14 @@ const LAYERS = {
                            SELECT 'c_' AS kind, c.code FROM app.commodity_shown c WHERE ${countsFor('m', 'c')}
                            UNION ALL SELECT 'n_', c.code FROM app.commodity_shown c WHERE ${showsUncounted('m', 'c')}) y) x
                       WHERE m.geom && tile.box AND x.shown IS NOT NULL`,
+  },
+  // Known deposits, with c_li ... for each commodity they hold.
+  deposits: {
+    minzoom: 4, detailFrom: 4,
+    sql: (shape) => `SELECT ${shape('d.geom')} AS geom, d.name, d.has_resource, x.shown
+                       FROM geo.deposit d CROSS JOIN tile CROSS JOIN LATERAL (
+                         SELECT jsonb_object_agg('c_' || c.code, true) AS shown FROM geo.deposit_mineral m JOIN app.commodity_shown c ON c.code = m.mineral_code WHERE m.deposit_id = d.id) x
+                      WHERE d.geom && tile.box AND x.shown IS NOT NULL`,
   },
   // Who owns the minerals. Only the states of src/sync/mineral-estate.js have any.
   'mineral-estate': {

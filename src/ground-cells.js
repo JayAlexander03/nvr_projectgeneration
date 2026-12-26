@@ -41,6 +41,17 @@ async function readEvidence(db, plss, km) {
   return of;
 }
 
+// The commodities of the known deposits with a resource within reach of each cell of a township.
+async function readDeposits(db, plss, km) {
+  const { rows } = await db.query(
+    `SELECT c.qq_id AS id, array_agg(DISTINCT m.mineral_code) AS codes
+       FROM geo.deposit d JOIN geo.deposit_mineral m ON m.deposit_id = d.id JOIN land.quarter_quarter c ON ${near('d.geom', 'c.geom', '$2::float8')}
+      WHERE d.has_resource AND c.plss_id = $1 GROUP BY c.qq_id`,
+    [plss, km]
+  );
+  return new Map(rows.map((r) => [r.id, r.codes]));
+}
+
 function createGroundCells(pool, cells) {
   const kept = new Map(); // township -> the judged cells, for `version` of the data
   let version = null;
@@ -53,7 +64,7 @@ function createGroundCells(pool, cells) {
   }
 
   // The townships of a view that hold ground worth a closer look for a commodity: a section there with enough
-  // evidence and any open ground. The nearest to the middle come first. Nothing is copied yet.
+  // evidence, or near a known deposit, and any open ground. The nearest to the middle come first. Nothing is copied yet.
   async function inView({ west, south, east, north, commodity }) {
     const box = [west, south, east, north];
     if (!box.every(Number.isFinite) || !(west < east) || !(south < north) || south < -90 || north > 90 || east - west > MAX_SPAN || north - south > MAX_SPAN) throw refuse(400, 'The view could not be read, or is too large.');
@@ -65,8 +76,9 @@ function createGroundCells(pool, cells) {
                  FROM (SELECT ST_MakeEnvelope($1, $2, $3, $4, 4326) AS box) v
                  JOIN land.section s ON ST_Intersects(s.geom, v.box)
                  JOIN app.commodity_shown c ON c.code = $5 AND c.holding IN ('claim', 'depends')
-                 JOIN app.cell_mrds m ON m.grid_level = 'section' AND m.cell_id = s.section_id AND m.commodity_code = c.code AND round(m.score::numeric) >= $6
                  JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = s.section_id AND CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END > 0
+                WHERE EXISTS (SELECT 1 FROM app.cell_mrds m WHERE m.grid_level = 'section' AND m.cell_id = s.section_id AND m.commodity_code = c.code AND round(m.score::numeric) >= $6)
+                   OR EXISTS (SELECT 1 FROM app.section_deposit d WHERE d.section_id = s.section_id AND d.mineral_code = c.code)
                 GROUP BY s.plss_id) x
         ORDER BY x.away, x.plss_id LIMIT ${MAX_TOWNSHIPS}`,
       [...box, String(commodity ?? ''), evidence]
@@ -96,7 +108,7 @@ function createGroundCells(pool, cells) {
 
   async function judge(plss) {
     const { evidence: least, open, km } = await settings(pool);
-    const [stored, commodities, evidence] = await Promise.all([
+    const [stored, commodities, evidence, deposits] = await Promise.all([
       pool.query(
         `SELECT q.qq_id AS id, s.label AS section, q.label, q.is_approximate AS approximate, q.acres::float8 AS acres, ST_AsGeoJSON(q.geom, 6)::jsonb AS shape,
                 coalesce((SELECT k.claims > 0 FROM app.cell_staking k WHERE k.grid_level = 'section' AND k.cell_id = q.section_id), false) AS staked,
@@ -106,6 +118,7 @@ function createGroundCells(pool, cells) {
            FROM land.quarter_quarter q LEFT JOIN land.section s USING (section_id) WHERE q.plss_id = $1 ORDER BY q.section_id, q.qq_id`, [plss]),
       pool.query('SELECT code, is_metal, metals_doubt IS NOT NULL AS doubt FROM app.commodity_shown WHERE holding IN (\'claim\', \'depends\')'),
       readEvidence(pool, plss, km),
+      readDeposits(pool, plss, km),
     ]);
     const ids = stored.rows.map((c) => c.id);
     const size = Math.max(1, Math.ceil(ids.length / AT_ONCE));
@@ -119,14 +132,16 @@ function createGroundCells(pool, cells) {
         const f = facts.get(c.id);
         const found = evidence.get(c.id) ?? {};
         const ground = {};
+        const byDeposit = {}; // the same, where the records are too few and only a known deposit nearby speaks for it
         for (const { code, is_metal: metal, doubt } of commodities.rows) {
           const state = metal ? f.metal : f.nonMetal;
           // A cell with an open claim on it cannot be picked for a candidate either, however little the claim covers.
-          if ((found[code]?.score ?? 0) < least || c.placed > 0 || state === 'claimed' || state === 'closed' || percent(metal ? f.avail_metal : f.avail_nonmetal) < open) continue;
-          ground[code] = metal && doubt && percent(f.avail_nonmetal) < open ? 'doubt' : 'yes';
+          const enough = (found[code]?.score ?? 0) >= least;
+          if (!(enough || deposits.get(c.id)?.includes(code)) || c.placed > 0 || state === 'claimed' || state === 'closed' || percent(metal ? f.avail_metal : f.avail_nonmetal) < open) continue;
+          (enough ? ground : byDeposit)[code] = metal && doubt && percent(f.avail_nonmetal) < open ? 'doubt' : 'yes';
         }
         return {
-          ...c, evidence: found, ground,
+          ...c, evidence: found, ground, byDeposit,
           state: { metal: f.metal, nonMetal: f.nonMetal }, open: { metal: percent(f.avail_metal), nonMetal: percent(f.avail_nonmetal) },
           claims: f.claims, unshown: f.unshown === null ? null : percent(f.unshown),
           shares: { private: percent(f.private), split: f.split === null ? null : percent(f.split), designation: percent(f.designation), withdrawn: percent(f.withdrawn), nonmetal: percent(f.nonmetal), study: percent(f.study), other: percent(Math.max(0, 1 - f.open - f.private)) },

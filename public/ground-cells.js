@@ -34,6 +34,11 @@ export function createGroundCells({ map, ask, send, commodity, wanted, onLoaded,
         if (sure === 'doubt') properties['x_' + code] = true;
         if (c.staked) properties['k_' + code] = true;
       }
+      for (const [code, sure] of Object.entries(c.byDeposit)) {
+        properties['d_' + code] = true;
+        if (sure === 'doubt') properties['e_' + code] = true;
+        if (c.staked) properties['k_' + code] = true;
+      }
       return { type: 'Feature', geometry: c.shape, properties };
     })) });
     onLoaded([...kept.keys()]);
@@ -73,7 +78,7 @@ export function createGroundCells({ map, ask, send, commodity, wanted, onLoaded,
     const without = townships.filter((t) => !kept.has(t.plss)).map((t) => t.label);
     if (problem) problem = (without.length > 0 ? 'Whole sections are shown for ' + without.join(', ') + ', without 40-acre cells. ' : 'The 40-acre cells could not be read again; those read earlier are shown. ') + problem;
     const pieces = townships.reduce((sum, t) => sum + (kept.get(t.plss)?.approximate ?? 0), 0);
-    say(problem || (townships.length === 0 ? 'No section in view has enough evidence and open ground, so no 40-acre cells are read here.'
+    say(problem || (townships.length === 0 ? 'No section in view has enough evidence or a known deposit near it, and open ground, so no 40-acre cells are read here.'
       : pieces > 0 ? 'Dashed 40-acre cells are approximate: BLM has none there.' : ''), problem !== '');
   }
 

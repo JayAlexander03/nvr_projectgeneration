@@ -240,6 +240,19 @@ async function rebuildMrdsPart(db, codes = null) {
   return rows;
 }
 
+// The sections near a known deposit with a resource, for the map only: no score reads them. Call it in a transaction.
+async function rebuildDepositPart(db) {
+  await db.query('DELETE FROM app.section_deposit');
+  await db.query(
+    `INSERT INTO app.section_deposit (section_id, mineral_code, deposits)
+     SELECT s.section_id, x.mineral_code, count(*)::int
+       FROM geo.deposit d JOIN geo.deposit_mineral x ON x.deposit_id = d.id JOIN land.section s ON ${near('d.geom', 's.geom', '$1::float8')}
+      WHERE d.has_resource GROUP BY 1, 2`,
+    [Number(await getSetting(db, 'nearby_km'))]
+  );
+  await rebuildGround(db);
+}
+
 // The staking part. Call it in a transaction.
 async function rebuildStakingPart(db) {
   const setting = async (key) => Number(await getSetting(db, key));
@@ -291,8 +304,9 @@ async function syncProspectivity(db, arcgis, { date = today() } = {}) {
     await requireInputs(db, PROSPECT_INPUTS);
     // The newer mineral records are not required: without one of them the score only rests on fewer records.
     const mines = (await db.query("SELECT code FROM meta.source WHERE code LIKE 'mines\\_%'")).rows.map((r) => r.code);
-    const warnings = await staleInputs(db, [...PROSPECT_INPUTS, ...mines]);
+    const warnings = await staleInputs(db, [...PROSPECT_INPUTS, ...mines, 'usgs_deposits']);
     const result = await inTransaction(db, async () => {
+      await rebuildDepositPart(db); // the grid may be another one
       await rebuildMrdsPart(db);
       await rebuildStakingPart(db);
       await db.query(
@@ -336,4 +350,4 @@ async function rescoreStaking(db) {
   });
 }
 
-module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildStakingPart, markChanged, near, scale, staleInputs, missingInputs, requireInputs, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS };
+module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildDepositPart, rebuildStakingPart, markChanged, near, scale, staleInputs, missingInputs, requireInputs, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS };

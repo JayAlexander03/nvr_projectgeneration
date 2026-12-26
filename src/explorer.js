@@ -49,7 +49,12 @@ async function readSetup(db) {
   const ground = (
     await db.query('SELECT commodity_code AS code, sum(sections)::int AS sections, count(*)::int AS townships, sum(doubtful)::int AS doubtful FROM app.township_ground GROUP BY commodity_code')
   ).rows;
+  // Open ground that only a known deposit nearby speaks for.
+  const byDeposit = (
+    await db.query('SELECT commodity_code AS code, sum(sections)::int AS sections, count(*)::int AS townships FROM app.township_deposit_ground GROUP BY commodity_code')
+  ).rows;
   return {
+    byDeposit,
     commodities: commodities.rows,
     // What counts as ground to stake, and how much there is per commodity.
     ground: { evidence: Number(await getSetting(db, 'ground_min_evidence')), open: Number(await getSetting(db, 'ground_min_open')), found: ground },
@@ -114,6 +119,22 @@ const TYPE_NAME = `
 
 // Lets an index find the points: the test of near() starts from the point, which none can serve. No covered state reaches 50 north.
 const around = (geom, km) => `ST_Expand(${geom}, ${km} / (111.195 * cos(radians(50))) * 1.01, ${km} / 111.195 * 1.01)`;
+
+// The known deposits near a section, for the commodities shown: beside the scores, never in them.
+async function nearbyDeposits(db, sectionId, km) {
+  const { rows } = await db.query(
+    `SELECT x.* FROM (
+       SELECT d.id, d.name, d.system, d.kind, d.has_resource AS "hasResource", d.category, d.production, d.resources, d.remarks, d.sources, d.links,
+              (SELECT array_agg(m.mineral_code ORDER BY m.mineral_code) FROM geo.deposit_mineral m WHERE m.deposit_id = d.id) AS codes,
+              (SELECT string_agg(n.name, ', ' ORDER BY n.name) FROM geo.deposit_mineral m JOIN app.mineral n ON n.code = m.mineral_code WHERE m.deposit_id = d.id) AS minerals,
+              (ST_Distance(d.geom::geography, s.geom::geography) / 1000)::float8 AS km
+         FROM land.section s JOIN geo.deposit d ON d.geom && ${around('s.geom', '$2::float8')} AND ${near('d.geom', 's.geom', '$2::float8')}
+        WHERE s.section_id = $1) x
+      WHERE EXISTS (SELECT 1 FROM app.commodity_shown c WHERE c.code = ANY (x.codes)) ORDER BY NOT x."hasResource", x.km, x.id`,
+    [sectionId, km]
+  );
+  return rows;
+}
 
 // The mineral records near a section, inside it first: per commodity the ten nearest that give it its mineral
 // part, then the five nearest that are only shown, with the reason.
@@ -285,6 +306,7 @@ async function readPlace(db, lon, lat) {
     estate: { mapped, classes: estate, under },
     geochem: section ? await readGeochem(db, section, scores.nearbyKm) : null,
     minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
+    deposits: section ? await nearbyDeposits(db, section.section_id, scores.nearbyKm) : [],
   };
 }
 

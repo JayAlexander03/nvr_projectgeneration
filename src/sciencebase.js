@@ -1,4 +1,4 @@
-// Read-only client for ScienceBase, where the USGS publishes its yearly mineral figures.
+// Read-only client for ScienceBase, where the USGS publishes its yearly mineral figures and its list of deposits.
 'use strict';
 
 const crypto = require('node:crypto');
@@ -8,6 +8,9 @@ const PARENT = '5c8c03e4e4b0938824529f7d'; // the National Minerals Information 
 const LIST = HOME + 'items?parentId=' + PARENT + '&q=' + encodeURIComponent('"Mineral Commodity Summaries"') + '&format=json&max=100&fields=title';
 const TITLE = /^(?:U\.S\. Geological Survey )?Mineral Commodity Summaries (\d{4}) Data Release/;
 const FILE = /^MCS(\d{4})_Commodities_Data\.csv$/;
+// Critical Mineral Deposits of the United States: later versions replace the files of the same item.
+const DEPOSITS = '6464de5bd34ec179a83d9e6c';
+const DEPOSITS_FILE = /^critical_mineral_deposits_v(\d+(?:\.\d+)?)\.zip$/;
 const ITEM_ID = /^[0-9a-f]{24}$/;
 const RETRY_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
@@ -43,7 +46,15 @@ function createScienceBase({ fetch: fetchFn = globalThis.fetch, sleep = wait, re
     }
   }
 
-  // The newest yearly release and the address of its file. An address in a reply is data: only the item's own file is followed.
+  // An address in a reply is data: only the item's own file is followed.
+  function checked(id, file, what) {
+    if (typeof file.url !== 'string' || !file.url.startsWith(HOME + 'file/get/' + id + '?')) throw fail(what + ' lies at an address that is not allowed');
+    const md5 = file.checksum?.type === 'MD5' ? String(file.checksum.value).toLowerCase() : '';
+    if (!/^[0-9a-f]{32}$/.test(md5)) throw fail(what + ' has no checksum');
+    return { fileUrl: file.url, md5 };
+  }
+
+  // The newest yearly release and the address of its file.
   async function latest() {
     const { items } = await json(LIST);
     const releases = (Array.isArray(items) ? items : []).map((i) => ({ id: i.id, year: Number(TITLE.exec(i.title)?.[1]) }))
@@ -53,10 +64,14 @@ function createScienceBase({ fetch: fetchFn = globalThis.fetch, sleep = wait, re
     const item = await json(HOME + 'item/' + id + '?format=json');
     const file = (item.files ?? []).find((f) => Number(FILE.exec(f.name)?.[1]) === year);
     if (!file) throw fail('the release of ' + year + ' has no file MCS' + year + '_Commodities_Data.csv. The USGS may have changed its layout');
-    if (typeof file.url !== 'string' || !file.url.startsWith(HOME + 'file/get/' + id + '?')) throw fail('the file of ' + year + ' lies at an address that is not allowed');
-    const md5 = file.checksum?.type === 'MD5' ? String(file.checksum.value).toLowerCase() : '';
-    if (!/^[0-9a-f]{32}$/.test(md5)) throw fail('the file of ' + year + ' has no checksum');
-    return { year, title: item.title, url: HOME + 'item/' + id, fileUrl: file.url, md5, uploadedAt: file.dateUploaded ?? null };
+    return { year, title: item.title, url: HOME + 'item/' + id, ...checked(id, file, 'the file of ' + year), uploadedAt: file.dateUploaded ?? null };
+  }
+
+  async function deposits() {
+    const item = await json(HOME + 'item/' + DEPOSITS + '?format=json');
+    const found = (item.files ?? []).map((file) => ({ file, version: DEPOSITS_FILE.exec(file.name)?.[1] })).filter((f) => f.version).sort((a, b) => b.version - a.version)[0];
+    if (!found) throw fail('the list of deposits has no file critical_mineral_deposits_v….zip. The USGS may have changed its layout');
+    return { version: found.version, ...checked(DEPOSITS, found.file, 'the list of deposits') };
   }
 
   async function download(release) {
@@ -65,7 +80,7 @@ function createScienceBase({ fetch: fetchFn = globalThis.fetch, sleep = wait, re
     return bytes;
   }
 
-  return { latest, download };
+  return { latest, deposits, download };
 }
 
 module.exports = { createScienceBase };

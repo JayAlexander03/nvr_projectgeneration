@@ -95,6 +95,8 @@ const noGround = () => pool.query('TRUNCATE app.cell_mrds, app.cell_land, app.to
 
 test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_ut', 'UT', 'X', 'hardrock', ${box(-117, 39, 0.01)})`);
+  await pool.query("INSERT INTO geo.deposit (id, name, has_resource, category, geom) VALUES (1, 'D', true, 'CM resources', ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
+  await pool.query("INSERT INTO geo.deposit_mineral VALUES (1, 'cu')");
   await pool.query("INSERT INTO geo.sample (sample_key, medium, cu, cu_rank, geom) VALUES ('t', 'soil', 40, 80, ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
   await goodGround();
   for (const [name, layer] of Object.entries(LAYERS)) {
@@ -215,8 +217,16 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
   await goodGround();
   for (const [layer, z] of [['township-ground', 10], ['section-ground', 12]]) {
     const t = await tile(layer, z);
-    assert.ok(t.includes('w_f') && t.includes('x_f') && !t.includes('w_au') && !t.includes('k_f'), layer);
+    assert.ok(t.includes('w_f') && t.includes('x_f') && !t.includes('w_au') && !t.includes('k_f') && !t.includes('d_'), layer);
   }
+  // Near a known deposit, without enough records of its own.
+  await pool.query("INSERT INTO app.section_deposit VALUES ('NV210260N0480E0SN010', 'cu', 1), ('NV210260N0480E0SN010', 'f', 1)");
+  await pool.query('SELECT app.rebuild_township_ground()');
+  for (const [layer, z] of [['township-ground', 9], ['section-ground', 11]]) {
+    const t = await tile(layer, z);
+    assert.ok(t.includes('w_f') && t.includes('d_cu') && !t.includes('e_cu') && !t.includes('d_f'), layer);
+  }
+  await pool.query('TRUNCATE app.section_deposit, app.township_deposit_ground');
   assert.ok((await tile('section-ground', 13)).includes('plss_id'), 'the map hides the sections of a township whose cells it draws');
   assert.deepEqual((await readSetup(pool)).ground, { evidence: 60, open: 50, found: [{ code: 'f', sections: 1, townships: 1, doubtful: 1 }] });
   await noGround();

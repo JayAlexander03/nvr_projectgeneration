@@ -24,6 +24,7 @@ const { syncCellMinerals } = require('./cell-minerals');
 const { syncGeochem, syncTownshipGeochem } = require('./geochem');
 const { createScienceBase } = require('../sciencebase');
 const { syncPrices } = require('./prices');
+const { syncDeposits } = require('./deposits');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue. `after` names the steps a derived step
@@ -66,6 +67,8 @@ const STEPS = {
   'township-geochem': { source: 'township_geochem', after: ['geochem', 'grid'], run: syncTownshipGeochem },
   // The USGS publishes prices once a year: each sync asks whether there is a new file. No score reads them.
   prices: { source: 'usgs_prices', run: (db) => syncPrices(createScienceBase())(db) },
+  // Known deposits, shown beside the scores. After the grid, whose sections it marks.
+  deposits: { source: 'usgs_deposits', run: (db) => syncDeposits(createScienceBase())(db) },
   // Reads only what the claims, names and grid steps stored, so it follows them.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the open claims and the grid: it measures each closed claim against both.
@@ -79,7 +82,7 @@ const STEPS = {
     after: ['claims', 'claims-on-grid', ...CLOSURES, 'grid'],
   },
   'cell-minerals': { source: 'cell_minerals', after: [...ESTATE, 'claims', 'claims-on-grid', ...CLOSURES, 'grid'], run: syncCellMinerals },
-  prospectivity: { source: 'cell_prospectivity', after: ['mrds', ...MINES, 'claims', 'claim-owners', 'claims-on-grid', 'grid'], run: syncProspectivity },
+  prospectivity: { source: 'cell_prospectivity', after: ['mrds', ...MINES, 'deposits', 'claims', 'claim-owners', 'claims-on-grid', 'grid'], run: syncProspectivity },
   // Saved candidates against the new claims and closures; the holders, to name who claimed.
   candidates: {
     source: 'candidate_check', run: syncCandidates,

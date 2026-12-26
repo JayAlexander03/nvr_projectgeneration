@@ -78,6 +78,7 @@
     </select>
     <p id="score-title" class="note" hidden></p>
     <ul class="key scores" id="score-key" hidden></ul>
+    <ul class="key" id="deposit-ground-key" hidden><li><span class="swatch near-deposit"></span><span id="deposit-ground-text"></span></li></ul>
     <div id="staked-box" hidden>
       <label class="layer"><input type="checkbox" data-group="staked" checked> Recent staking</label>
       <ul class="key"><li><span class="swatch staked"></span><span id="staked-key"></span></li></ul>
@@ -112,6 +113,13 @@
         <li><span class="dot mineral"></span><span id="minerals-key">Mines and occurrences, from zoom 8</span></li>
         <li><span class="dot placer"></span>The same, where the source says placer</li>
         <li id="uncounted-key"><span class="dot uncounted"></span>Shown, not counted in the score: black sand, phosphate, trace or sample</li>
+      </ul>
+
+      <label class="layer"><input type="checkbox" data-group="deposits" checked> Known deposits</label>
+      <ul class="key" data-for="deposits">
+        <li><span class="diamond"></span><span id="deposits-key">With a documented resource (USGS)</span></li>
+        <li><span class="diamond past"></span>Past producer, no resource listed</li>
+        <li>Never part of a score.</li>
       </ul>
 
       <label class="layer"><input type="checkbox" data-group="samples"> Geochemical samples</label>

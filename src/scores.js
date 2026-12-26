@@ -62,7 +62,10 @@ async function readCellScores(db, level, id) {
               coalesce(k.score, 0)::float8 AS staking, coalesce(k.claims, 0)::float8 AS claims,
               c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
               ${level === 'section' ? `(SELECT jsonb_build_object('open', g.open, 'doubtful', g.doubtful, 'staked', g.staked) FROM app.section_ground g
-                WHERE g.section_id = $1 AND g.commodity_code = c.code)` : 'NULL::jsonb'} AS ground
+                WHERE g.section_id = $1 AND g.commodity_code = c.code)` : 'NULL::jsonb'} AS ground,
+              -- Open ground that only a known deposit nearby speaks for: beside the scores.
+              ${level === 'section' ? `(SELECT jsonb_build_object('doubtful', g.doubtful, 'staked', g.staked) FROM app.section_deposit_ground g
+                WHERE g.section_id = $1 AND g.commodity_code = c.code)` : 'NULL::jsonb'} AS "depositGround"
          FROM app.commodity_shown c ${scoreJoins(level, '$1')} ORDER BY c.priority, c.code`,
       [id]
     )

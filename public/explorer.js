@@ -75,7 +75,7 @@ const ELEMENTS = { au: 'Au', ag: 'Ag', cu: 'Cu', la: 'La', ce: 'Ce', y: 'Y', f: 
 // Map colours. The interface colours are in app.css.
 const COLOR = {
   blm: '#f2d76b', usfs: '#8fc47f', private: '#c4c4c4', excluded: '#8a7a99',
-  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', placer: '#9a6a00', site: '#5f6368', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c', candidate: '#c2007a',
+  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', placer: '#9a6a00', site: '#5f6368', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c', deposit: '#3fb8a5', candidate: '#c2007a',
 };
 // Lode claims cover minerals in solid rock, placer claims those in loose ground; mill and tunnel sites hold no minerals.
 const CLAIM_COLOR = ['match', ['get', 'claim_type'], 'placer', COLOR.placer, ['mill site', 'tunnel site'], COLOR.site, COLOR.claim];
@@ -106,6 +106,7 @@ const GROUPS = {
   designations: ['designations-fill', 'wsa-fill'],
   withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
   minerals: ['minerals-uncounted', 'minerals', 'minerals-placer'],
+  deposits: ['deposits'],
   samples: ['samples'],
   staked: ['township-staked', 'section-staked', 'section-near-staked', 'cell-staked'],
   estate: ['estate-fill'],
@@ -190,6 +191,11 @@ function buildStyle() {
     // Closer in: the 40-acre cells, and the sections of townships whose cells are not read yet.
     { id: 'section-near-ground-fill', type: 'fill', ...from('section-ground'), minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
     { id: 'cell-ground-fill', type: 'fill', source: 'ground-cells', minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    // Open ground that only a known deposit nearby speaks for: one colour, since it has no score of its own.
+    { id: 'township-deposit-fill', type: 'fill', ...from('township-ground'), maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false, 'fill-color': COLOR.deposit } },
+    { id: 'section-deposit-fill', type: 'fill', ...from('section-ground'), minzoom: 11, maxzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-antialias': false, 'fill-color': COLOR.deposit } },
+    { id: 'section-near-deposit-fill', type: 'fill', ...from('section-ground'), minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-antialias': false, 'fill-color': COLOR.deposit } },
+    { id: 'cell-deposit-fill', type: 'fill', source: 'ground-cells', minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-antialias': false, 'fill-color': COLOR.deposit } },
     { id: 'township-staked', type: 'fill', ...from('township-ground'), minzoom: 7, maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
     { id: 'section-staked', type: 'fill', ...from('section-ground'), minzoom: 11, maxzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
     { id: 'section-near-staked', type: 'fill', ...from('section-ground'), minzoom: CELL_ZOOM, layout: { visibility: 'none' }, paint: { 'fill-pattern': 'staked', 'fill-antialias': false } },
@@ -231,6 +237,9 @@ function buildStyle() {
     { id: 'minerals-placer', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 11, 4, 14, 6], 'circle-color': COLOR.placer,
       'circle-stroke-color': ['match', ['get', 'deposit_kind'], 'both', COLOR.mineral, '#ffffff'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.5] } },
+    { id: 'deposits', type: 'symbol', ...from('deposits'), minzoom: 4, layout: {
+      'icon-image': ['case', ['get', 'has_resource'], 'deposit', 'deposit-past'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.35, 8, 0.65, 13, 1], 'icon-allow-overlap': true,
+      'symbol-sort-key': ['case', ['get', 'has_resource'], 1, 0] } },
 
     { id: 'selected-casing', type: 'line', source: 'selected', paint: { 'line-color': '#ffffff', 'line-width': 5 } },
     { id: 'selected-line', type: 'line', source: 'selected', paint: { 'line-color': COLOR.ink, 'line-width': 2.5 } },
@@ -302,6 +311,7 @@ function groundNote(c) {
 // Which cells of the grid ground to stake is drawn on at this zoom.
 const groundLevel = () => (map.getZoom() < 11 ? 'township' : map.getZoom() < CELL_ZOOM ? 'section' : 'cell');
 const GROUND_LAYERS = { township: ['township'], section: ['section', 'section-near', 'cell'] };
+const DEPOSIT_FILLS = ['township-deposit-fill', 'section-deposit-fill', 'section-near-deposit-fill', 'cell-deposit-fill'];
 let withCells = []; // the townships whose 40-acre cells are drawn
 
 function applyStaked() {
@@ -310,6 +320,11 @@ function applyStaked() {
   for (const layer of ['township', 'section', 'cell']) map.setFilter(layer + '-staked', staked);
   map.setFilter('section-near-staked', ['all', staked, waiting]);
   map.setFilter('section-near-ground-fill', waiting);
+  // A township with good sections keeps their colour.
+  const byDeposit = ['all', ['has', 'd_' + commodity().code], ['!', ['has', 'w_' + commodity().code]]];
+  for (const layer of ['township', 'section', 'cell']) map.setFilter(layer + '-deposit-fill', byDeposit);
+  map.setFilter('section-near-deposit-fill', ['all', byDeposit, waiting]);
+  for (const id of DEPOSIT_FILLS) map.setPaintProperty(id, 'fill-opacity', ['case', ['has', 'e_' + commodity().code], 0.45, 0.8]);
 }
 
 // Ground to stake, prospectivity or availability for the commodity picked, by township and from zoom 11 by section.
@@ -358,11 +373,14 @@ function applyScores() {
   const ground = state.colour === 'ground';
   map.setLayoutProperty('township-scores-fill', 'visibility', steps && !ground && !outlining() ? 'visible' : 'none');
   map.setLayoutProperty('section-scores-fill', 'visibility', steps && !ground && !byTownship && !outlining() ? 'visible' : 'none');
-  for (const id of ['township-ground-fill', 'section-ground-fill', 'section-near-ground-fill', 'cell-ground-fill', 'cell-line', 'cell-line-approximate']) map.setLayoutProperty(id, 'visibility', inGround() ? 'visible' : 'none');
+  for (const id of ['township-ground-fill', 'section-ground-fill', 'section-near-ground-fill', 'cell-ground-fill', ...DEPOSIT_FILLS, 'cell-line', 'cell-line-approximate']) map.setLayoutProperty(id, 'visibility', inGround() ? 'visible' : 'none');
   $('score-note').hidden = !steps;
   const shown = inGround();
   $('staked-box').hidden = !shown || !isStaked(c);
   $('score-title').hidden = !shown || !isStaked(c);
+  const byDeposit = setup.byDeposit.find((g) => g.code === c.code);
+  $('deposit-ground-key').hidden = !shown || !isStaked(c) || !byDeposit;
+  if (byDeposit) $('deposit-ground-text').textContent = 'Fewer mineral records, but likely open and within ' + setup.nearbyKm + ' km of a known ' + c.name.toLowerCase() + ' deposit with a documented resource: ' + plural(byDeposit.sections, 'section');
   $('staked-key').textContent = 'Claims entered in the last ' + setup.days + ' days there or nearby, for any mineral. From zoom 7';
   $('score-title').textContent = { township: 'Good sections in each township', section: 'Evidence of ' + c.name.toLowerCase() + ' in each section, 0 to 100', cell: 'Evidence of ' + c.name.toLowerCase() + ' in each 40-acre cell, 0 to 100' }[groundLevel()];
   $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && (c.code === 'f' || !isSampled(c))) || (ground && !isStaked(c)) || outlining();
@@ -385,6 +403,8 @@ function applyCommodity() {
   map.setFilter('minerals', ['all', ['has', 'c_' + c.code], ['!', isPlacer]]);
   map.setFilter('minerals-placer', ['all', ['has', 'c_' + c.code], isPlacer]);
   map.setFilter('minerals-uncounted', ['has', 'n_' + c.code]);
+  map.setFilter('deposits', ['has', 'c_' + c.code]);
+  $('deposits-key').textContent = 'With a documented resource, holding ' + c.name.toLowerCase() + ' (USGS)';
   $('minerals-key').textContent = c.name + ' mines and occurrences, from zoom 8: USGS MRDS up to 2011, and newer USGS and state lists';
   drawSamples(c);
   $('outline-start').disabled = Boolean(refusal());
@@ -409,6 +429,17 @@ function hatch() {
   const size = 16;
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) if ((x + y) % size < 4) data.set([11, 79, 158, 230], (y * size + x) * 4);
+  return { width: size, height: size, data };
+}
+
+// A known deposit: a diamond, to stand apart from the round mineral records.
+function diamond(fill) {
+  const size = 28;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) {
+    const away = Math.abs(x - 13.5) + Math.abs(y - 13.5);
+    if (away <= 13.5) data.set(away > 11.5 ? [255, 255, 255, 255] : away > 8 ? [28, 32, 24, 255] : [...fill, 255], (y * size + x) * 4);
+  }
   return { width: size, height: size, data };
 }
 
@@ -480,6 +511,7 @@ function cellBlock(cell) {
   const name = c.name.toLowerCase();
   const found = cell.evidence[c.code] ?? { score: 0, points: 0 };
   const good = cell.ground[c.code];
+  const byDeposit = cell.byDeposit[c.code];
   const { shares } = cell;
   const closed = [[shares.designation, 'in a closing designation'], [shares.withdrawn, 'withdrawn'], [c.is_metal ? 0 : shares.nonmetal, 'closed except to metals'], [shares.other, 'under another manager or none on record'],
     [shares.split ?? 0, 'private land over federal minerals (possible under special rules, not counted as likely open)'], [shares.private - (shares.split ?? 0), 'private']]
@@ -490,13 +522,13 @@ function cellBlock(cell) {
     cell.claims === 0 && cell.open[kind] < setup.ground.open ? cell.open[kind] + '% likely open, ' + setup.ground.open + '% needed'
       : cell.claims === 0 && cell.state[kind] === 'closed' ? 'half of it or more is closed' : null].filter(Boolean);
   const notes = [closed.length > 0 ? closed.join(', ') : null,
-    good && c.holding_note ? c.holding_note.replace(/\.$/, '') : null,
-    good === 'doubt' ? 'open only if ' + name + ' counts as a metal' : null,
+    (good || byDeposit) && c.holding_note ? c.holding_note.replace(/\.$/, '') : null,
+    (good ?? byDeposit) === 'doubt' ? 'open only if ' + name + ' counts as a metal' : null,
     shares.study >= 1 ? 'in a Wilderness Study Area: open, with stricter surface rules' : null,
     cell.unshown >= 10 ? 'no federal minerals are shown under ' + cell.unshown + '% of it: check the Master Title Plat' : null].filter(Boolean);
   return block('40-acre cell ' + cell.label,
-    el('p', {}, el('strong', {}, 'Ground to stake for ' + name + ': ' + (good ? (good === 'doubt' || cell.unshown >= 50 ? 'Yes, not certain' : 'Yes') : 'No')),
-      '. ' + (good ? 'Evidence ' + found.score + ' of 100, from ' + plural(found.points, 'mineral record') + ' there or within ' + setup.nearbyKm + ' km, and ' + cell.open[kind] + '% likely open.' : (short.join('; ') || 'see below').replace(/^./, (a) => a.toUpperCase()) + '.') +
+    el('p', {}, el('strong', {}, 'Ground to stake for ' + name + ': ' + (good ? (good === 'doubt' || cell.unshown >= 50 ? 'Yes, not certain' : 'Yes') : byDeposit ? 'Near a known deposit' : 'No')),
+      '. ' + (good ? 'Evidence ' + found.score + ' of 100, from ' + plural(found.points, 'mineral record') + ' there or within ' + setup.nearbyKm + ' km, and ' + cell.open[kind] + '% likely open.' : byDeposit ? cell.open[kind] + '% likely open, and within ' + setup.nearbyKm + ' km of a known deposit with a documented resource. The mineral records alone give ' + found.score + ' of 100, ' + setup.ground.evidence + ' needed.' : (short.join('; ') || 'see below').replace(/^./, (a) => a.toUpperCase()) + '.') +
       (notes.length > 0 ? ' Also: ' + notes.join('; ') + '.' : '')),
     el('p', { className: 'note' }, count(Math.round(cell.acres)) + ' acres' + (cell.approximate ? ', approximate: BLM has no such cell here' : ', as BLM maps it') + '. The rest of this report is about the whole section.'));
 }
@@ -516,9 +548,10 @@ function scoreBlock(place) {
       open < setup.ground.open ? open + '% likely open, ' + setup.ground.open + '% needed' : null].filter(Boolean);
     // Federal land where the map shows no federal minerals: null where they are not mapped.
     const unshown = Math.round(place.estate?.under?.unshown ?? 0);
-    rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 ? 'Yes, not certain' : 'Yes') : 'No'),
+    rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 ? 'Yes, not certain' : 'Yes') : s.depositGround ? 'Near a known deposit' : 'No'),
       s.ground ? 'Evidence ' + evidence + ' of 100 from mineral records, and ' + open + '% likely open' + (s.ground.doubtful ? ', but only if it counts as a metal' : '') + (s.ground.staked ? '. Claims were entered here or nearby in the last ' + days + ' days' : '') +
         (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (c.holding_note ? '. ' + c.holding_note : '')
+        : s.depositGround ? open + '% likely open' + (s.depositGround.doubtful ? ', but only if it counts as a metal' : '') + ', and within ' + nearbyKm + ' km of a known deposit with a documented resource. The mineral records alone give ' + evidence + ' of 100, ' + setup.ground.evidence + ' needed' + (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (c.holding_note ? '. ' + c.holding_note : '')
         : short.join('; ')));
   }
   if (at.prospectivity) {
@@ -553,6 +586,23 @@ function mineralBlock(place) {
         m.deposit && DEPOSITS[m.deposit] ? tag(...DEPOSITS[m.deposit]) : null,
         m.whyNot ? tag('not counted', 'Shown, but not part of the score: ' + WHY_NOT[m.whyNot] + '.') : null, m.note ? el('span', { className: 'note' }, ' ' + m.note) : null),
       m.source, m.status || '', m.commodities || '', num(m.km < 0.05 ? 'here' : m.km.toFixed(1) + ' km')))));
+}
+
+// The known deposits nearby that hold the commodity: the reason for their own colour.
+function depositBlock(place) {
+  const c = commodity();
+  const here = place.deposits.filter((d) => d.codes.includes(c.code));
+  if (here.length === 0) return null;
+  const links = (text) => (text ?? '').split(/[;\s]+/).filter((u) => /^https?:\/\//.test(u)).slice(0, 3);
+  return block('Known deposits with ' + c.name.toLowerCase(),
+    el('p', { className: 'note' }, 'From the USGS list of critical mineral deposits, one point for each, here or within ' + place.scores.nearbyKm + ' km. A resource can be of any of the minerals named. They are not part of any score.'),
+    table(['Deposit', 'Kind', 'Resources and production', { text: 'Distance', n: true }], here.map((d) => row(
+      el('td', {}, d.name, d.hasResource ? null : tag('no resource listed', 'It produced in the past; the USGS lists no resource left.'), el('br'), el('span', { className: 'note' }, d.minerals)),
+      [d.kind, d.system].filter(Boolean).join(', '),
+      el('td', {}, d.resources || 'No resource listed.', d.production ? el('span', { className: 'note' }, ' ' + d.production) : null, d.remarks ? el('span', { className: 'note' }, ' ' + d.remarks) : null,
+        d.sources ? el('span', { className: 'note' }, ' Sources: ' + d.sources + '.') : null,
+        ...links(d.links).flatMap((u, i) => [' ', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, 'Link ' + (i + 1))])),
+      num(d.km < 0.05 ? 'here' : d.km.toFixed(1) + ' km')))));
 }
 
 const ppm = (v) => {
@@ -705,7 +755,7 @@ function drawReport(place) {
   }
 
   body.push(estateBlock(place));
-  if (section) body.push(mineralBlock(place), geochemBlock(place));
+  if (section) body.push(...[depositBlock(place), mineralBlock(place), geochemBlock(place)].filter(Boolean));
 
   body.push(el('p', { className: 'note foot' },
     (setup.claims.asOf ? 'Claims copied from BLM on ' + date(setup.claims.asOf) + '. ' : '') +
@@ -922,6 +972,8 @@ async function start() {
   });
   map.on('load', () => {
     map.addImage('staked', hatch(), { pixelRatio: 2 });
+    map.addImage('deposit', diamond([63, 184, 165]), { pixelRatio: 2 });
+    map.addImage('deposit-past', diamond([255, 255, 255]), { pixelRatio: 2 });
     addLabels();
     for (const group of Object.keys(GROUPS)) applyVisibility(group);
     applyCommodity();
@@ -961,7 +1013,7 @@ async function start() {
     if (outlining()) { outline.click(event); return; }
     const { lng, lat } = event.lngLat;
     // Zoomed out, a click on a coloured township goes to its sections.
-    if (inGround() && map.getZoom() < 11 && map.queryRenderedFeatures(event.point, { layers: ['township-ground-fill'] }).some((f) => f.properties['w_' + commodity().code] > 0)) {
+    if (inGround() && map.getZoom() < 11 && map.queryRenderedFeatures(event.point, { layers: ['township-ground-fill', 'township-deposit-fill'] }).some((f) => f.properties['w_' + commodity().code] > 0 || f.properties['d_' + commodity().code])) {
       map.easeTo({ center: [lng, lat], zoom: 11.5, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 600 });
       return;
     }
