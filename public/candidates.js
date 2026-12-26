@@ -252,7 +252,7 @@ function drawFacts(c) {
   if (c.metalsDoubt && c.land.metals_only >= 0.001) body.push(note(percent(c.land.metals_only) + ' of it is closed except to metals and counted as open to ' + c.commodityName.toLowerCase() + '. ' + c.metalsDoubt));
 
   body.push(el('h3', {}, 'Open claims on the outline'), c.claimsOn.length === 0 ? note('None, as BLM maps them.')
-    : table(['Claim', 'Serial number', 'Holder', 'Entered by BLM'], c.claimsOn.map((k) => row(k.name || '(no name)', k.serial, el('td', {}, k.holder || 'Not known', inferred(k.inferred)), el('td', { className: 'when' }, day(k.entered))))),
+    : table(['Claim', 'Serial number', 'Type', 'Holder', 'Entered by BLM'], c.claimsOn.map((k) => row(k.name || '(no name)', k.serial, k.type || '', el('td', {}, k.holder || 'Not known', inferred(k.inferred)), el('td', { className: 'when' }, day(k.entered))))),
     c.claimsOnTotal > c.claimsOn.length ? note('The newest ' + c.claimsOn.length + ' of ' + count(c.claimsOnTotal) + ' are listed.') : null);
 
   const n = c.neighbours;
@@ -291,6 +291,7 @@ function drawMap(c) {
     map.fitBounds(box, { padding: 50, maxZoom: 15, animate: false });
     return;
   }
+  const CLAIM_COLOR = ['match', ['get', 'claim_type'], 'placer', '#9a6a00', ['mill site', 'tunnel site'], '#5f6368', '#0b4f9e']; // as on the Explorer
   const tiles = (name) => [location.origin + '/tiles/' + name + '/{z}/{x}/{y}.pbf'];
   try {
     map = new maplibregl.Map({
@@ -303,8 +304,8 @@ function drawMap(c) {
       }, layers: [
         { id: 'paper', type: 'background', paint: { 'background-color': '#f3f1e9' } },
         { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.45, 'raster-opacity': 0.9 } },
-        { id: 'claims-fill', type: 'fill', source: 'claims', 'source-layer': 'claims', paint: { 'fill-color': '#0b4f9e', 'fill-opacity': 0.1 } },
-        { id: 'claims-line', type: 'line', source: 'claims', 'source-layer': 'claims', paint: { 'line-color': '#0b4f9e', 'line-width': 1 } },
+        { id: 'claims-fill', type: 'fill', source: 'claims', 'source-layer': 'claims', paint: { 'fill-color': CLAIM_COLOR, 'fill-opacity': 0.1 } },
+        { id: 'claims-line', type: 'line', source: 'claims', 'source-layer': 'claims', paint: { 'line-color': CLAIM_COLOR, 'line-width': 1 } },
         { id: 'sections-line', type: 'line', source: 'sections', 'source-layer': 'sections', paint: { 'line-color': '#b0281a', 'line-opacity': 0.5, 'line-width': 0.7 } },
         { id: 'cells-fill', type: 'fill', source: 'cells', paint: { 'fill-color': ['case', ['get', 'bad'], '#b0281a', '#c2007a'], 'fill-opacity': ['case', ['get', 'bad'], 0.55, 0.15] } },
         { id: 'cells-line', type: 'line', source: 'cells', paint: { 'line-color': '#c2007a', 'line-width': 0.6 } },

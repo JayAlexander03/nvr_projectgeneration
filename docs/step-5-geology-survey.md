@@ -1,6 +1,6 @@
 # Step 5 of the vision: options for better geological evidence
 
-Survey of 26 December 2026. Nothing here is built. Three surveys of open data, then a check that queried the main sources again and corrected the claims that did not hold.
+Survey of 26 December 2026. Pieces 1 to 3 were built the same day (HANDOFF.md, end of section 10); the figures below are the estimates made before. Three surveys of open data, then a check that queried the main sources again and corrected the claims that did not hold.
 
 Today a section is coloured for a mineral because old mines and prospects of it lie within 5 km (USGS MRDS, up to 2011; newer lists only for rare earths and fluorite). No option below finds a deposit where nobody has looked.
 

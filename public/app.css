@@ -115,6 +115,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .swatch.near-deposit { background: #3fb8a5; }
 .diamond { flex: none; display: inline-block; width: 9px; height: 9px; margin: 0 3px; transform: rotate(45deg); background: #3fb8a5; border: 1.5px solid #1c2018; }
 .diamond.past { background: #fff; }
+.diamond.placer { background: #9a6a00; }
 .swatch.placed { background: rgb(11 79 158 / .15); border: 1px dashed #0b4f9e; }
 .swatch.blm { background: #f2d76b; }
 .swatch.usfs { background: #8fc47f; }

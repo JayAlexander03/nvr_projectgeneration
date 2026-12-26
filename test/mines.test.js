@@ -104,6 +104,19 @@ test('a sample of ordinary ground in Nevada, and rhodium called rhenium in Orego
   assert.deepEqual(await holds('mines_or'), { 'or:P': 'CR, PGE' });
 });
 
+test('codes and uses that hide the mineral are read, and an old beach or a further name makes no placer', async () => {
+  const oregon = (id, Commodity, CommodityAbbreviation, n) => row(at(n * 1000), { MILO_ID: id, SiteName: 'S', Commodity, CommodityAbbreviation });
+  await load('mines_or', [oregon('C', 'energy minerals', 'coal', 0), oregon('B', 'oil drilling materials and fillers', 'bentonite', 1), oregon('L', 'cement materials', 'limestone', 2),
+    oregon('U', 'stone, crushed', 'cinders', 3), oregon('E', 'lightweight aggregates', 'perlite', 4), oregon('G', 'stone, crushed', 'granite', 5)]);
+  assert.deepEqual(await holds('mines_or'), { 'or:B': 'BENTONITE', 'or:C': 'COAL', 'or:E': 'PERLITE', 'or:G': 'STONE', 'or:L': 'LIMESTONE', 'or:U': 'PUMICE' });
+  await load('mines_wa', [], [washington(1, 'Gold, plutonium')], []);
+  assert.deepEqual(await holds('mines_wa'), { 'wa:1': 'AU, PGE' });
+  await load('mines_id', [idaho('P1', 'Thompson Creek, Thorpe Placer', 'molybdenum', at(0)), idaho('P2', 'Thorpe Placer, Thompson', 'gold', at(1000))]);
+  assert.deepEqual(await kinds('mines_id'), { 'id:P2': 'placer' });
+  const { kindOf } = require('../src/sync/mines');
+  assert.deepEqual(['beach-placer sandstone', 'PLACER; STREAM', 'vein; beach-placer sandstone'].map((t) => kindOf(t)), [null, 'placer', 'lode']);
+});
+
 test('only whole words for rare earths and fluorite are read, and neither doubts nor denials', async () => {
   await load('mines_wa', [row(at(-900), { SITE_ID: 1, SITE_NAME: 'Spar', MINERAL: 'Fluorite', LOCATION_ACCURACY: 'multiple sections' })], [], [
     washington(1, 'Thorium, cerium, uranium?', undefined, { PRIMARY_COMMODITY: 'Cerium (Ce)' }), washington(2, 'Thorium, cerium?'), washington(3, 'Thorium'), washington(4, 'A fluorescent mineral'),
@@ -292,6 +305,25 @@ test('one full name in two sources joins farther off, but only the nearest recor
   await other('wa:5', 'mines_wa', 'Contact Peak', at(20900), [F]); // nothing in common
   await markMineRepeats(db);
   assert.deepEqual(await twins(), { 'wa:1': '10000001' });
+});
+
+test('gold: different names are different mines, the name decides, and Oregon workings without one join a mine', async () => {
+  await mrds('10000001', 'Redwing', at(0), ['Gold', 'Silver']);
+  await mrds('10000002', 'Ozark Creek', at(300), ['Gold']);
+  await other('id:1', 'mines_id', 'Ozark Creek', at(320), ['Gold', 'Silver']); // Redwing shares more
+  await other('id:2', 'mines_id', 'Stoddard', at(-400), ['Gold']);
+  await other('id:3', 'mines_id', 'Blue Lead', at(-80), ['Gold']);
+  await other('mt:1', 'mines_mt', 'Redwing / B & B', at(-450), ['Gold']);
+  await other('or:1', 'mines_or', 'prospect', at(20000), ['Gold']);
+  await other('or:2', 'mines_or', 'prospect', at(20200), ['Gold']);
+  await other('or:3', 'mines_or', 'Bonanza', at(20100), ['Gold'], { number: 'M055187' });
+  await other('or:4', 'mines_or', 'Upper cut', at(21000), ['Gold'], { number: 'M055187' });
+  await other('or:5', 'mines_or', 'Humbug', at(20300), ['Gold']);
+  await db.query("UPDATE geo.mrds SET deposit_kind = CASE dep_id WHEN 'id:1' THEN 'placer' WHEN 'id:3' THEN 'lode' END WHERE dep_id LIKE 'id:%'");
+  await markMineRepeats(db);
+  assert.deepEqual(await twins(), { 'id:1': '10000002', 'id:3': '10000001', 'mt:1': '10000001', 'or:1': 'or:3', 'or:2': 'or:3', 'or:4': 'or:3' });
+  // The placer is told by name; 80 m off under another name proves nothing.
+  assert.deepEqual(await rows('SELECT dep_id, repeat_kind FROM geo.mrds WHERE repeat_kind IS NOT NULL'), [{ dep_id: '10000002', repeat_kind: 'placer' }]);
 });
 
 test('neighbours that a source lists beside the mine itself stay apart, unless at its very point or without a name', async () => {

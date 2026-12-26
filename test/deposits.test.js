@@ -64,6 +64,17 @@ function client(rows = [...ROWS, ...FILLER], { file = {}, sent, fields } = {}) {
   } });
 }
 
+test('a text cut inside a number is mended, and phosphate rock holds no fluorite', () => {
+  const { readDeposits } = require('../src/sync/deposits');
+  const fields = { ...FIELDS, Prduction2: 60 };
+  const bytes = zip([['x.dbf', table([row('A', -116, 39, 'gold', 'CM resources', { Prduction1: 'ore yielded 2,86', Prduction2: '8,000 oz Au' }),
+    row('B', -116, 39, 'gold', 'CM resources', { Prduction1: 'totaling', Prduction2: '754,262,000 tons' }), row('C', -116, 39, 'gold', 'CM resources', { Prduction1: '8,500 l', Prduction2: 'bs Cu' }),
+    row('D', -116, 39, 'fluorspar, rare earth elements', 'CM resources', { DepType: 'Phosphate' }), ...FILLER], fields)]]);
+  const [a, b, c, d] = readDeposits(bytes).deposits;
+  assert.deepEqual([a, b, c].map((x) => x.production), ['ore yielded 2,868,000 oz Au', 'totaling 754,262,000 tons', '8,500 lbs Cu']);
+  assert.deepEqual(d.minerals, ['ree']);
+});
+
 let scratch;
 let db;
 const rows = async (sql, params) => (await db.query(sql, params)).rows;

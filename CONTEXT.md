@@ -47,7 +47,16 @@ Private surface under which the United States kept the hardrock minerals. A cate
 Federal land where the map shows no federal minerals open to claims. Flagged; it stays open in the scores, because the maps have gaps.
 
 **Not counted**
-A mineral record that is shown and does not enter the score: a placer of Idaho's own list, fluorine in phosphate rock, or a trace.
+A mineral record that is shown and does not enter the score: black sand of Idaho's own list, fluorine in phosphate rock, a trace, or a sample of ordinary ground.
+
+**Lode and placer**
+The two kinds of mining claim. A lode claim holds minerals in solid rock, a placer claim those in loose sand and gravel. A mineral record is called one or the other only where its source says so.
+
+**Known deposit**
+A deposit on the USGS list of critical mineral deposits. Shown as a diamond; never part of a score.
+
+**Near a known deposit**
+Likely open ground within 5 km of a known deposit with a documented resource, where the mineral records alone are too few for Ground to stake. It has a colour of its own.
 
 **Geochemistry**
 A 0 to 100 figure for a township: where its sediment and soil samples stand among all samples of the same kind and method. About 50 is ordinary. Shown beside prospectivity, never part of it.
@@ -56,7 +65,7 @@ A 0 to 100 figure for a township: where its sediment and soil samples stand amon
 Township, section, and quarter-quarter section (40 acres). The map shows larger cells when zoomed out and smaller cells when zoomed in.
 
 **Prospectivity**
-A 0 to 100 score for a grid cell and commodity: mineral records (MRDS) matching the commodity (60%) plus claims BLM entered in the last 90 days, weighted by claimant size (40%), both in the cell or within 5 km of its edge. The weights are editable per commodity.
+A 0 to 100 score for a grid cell and commodity: mineral records matching the commodity (60%) plus claims BLM entered in the last 90 days, weighted by claimant size (40%), both in the cell or within 5 km of its edge. The weights are editable per commodity.
 
 **Availability**
 The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for rare earths and fluorite it carries a warning.

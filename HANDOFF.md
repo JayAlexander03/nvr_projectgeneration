@@ -94,10 +94,12 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/034_minerals.sql` | `app.mineral` (the 76 minerals that can be followed: names in the records, on the 2025 critical list or not, how held on federal land), `app.commodity.removed_at`, the view `app.commodity_shown` |
 | `db/migrations/032_ground_to_stake.sql`, `033_ground_counts.sql` | Ground to stake: the view `app.section_ground`, the counts `app.township_ground` with `app.rebuild_township_ground()`, and the settings `ground_min_evidence` (60) and `ground_min_open` (50) |
 | `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
-| `src/sync/mines.js` | Steps `mines-*`: records of rare earths and fluorite from the USGS and nine states, and `markMineRepeats`, so that a mine counts once |
+| `db/migrations/036_mines_all_minerals.sql`, `037_known_deposits.sql`, `038_more_sample_figures.sql`, `039_kind_from_repeats.sql` | Step 5 of the vision: `geo.mrds.deposit_kind` (lode, placer, both); `geo.deposit`, `app.section_deposit`, the view `app.section_deposit_ground` and its township counts; ranks of 27 more minerals in `geo.sample` |
+| `src/sync/mines.js`, `src/sync/mine-minerals.js` | Steps `mines-*`: mine records of the USGS and nine states, and `markMineRepeats`, so that a mine counts once; the words and codes for each of the 76 minerals |
+| `src/sync/deposits.js` | Step `deposits`: the USGS list of known deposits. No score reads it |
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
 | `src/sync/geochem.js` | Steps `geochem` and `township-geochem`: USGS samples, their ranks, and a figure per township |
-| `src/sync/steps.js` | The 51 sync steps in running order; add new ones here |
+| `src/sync/steps.js` | The 53 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -106,7 +108,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 258 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 268 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -227,7 +229,9 @@ claimant names, so it belongs with Phase 2.
 | Falling open | Two lists kept apart: "Closed by BLM", from BLM's closed-claims layer, dated "about" by its last-modified date; and "Payment overdue, may lapse", from the listings. Both worded as likely (owner, 25 December 2026) |
 | Alerts | In-app only. Four triggers (owner, 25 December 2026): a tracked company stakes; a burst of new claims in one township; ground falls open; a Notice or Plan of Operations is new or leaves BLM's list. Everything in the 11 states, no watch list. An alert stays until dismissed |
 | Deposit types | Not modelled |
-| Later inputs | Phase 5: newer mine records for rare earths and fluorite count in the score, except the placers of Idaho's own list, which are only shown; those in MRDS keep counting (owner, 26 December 2026). Geochemistry is a township figure beside the score (owner, 25 December 2026; [docs/phase-5-survey.md](docs/phase-5-survey.md)) |
+| Known deposits | The USGS list gives an own mark, and an own colour to likely open ground within 5 km of a deposit with a documented resource. The score and the rule that no list of districts or deposits feeds it stay (owner, 26 December 2026) |
+| Lode and placer | The two kinds of claim are drawn, counted and named apart, and mine records say which they are where the source does (owner, 26 December 2026). Gold and other minerals of placers count |
+| Later inputs | Phase 5, widened to every mineral on 26 December 2026: newer mine records count in the score, except the black sands of Idaho's own list (rare earths, thorium, titanium, zirconium, hafnium, niobium, tantalum, garnet), which are only shown; those in MRDS keep counting (owner, 26 December 2026). Geochemistry is a township figure beside the score (owner, 25 December 2026; [docs/phase-5-survey.md](docs/phase-5-survey.md)) |
 | Prototype | Rebuilt cleanly; v0.2 is only in git history (owner, 26 December 2026) |
 
 ## 6. Pages
@@ -681,7 +685,7 @@ All four parts are loaded into the real database (migrations 026 to 030), review
 - **Forest Service withdrawals** (step `usfs-withdrawals`): 2,968 records in the covered states beside BLM's: 2,531 close land, 118 close all but metals, 319 stay open. These are the draft's figures; the geologist's answers followed on 26 December (below, and in [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md)). Power sites stay open, but licensed or unclear power projects close (248 records, about 189,400 acres). Only 68 records are in California, so its forest ground can still look open wrongly. Hub gives a dated copy; ids change between copies and are followed by name and acreage. A decision on a single withdrawal (`land.withdrawal_case_rule`) that cannot be followed raises a warning.
 - **Effect on availability**: metals 217.60 to 216.56 million acres, non-metals 217.13 to 214.57. No section went up.
 - **Mine records** (steps `mines-usmin` and one per state): 1,420 records of rare earths and fluorite from ten sources in `geo.mrds`, 852 of them repeats of a mine already recorded. Gold, silver and copper stay on MRDS. Sections with a record nearby: rare earths 20,556, fluorite 29,293 (30,559 before, as fluorine in phosphate rock no longer counts). Idaho's own placers, phosphate fluorine and Wyoming's trace code are shown as "not counted".
-- **When two records are one mine** (`markMineRepeats`): the same name within 500 m; the same commodity in two sources within 500 m, unless the state lists the mine itself beside it; the same full name and commodity in two sources within 1,500 m (`mines_same_name_m`).
+- **When two records are one mine** (`markMineRepeats`): the same name within 500 m; the same commodity in two sources within 500 m, unless the state lists the mine itself beside it; the same full name and commodity in two sources within 1,500 m (`mines_same_name_m`). Changed on 26 December 2026, when the lists were widened: two telling names that differ are two mines beyond 100 m, except for rare earths and fluorite, which few places hold; a record of the same name goes before one that shares more commodities; Oregon's workings without a name ("prospect", "adit") join the nearest mine of its own list too, and so do records with one old MRDS number; a repeat of a repeat stays within 1,000 m. The MRDS service does not have the old numbers that Oregon and Montana give, so they cannot be matched to MRDS.
 - **Mineral ownership** (steps `minerals-*`, `cell-minerals`): seven states. 27.3 million acres are private land over federal minerals; 6.28 million acres of federal land show none that can be claimed. Neither changes a score. AZ, CA, ID and NV read "not mapped", never "none". How the codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md). A few border sections are flagged wrongly.
 - **Geochemistry** (steps `geochem`, `township-geochem`): 776,926 USGS samples. Each value is ranked within its medium and method; a township's figure is the average of at least 5 sediment or soil sites, else "not enough samples". Townships with a figure: copper 11,316, rare earths 12,869, silver 11,180, gold 8,972. It is beside the score, never in it.
 - **Crude methods.** Much gold and silver was measured by methods that find only rich samples. A find is ranked above all samples in which its method found nothing at or below that value. Those blanks enter the township average at their middle place (`blank_sites`), but do not count towards the 5 sites.
@@ -761,7 +765,15 @@ The proposal, in steps, stopping after each for the owner to look:
 - Each sync asks for the newest release and reads the file only when its checksum differs. One release at a time: a later one can revise earlier years (or change their basis: lithium is now adjusted for inflation), so releases are never mixed. A changed layout is refused and the earlier prices stay. A series that is no longer found, or that has another unit, is a warning on Data health and is said on the page. The layout did change in 2026, so expect it again.
 - The file is Windows text, not UTF-8. Its unit for manganese says metric ton where it means a metric ton unit (10 kg). "Estimated" is judged only by a note that opens with the word.
 - **No price there:** uranium, and gemstones, dimension stone, coal, olivine, vermiculite, wollastonite, limestone, corundum and emery.
-- **Monthly prices, not built.** The World Bank Pink Sheet (monthly to November 2026: gold, silver, platinum, copper, lead, zinc, tin, nickel, aluminum, iron ore, phosphate, potash) is under CC BY 4.0 by the terms its page links to, but the file itself carries no licence and names Bloomberg, Platts and the London market among its sources. The owner is asked. Not usable: IMF, FRED (storing barred), LBMA, Westmetall. The EIA gives uranium yearly, public domain (2025: $58.46 a pound).
+- **Closer prices, not built.** The owner asked about the London Metal Exchange or another exchange (26 December 2026). The terms were read that day; the findings are in [docs/price-sources.md](docs/price-sources.md). The World Bank Pink Sheet (monthly to November 2026: gold, silver, platinum, copper, lead, zinc, tin, nickel, aluminum, iron ore, phosphate, potash) is under CC BY 4.0 by the terms its page links to, but the file itself carries no licence and names Bloomberg, Platts and the London market among its sources. The owner is asked. Not usable: IMF, FRED (storing barred), LBMA, Westmetall. The EIA gives uranium yearly, public domain (2025: $58.46 a pound).
+
+**Step 5, better evidence, pieces 1 to 3.** The survey is [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md).
+
+- *Mine records.* The ten newer lists give all 76 minerals, and New Mexico's uranium layers are read. Good sections grew by 10% for gold, silver by 10%, copper 9%, rare earths 7%, fluorite 4%, without Wyoming. The checks are as before: 23 of 25 districts, 20 of 20 sections.
+- *Traps in the lists.* Nevada's samples of ordinary ground (lithium without production or resource, and "Sample Site") are shown, not counted (`why_not = 'sample'`). Wyoming's `T` stays a trace. Oregon's rhenium with the sign Rh is rhodium. Utah's and Nevada's unexplained codes are left out. Uranium, thorium, vanadium, rare earths and fluorite are the only minerals read from Colorado's descriptions.
+- *Lode and placer.* From a field of the source where it has one, else from the words in the name. Most MRDS records say neither; there the word of a state's record of the same mine is taken (`repeat_kind`). A fossil beach in sandstone is no placer.
+- *Known deposits.* USGS Critical Mineral Deposits, version 3.0: 889 in or near the states, 609 with a documented resource. It adds colour to 934 sections for copper, 1,162 silver, 172 rare earths, 131 fluorite. Gold is not on the list. One point per deposit; a resource can be of any of the minerals named.
+- *Sample figures.* For 27 more minerals, sediment and soil only, ranks only. Each passed a test against known mines, in all states together and within them; the result is shown beside the figure (`TESTED` in `src/sync/geochem.js`). Vanadium, titanium, zirconium, platinum and potash failed and say so. Ten more have too few known mines to test. It is a figure of the township, never of a section.
 
 ## 11. Open items
 
@@ -771,8 +783,9 @@ The proposal, in steps, stopping after each for the owner to look:
 - [x] Step 1 of the vision, Ground to stake (section 10, last part).
 - [x] Step 2 of the vision, 40-acre cells when zooming in (section 10, last part).
 - [ ] The geologist's check of how each mineral is held and which carry a warning (`app.mineral`, step 3 of the vision).
-- [ ] Monthly prices from the World Bank, if the owner accepts its terms.
-- [ ] Step 5 of the vision: surveyed, nothing built; the owner chooses from [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md). The owner said to go on after step 2 (26 December 2026).
+- [ ] Prices closer to the day: the owner chooses a source from [docs/price-sources.md](docs/price-sources.md).
+- [x] Step 5 of the vision, pieces 1 to 3 (section 10, last part). Pieces 4 (rock types) and 5 (satellite trial) of [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md) wait.
+- [ ] Wyoming's list of mines was not read again with the wider rules: the whole Wyoming survey was offline on 26 December 2026. Its 55 earlier records stay; the next sync tries again and should bring about 2,800, nearly half of them sand and gravel.
 - [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md).
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.

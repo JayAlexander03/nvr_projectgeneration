@@ -48,8 +48,8 @@ const TESTED = {
   th: 0.68, ni: 0.68, co: 0.68, sr: 0.67, cd: 0.67, mn: 0.66, sn: 0.65, mo: 0.65, magnesite: 0.63, fe: 0.62, ba: 0.62, al: 0.62, hg: 0.61, u: 0.59,
 };
 // Measured, but no higher at known mines than elsewhere; and measured, with too few known mines to tell.
-const FAILED = ['v', 'ti', 'zr', 'se', 'pge'];
-const UNTESTED = ['re', 'rb', 'tl', 'hf', 'ga', 'sc', 'cs', 'in', 'ge'];
+const FAILED = ['v', 'ti', 'zr', 'pge', 'k'];
+const UNTESTED = ['se', 're', 'rb', 'tl', 'hf', 'ga', 'sc', 'cs', 'in', 'ge'];
 
 const SOURCES = { ...ELEMENTS, ...OTHERS };
 const codesOf = (medium) => (medium === 'rock' ? CODES : [...CODES, ...OTHER_CODES]);

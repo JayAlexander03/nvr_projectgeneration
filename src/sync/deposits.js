@@ -60,9 +60,11 @@ function readTable(bytes) {
   return rows;
 }
 
-// Long texts run on over numbered columns. 'None.' says nothing.
+// Long texts run on over numbered columns, cut where the column is full: mostly at a space, now and then inside
+// a number ("2,86" and "8,000 oz") or a unit ("l" and "bs"). 'None.' says nothing.
 function joined(row, name) {
-  const all = Object.keys(row).filter((k) => k.startsWith(name)).sort().map((k) => row[k]).filter(Boolean).join(' ');
+  const all = Object.keys(row).filter((k) => k.startsWith(name)).sort().map((k) => row[k]).filter(Boolean)
+    .reduce((a, b) => a + ((/\d,\d{1,2}$/.test(a) && /^\d/.test(b)) || (/\d l$/.test(a) && /^bs?\b/.test(b)) ? '' : ' ') + b, '').trim();
   return /^(none\.?)?$/i.test(all) ? null : all;
 }
 
@@ -79,6 +81,8 @@ function readDeposits(bytes) {
       if (found.length === 0) unknown.add(word);
       for (const f of found) minerals.add(f.mineral);
     }
+    // The fluorine of phosphate rock is not fluorite, as in mrds.js.
+    if (/^phosphate/i.test(r.DepType)) minerals.delete('f');
     return {
       id: i + 1, name: r.Deposit_na || 'Unnamed deposit', system: r.MinSystem || null, kind: r.DepType || null, category: r.DepCat, has_resource: /resource/i.test(r.DepCat),
       production: joined(r, 'Prduction'), resources: joined(r, 'Resources'), remarks: joined(r, 'Comments'), sources: r.References || null, links: r.Links || null,

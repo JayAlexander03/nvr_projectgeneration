@@ -89,10 +89,10 @@ const WORDS = {
 const NAME = Object.fromEntries(Object.entries(WORDS).map(([code, [name]]) => [code, name]));
 const PATTERN = Object.fromEntries(Object.entries(WORDS).map(([code, [, words]]) => [code, new RegExp('\\b(?:' + words + ')\\b', 'gi')]));
 
-// The codes of MRDS, which Utah uses too. BRI, BIT, HUM and others that stand for none of the 76 are left out.
+// The codes of MRDS, which Utah uses too; CLY1 is bentonite, CLY3 kaolin, STN1 crushed and STN2 building stone. BRI, BIT, HUM and others that stand for none of the 76 are left out.
 const UTAH = Object.fromEntries(Object.entries({
-  ree: 'REE RAE MON Y LA CE YB ND', f: 'F', au: 'AU', ag: 'AG', cu: 'CU', al: 'AL AL3', sb: 'SB', as: 'AS', asb: 'ASB', ba: 'BA', bentonite: 'CLY_BN CLY_H CLY_M', be: 'BE', bi: 'BI', b: 'B',
-  cd: 'CD', cs: 'CS', cr: 'CR', clay: 'CLY CLY1 CLY3 CLY5 CLY7', coal: 'COA COA3 COA4', co: 'CO', stone: 'STN LWA', diatomite: 'DIT', dimstone: 'GRT MBL SLA SST', feldspar: 'FLD', ga: 'GA', garnet: 'GAR',
+  ree: 'REE RAE MON Y LA CE YB ND', f: 'F', au: 'AU', ag: 'AG', cu: 'CU', al: 'AL AL3', sb: 'SB', as: 'AS', asb: 'ASB', ba: 'BA', bentonite: 'CLY1 CLY_BN CLY_H CLY_M', be: 'BE', bi: 'BI', b: 'B',
+  cd: 'CD', cs: 'CS', cr: 'CR', clay: 'CLY CLY5 CLY7', kaolin: 'CLY3', coal: 'COA COA3 COA4', co: 'CO', stone: 'STN STN1 LWA', diatomite: 'DIT', dimstone: 'STN2 GRT MBL SLA SST', feldspar: 'FLD', ga: 'GA', garnet: 'GAR',
   gems: 'GEM', ge: 'GE', graphite: 'GRF', gypsum: 'GYP', hf: 'HF', in: 'IN', fe: 'FE', kyanite: 'KYN', pb: 'PB', limestone: 'LST LST2 DOL DOL1 DOL2', li: 'LI', magnesite: 'MG', mn: 'MN', hg: 'HG', mica: 'MIC',
   mo: 'MO', ni: 'NI', nb: 'NB', perlite: 'PER', p: 'P', pge: 'PGE PT PD', k: 'K', pumice: 'PUM VOL', re: 'RE', rb: 'RB', sandgravel: 'SDG', sc: 'SC', se: 'SE', silica: 'SIL QTZ', na: 'NA HAL', sr: 'SR',
   s: 'S', talc: 'TLC', ta: 'TA', te: 'TE', tl: 'TL', th: 'TH', sn: 'SN', ti: 'TI', w: 'W', u: 'U', v: 'V', vermiculite: 'VRM', zeolites: 'ZEO', zn: 'ZN', zr: 'ZR',
@@ -106,7 +106,7 @@ const spellOut = (value) => (text(value) ?? '').split(/([,;.&]|\s+and\s+|\?)/).m
   return code ? part.replace(part.trim(), code === 'pge' ? 'platinum' : code === 'f' ? 'fluorite' : code === 's' ? 'sulfur' : NAME[code].split(/[\s-]/)[0]) : part;
 }).join('');
 
-// Wyoming has a column per commodity.
+// Wyoming has a column per commodity. Its aggregate is sand and gravel or crushed stone: see wyoming in mines.js.
 const WYOMING = {
   au: ['CS_Au'], ag: ['CS_Ag'], cu: ['CS_Cu'], ni: ['CS_Ni'], pb: ['CS_Pb'], zn: ['CS_Zn'], pge: ['CS_PtGrp'], fe: ['CS_Fe'], al: ['CS_Al'], ti: ['CS_Ti'], mn: ['CS_Mn'], mo: ['CS_Mo'], ree: ['CS_REE'],
   u: ['CS_U'], th: ['CS_Th'], coal: ['CS_Coal'], na: ['CS_Trona'], graphite: ['CS_Graphite'], limestone: ['CS_Ls'], silica: ['CS_SiO2'], bentonite: ['CS_Bent'], gypsum: ['CS_Gyp'], p: ['CS_Phos'],

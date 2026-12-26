@@ -136,7 +136,7 @@ const LAYERS = {
   // Mineral records, with an attribute c_au, c_ag ... for each commodity it counts for, and n_ree ... where it is only shown.
   mrds: {
     minzoom: 8, detailFrom: 8,
-    sql: (shape) => `SELECT ${shape('m.geom')} AS geom, m.dep_id, m.site_name, m.dev_status, m.deposit_kind, x.shown
+    sql: (shape) => `SELECT ${shape('m.geom')} AS geom, m.dep_id, m.site_name, m.dev_status, coalesce(m.deposit_kind, m.repeat_kind) AS deposit_kind, x.shown
                        FROM geo.mrds m CROSS JOIN tile CROSS JOIN LATERAL (
                          SELECT jsonb_object_agg(y.kind || y.code, true) AS shown FROM (
                            SELECT 'c_' AS kind, c.code FROM app.commodity_shown c WHERE ${countsFor('m', 'c')}
@@ -146,7 +146,7 @@ const LAYERS = {
   // Known deposits, with c_li ... for each commodity they hold.
   deposits: {
     minzoom: 4, detailFrom: 4,
-    sql: (shape) => `SELECT ${shape('d.geom')} AS geom, d.name, d.has_resource, x.shown
+    sql: (shape) => `SELECT ${shape('d.geom')} AS geom, d.name, d.has_resource, coalesce(d.system = 'Placer', false) AS is_placer, x.shown
                        FROM geo.deposit d CROSS JOIN tile CROSS JOIN LATERAL (
                          SELECT jsonb_object_agg('c_' || c.code, true) AS shown FROM geo.deposit_mineral m JOIN app.commodity_shown c ON c.code = m.mineral_code WHERE m.deposit_id = d.id) x
                       WHERE d.geom && tile.box AND x.shown IS NOT NULL`,

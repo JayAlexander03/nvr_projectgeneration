@@ -98,7 +98,7 @@ const scoredFor = (colour) => (colour === 'ground' ? setup.scored.prospectivity 
 
 // Each tick box shows or hides these map layers.
 const GROUPS = {
-  claims: ['density-fill', 'claims-fill', 'claims-line'],
+  claims: ['density-fill', 'claims-fill', 'claims-casing', 'claims-line'],
   placed: ['placed-fill', 'placed-line'],
   surface: ['surface-fill'],
   // Surface and designations are stored cut into pieces, so they are drawn
@@ -207,6 +207,9 @@ function buildStyle() {
       paint: { 'fill-color': DENSITY, 'fill-opacity': 0.7, 'fill-outline-color': 'rgba(255,255,255,0.5)' } },
     { id: 'claims-fill', type: 'fill', ...from('claims'), minzoom: 10, paint: { 'fill-color': CLAIM_COLOR, 'fill-opacity': 0.14 } },
     ...cellLayers,
+    // Brown alone is lost on the orange of the scores.
+    { id: 'claims-casing', type: 'line', ...from('claims'), minzoom: 10, filter: ['==', ['get', 'claim_type'], 'placer'],
+      paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.4, 14, 4] } },
     { id: 'claims-line', type: 'line', ...from('claims'), minzoom: 10,
       paint: { 'line-color': CLAIM_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 1.4] } },
     { id: 'placed-fill', type: 'fill', ...from('placed-claims'), minzoom: 10, paint: { 'fill-color': CLAIM_COLOR, 'fill-opacity': 0.1 } },
@@ -230,7 +233,7 @@ function buildStyle() {
       'circle-stroke-color': ['match', ['get', 'medium'], 'rock', COLOR.ink, '#ffffff'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 13, 1.2] } },
     { id: 'minerals-uncounted', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 1.5, 11, 3, 14, 5], 'circle-color': '#ffffff',
-      'circle-stroke-color': COLOR.mineral, 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 2] } },
+      'circle-stroke-color': ['match', ['coalesce', ['get', 'deposit_kind'], ''], ['placer', 'both'], COLOR.placer, COLOR.mineral], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 2] } },
     { id: 'minerals', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 11, 4, 14, 6], 'circle-color': COLOR.mineral,
       'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.5] } },
@@ -238,7 +241,7 @@ function buildStyle() {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 11, 4, 14, 6], 'circle-color': COLOR.placer,
       'circle-stroke-color': ['match', ['get', 'deposit_kind'], 'both', COLOR.mineral, '#ffffff'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.5] } },
     { id: 'deposits', type: 'symbol', ...from('deposits'), minzoom: 4, layout: {
-      'icon-image': ['case', ['get', 'has_resource'], 'deposit', 'deposit-past'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.35, 8, 0.65, 13, 1], 'icon-allow-overlap': true,
+      'icon-image': ['case', ['!', ['get', 'has_resource']], 'deposit-past', ['get', 'is_placer'], 'deposit-placer', 'deposit'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.35, 8, 0.65, 13, 1], 'icon-allow-overlap': true,
       'symbol-sort-key': ['case', ['get', 'has_resource'], 1, 0] } },
 
     { id: 'selected-casing', type: 'line', source: 'selected', paint: { 'line-color': '#ffffff', 'line-width': 5 } },
@@ -288,12 +291,15 @@ function applyVisibility(group, only) {
 
 // The commodities whose geochemical samples can be drawn one by one, and those with a figure per township.
 const isSampled = (c) => ['au', 'ag', 'cu', 'ree', 'f'].includes(c.code);
+// What the samples were measured for, where it is not the mineral itself.
+const measured = (c) => ({ ree: 'lanthanum, cerium and yttrium', f: 'fluorine', magnesite: 'magnesium', ba: 'barium' }[c.code] ?? c.name.toLowerCase());
 const hasFigure = (c) => c.code in setup.geochem.tested;
 const figureTest = (c) => 'Tested against known mines it scores ' + setup.geochem.tested[c.code].toFixed(2) + ', where 0.5 is chance and 1 is perfect.';
 const noFigure = (c) => (c.code === 'f' ? 'There is no township figure for fluorite: fluorine was measured in too few samples. Tick Geochemical samples to see them.'
   : setup.geochem.failed.includes(c.code) ? 'No figure for ' + c.name.toLowerCase() + ': in the samples it is no higher at the known mines than elsewhere, so it would mislead.'
     : setup.geochem.untested.includes(c.code) ? 'No figure for ' + c.name.toLowerCase() + ': too few mines of it are known to test whether the samples say anything.'
-      : 'No figure for ' + c.name.toLowerCase() + ': the samples do not measure it in a useful way.');
+      : ['p', 'na'].includes(c.code) ? 'No figure for ' + c.name.toLowerCase() + ': it is leased, not staked, so none was worked out.'
+        : 'No figure for ' + c.name.toLowerCase() + ': the samples do not measure it in a useful way.');
 // Leased or sold by BLM: no ground to stake.
 const isStaked = (c) => !['lease', 'sale'].includes(c.holding);
 
@@ -365,7 +371,7 @@ function applyScores() {
       availability: (isStaked(c) ? 'Likely open to ' + name + ': open land' : c.holding_note + ' The colours show open land') + ' under no closure or open claim. Zero has no colour. The Forest Service publishes few of its withdrawals in California, so its land there can look more open than it is.',
       split: 'Private land over federal minerals, under no closure or open claim for ' + name + '. Special rules apply; it is never counted as likely open. Mapped for ' + setup.mineralStates.join(', ') + ' only: no colour elsewhere means not mapped.',
       geochem: !hasFigure(c) ? noFigure(c)
-        : 'How high the ' + (c.code === 'ree' ? 'lanthanum, cerium and yttrium' : name) + ' of sediment and soil samples stands among all samples in the eleven states. No colour means not enough samples, not a low figure. It is not part of prospectivity, and ordinary rock such as granite can give a high figure. ' + figureTest(c),
+        : 'How high the ' + measured(c) + ' of sediment and soil samples stands among all samples in the eleven states. No colour means not enough samples, not a low figure. It is not part of prospectivity, and ordinary rock such as ' + (['cr', 'ni', 'co', 'fe', 'cu', 'magnesite'].includes(c.code) ? 'basalt' : 'granite') + ' can give a high figure. ' + figureTest(c),
     }[state.colour];
     if (c.metals_doubt && ['availability', 'split'].includes(state.colour)) $('score-note').textContent += ' Ground closed except to metals is counted in. ' + c.metals_doubt;
     if (c.holding_note && (state.colour === 'availability' ? isStaked(c) : ['prospectivity', 'split'].includes(state.colour))) $('score-note').textContent += ' ' + c.holding_note;
@@ -386,7 +392,8 @@ function applyScores() {
   $('score-title').hidden = !shown || !isStaked(c);
   const byDeposit = setup.byDeposit.find((g) => g.code === c.code);
   $('deposit-ground-key').hidden = !shown || !isStaked(c) || !byDeposit;
-  if (byDeposit) $('deposit-ground-text').textContent = 'Fewer mineral records, but likely open and within ' + setup.nearbyKm + ' km of a known ' + c.name.toLowerCase() + ' deposit with a documented resource: ' + plural(byDeposit.sections, 'section');
+  if (byDeposit) $('deposit-ground-text').textContent = 'Fewer mineral records, but likely open and within ' + setup.nearbyKm + ' km of a known deposit that holds ' + c.name.toLowerCase() + ', with a documented resource of it or of another mineral: ' + plural(byDeposit.sections, 'section') +
+    (groundLevel() === 'township' ? '. A township that also has good sections shows their colour: zoom in to see both' : '');
   $('staked-key').textContent = 'Claims entered in the last ' + setup.days + ' days there or nearby, for any mineral. From zoom 7';
   $('score-title').textContent = { township: 'Good sections in each township', section: 'Evidence of ' + c.name.toLowerCase() + ' in each section, 0 to 100', cell: 'Evidence of ' + c.name.toLowerCase() + ' in each 40-acre cell, 0 to 100' }[groundLevel()];
   $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && !hasFigure(c)) || (ground && !isStaked(c)) || outlining();
@@ -410,7 +417,10 @@ function applyCommodity() {
   map.setFilter('minerals-placer', ['all', ['has', 'c_' + c.code], isPlacer]);
   map.setFilter('minerals-uncounted', ['has', 'n_' + c.code]);
   map.setFilter('deposits', ['has', 'c_' + c.code]);
-  $('deposits-key').textContent = 'With a documented resource, holding ' + c.name.toLowerCase() + ' (USGS)';
+  const listed = setup.inDeposits.includes(c.code);
+  $('deposits-key').textContent = listed ? 'Holds ' + c.name.toLowerCase() + ', with a documented resource of it or of another mineral (USGS)'
+    : 'The USGS list names no ' + c.name.toLowerCase() + ' deposit here: it is a list of critical minerals, so no mark does not mean no deposit';
+  for (const li of document.querySelectorAll('.deposit-kinds')) li.hidden = !listed;
   $('minerals-key').textContent = c.name + ' mines and occurrences, from zoom 8: USGS MRDS up to 2011, and newer USGS and state lists';
   drawSamples(c);
   $('outline-start').disabled = Boolean(refusal());
@@ -534,7 +544,7 @@ function cellBlock(cell) {
     cell.unshown >= 10 ? 'no federal minerals are shown under ' + cell.unshown + '% of it: check the Master Title Plat' : null].filter(Boolean);
   return block('40-acre cell ' + cell.label,
     el('p', {}, el('strong', {}, 'Ground to stake for ' + name + ': ' + (good ? (good === 'doubt' || cell.unshown >= 50 ? 'Yes, not certain' : 'Yes') : byDeposit ? 'Near a known deposit' : 'No')),
-      '. ' + (good ? 'Evidence ' + found.score + ' of 100, from ' + plural(found.points, 'mineral record') + ' there or within ' + setup.nearbyKm + ' km, and ' + cell.open[kind] + '% likely open.' : byDeposit ? cell.open[kind] + '% likely open, and within ' + setup.nearbyKm + ' km of a known deposit with a documented resource. The mineral records alone give ' + found.score + ' of 100, ' + setup.ground.evidence + ' needed.' : (short.join('; ') || 'see below').replace(/^./, (a) => a.toUpperCase()) + '.') +
+      '. ' + (good ? 'Evidence ' + found.score + ' of 100, from ' + plural(found.points, 'mineral record') + ' there or within ' + setup.nearbyKm + ' km, and ' + cell.open[kind] + '% likely open.' : byDeposit ? cell.open[kind] + '% likely open, and within ' + setup.nearbyKm + ' km of a known deposit that holds it, with a documented resource of it or of another mineral. The mineral records alone give ' + found.score + ' of 100, ' + setup.ground.evidence + ' needed.' : (short.join('; ') || 'see below').replace(/^./, (a) => a.toUpperCase()) + '.') +
       (notes.length > 0 ? ' Also: ' + notes.join('; ') + '.' : '')),
     el('p', { className: 'note' }, count(Math.round(cell.acres)) + ' acres' + (cell.approximate ? ', approximate: BLM has no such cell here' : ', as BLM maps it') + '. The rest of this report is about the whole section.'));
 }
@@ -557,7 +567,7 @@ function scoreBlock(place) {
     rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 ? 'Yes, not certain' : 'Yes') : s.depositGround ? 'Near a known deposit' : 'No'),
       s.ground ? 'Evidence ' + evidence + ' of 100 from mineral records, and ' + open + '% likely open' + (s.ground.doubtful ? ', but only if it counts as a metal' : '') + (s.ground.staked ? '. Claims were entered here or nearby in the last ' + days + ' days' : '') +
         (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (c.holding_note ? '. ' + c.holding_note : '')
-        : s.depositGround ? open + '% likely open' + (s.depositGround.doubtful ? ', but only if it counts as a metal' : '') + ', and within ' + nearbyKm + ' km of a known deposit with a documented resource. The mineral records alone give ' + evidence + ' of 100, ' + setup.ground.evidence + ' needed' + (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (c.holding_note ? '. ' + c.holding_note : '')
+        : s.depositGround ? open + '% likely open' + (s.depositGround.doubtful ? ', but only if it counts as a metal' : '') + ', and within ' + nearbyKm + ' km of a known deposit that holds it, with a documented resource of it or of another mineral. The mineral records alone give ' + evidence + ' of 100, ' + setup.ground.evidence + ' needed' + (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (c.holding_note ? '. ' + c.holding_note : '')
         : short.join('; ')));
   }
   if (at.prospectivity) {
@@ -603,7 +613,7 @@ function depositBlock(place) {
   return block('Known deposits with ' + c.name.toLowerCase(),
     el('p', { className: 'note' }, 'From the USGS list of critical mineral deposits, one point for each, here or within ' + place.scores.nearbyKm + ' km. A resource can be of any of the minerals named. They are not part of any score.'),
     table(['Deposit', 'Kind', 'Resources and production', { text: 'Distance', n: true }], here.map((d) => row(
-      el('td', {}, d.name, d.hasResource ? null : tag('no resource listed', 'It produced in the past; the USGS lists no resource left.'), el('br'), el('span', { className: 'note' }, d.minerals)),
+      el('td', {}, d.name, d.hasResource ? null : tag('past producer', 'The USGS lists no resource of critical minerals here. One of another mineral, such as gold, may be given.'), d.system === 'Placer' ? tag(...DEPOSITS.placer) : null, el('br'), el('span', { className: 'note' }, d.minerals)),
       [d.kind, d.system].filter(Boolean).join(', '),
       el('td', {}, d.resources || 'No resource listed.', d.production ? el('span', { className: 'note' }, ' ' + d.production) : null, d.remarks ? el('span', { className: 'note' }, ' ' + d.remarks) : null,
         d.sources ? el('span', { className: 'note' }, ' Sources: ' + d.sources + '.') : null,
@@ -628,7 +638,7 @@ function geochemBlock(place) {
   const { figures, samples, minSites } = place.geochem;
   const f = figures.find((x) => x.code === c.code);
   const near = samples[c.code] ?? { total: 0, nearest: [] };
-  const what = c.code === 'ree' ? 'lanthanum, cerium and yttrium' : c.code === 'f' ? 'fluorine' : c.name.toLowerCase();
+  const what = measured(c);
   if (!isSampled(c) && !hasFigure(c)) return block('Geochemistry', el('p', { className: 'note' }, noFigure(c)));
   const figure = c.code === 'f' ? 'Fluorine was measured in too few samples for a figure of the township.'
     : f && f.score !== null ? 'The township stands at ' + Math.round(f.score) + ' of 100 for ' + what + ', from ' + plural(f.sites, 'sediment and soil site') + (f.blanks > 0 ? ' and ' + count(f.blanks) + ' more where a crude method found nothing, counted as ordinary' : '') + '. Around 50 is ordinary.'
@@ -980,6 +990,7 @@ async function start() {
   map.on('load', () => {
     map.addImage('staked', hatch(), { pixelRatio: 2 });
     map.addImage('deposit', diamond([63, 184, 165]), { pixelRatio: 2 });
+    map.addImage('deposit-placer', diamond([154, 106, 0]), { pixelRatio: 2 });
     map.addImage('deposit-past', diamond([255, 255, 255]), { pixelRatio: 2 });
     addLabels();
     for (const group of Object.keys(GROUPS)) applyVisibility(group);

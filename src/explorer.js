@@ -54,8 +54,10 @@ async function readSetup(db) {
   const byDeposit = (
     await db.query('SELECT commodity_code AS code, sum(sections)::int AS sections, count(*)::int AS townships FROM app.township_deposit_ground GROUP BY commodity_code')
   ).rows;
+  // The list is of critical minerals: gold, for one, is not on it.
+  const inDeposits = (await db.query('SELECT coalesce(array_agg(DISTINCT mineral_code), ARRAY[]::text[]) AS codes FROM geo.deposit_mineral')).rows[0].codes;
   return {
-    byDeposit,
+    byDeposit, inDeposits,
     commodities: commodities.rows,
     // What counts as ground to stake, and how much there is per commodity.
     ground: { evidence: Number(await getSetting(db, 'ground_min_evidence')), open: Number(await getSetting(db, 'ground_min_open')), found: ground },
@@ -152,7 +154,7 @@ async function nearbyMinerals(db, sectionId, km) {
        UNION ALL
        SELECT c.code, ${whyNotFor('m', 'c')}, m.* FROM found m JOIN app.commodity_shown c ON ${showsUncounted('m', 'c')}
      )
-     SELECT commodity, "whyNot", dep_id AS id, site_name AS name, dev_status AS status, url, note, deposit_kind AS deposit, km::float8 AS km,
+     SELECT commodity, "whyNot", dep_id AS id, site_name AS name, dev_status AS status, url, note, coalesce(deposit_kind, repeat_kind) AS deposit, km::float8 AS km,
             (SELECT s.title FROM meta.source s WHERE s.code = r.source_code) AS source,
             coalesce(all_commodities, (SELECT string_agg(x.name, ', ' ORDER BY x.line, x.name) FROM geo.mrds_commodity x WHERE x.dep_id = r.dep_id)) AS commodities
        FROM (SELECT *, row_number() OVER (PARTITION BY commodity, "whyNot" IS NULL ORDER BY km, dep_id) AS place FROM rated) r
