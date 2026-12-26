@@ -105,7 +105,7 @@ const LAYERS = {
     minzoom: 3, maxzoom: 10, detailFrom: 11,
     sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${scoreColumns('township', 't.plss_id')},
                             -- g_au, g_ag ...: the geochemistry figure. Missing where there are too few samples: that is not zero.
-                            (SELECT jsonb_object_agg('g_' || g.commodity_code, round(g.score)::int) FROM app.township_geochem g
+                            (SELECT jsonb_object_agg('g_' || g.commodity_code, round(g.score)::int) FROM app.township_geochem g JOIN app.commodity_shown c ON c.code = g.commodity_code
                               WHERE g.plss_id = t.plss_id AND g.score IS NOT NULL) AS geochem
                        FROM land.township t LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = t.plss_id, tile
                       WHERE t.geom && tile.box`,

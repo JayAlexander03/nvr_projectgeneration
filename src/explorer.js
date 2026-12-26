@@ -5,6 +5,7 @@ const { getSetting } = require('./sync/run');
 const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
 const { mappedStates } = require('./sync/cell-minerals');
 const { near } = require('./sync/scores');
+const { TESTED, FAILED, UNTESTED } = require('./sync/geochem');
 const { layerList, dataVersion, townshipName } = require('./tiles');
 
 // A surface manager or designation next door that only shares a boundary
@@ -66,6 +67,7 @@ async function readSetup(db) {
     version: await dataVersion(db), // in the tile addresses, so the browser drops its own copies too
     scored: await scoredAt(db),
     mineralStates: await mappedStates(db),
+    geochem: { tested: TESTED, failed: FAILED, untested: UNTESTED },
     sampled: (await db.query('SELECT EXISTS (SELECT 1 FROM app.township_geochem) AS yes')).rows[0].yes,
     claims: { ...claims, asOf },
     withdrawalsWithoutShape: hidden,

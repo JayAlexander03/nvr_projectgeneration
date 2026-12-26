@@ -286,8 +286,14 @@ function applyVisibility(group, only) {
   }
 }
 
-// The commodities the geochemical samples were read for.
+// The commodities whose geochemical samples can be drawn one by one, and those with a figure per township.
 const isSampled = (c) => ['au', 'ag', 'cu', 'ree', 'f'].includes(c.code);
+const hasFigure = (c) => c.code in setup.geochem.tested;
+const figureTest = (c) => 'Tested against known mines it scores ' + setup.geochem.tested[c.code].toFixed(2) + ', where 0.5 is chance and 1 is perfect.';
+const noFigure = (c) => (c.code === 'f' ? 'There is no township figure for fluorite: fluorine was measured in too few samples. Tick Geochemical samples to see them.'
+  : setup.geochem.failed.includes(c.code) ? 'No figure for ' + c.name.toLowerCase() + ': in the samples it is no higher at the known mines than elsewhere, so it would mislead.'
+    : setup.geochem.untested.includes(c.code) ? 'No figure for ' + c.name.toLowerCase() + ': too few mines of it are known to test whether the samples say anything.'
+      : 'No figure for ' + c.name.toLowerCase() + ': the samples do not measure it in a useful way.');
 // Leased or sold by BLM: no ground to stake.
 const isStaked = (c) => !['lease', 'sale'].includes(c.holding);
 
@@ -358,8 +364,8 @@ function applyScores() {
       prospectivity: 'How promising the ground is for ' + name + ', claimed or not. Zero has no colour.',
       availability: (isStaked(c) ? 'Likely open to ' + name + ': open land' : c.holding_note + ' The colours show open land') + ' under no closure or open claim. Zero has no colour. The Forest Service publishes few of its withdrawals in California, so its land there can look more open than it is.',
       split: 'Private land over federal minerals, under no closure or open claim for ' + name + '. Special rules apply; it is never counted as likely open. Mapped for ' + setup.mineralStates.join(', ') + ' only: no colour elsewhere means not mapped.',
-      geochem: !isSampled(c) ? 'No geochemical samples are loaded for ' + name + ': only for gold, silver, copper, rare earth elements and fluorite.' : c.code === 'f' ? 'There is no township figure for fluorite: fluorine was measured in too few samples. Tick Geochemical samples to see them.'
-        : 'How high the ' + (c.code === 'ree' ? 'lanthanum, cerium and yttrium' : name) + ' of sediment and soil samples stands among all samples in the eleven states. No colour means not enough samples, not a low figure. It is not part of prospectivity, and ordinary rock such as granite can give a high figure.',
+      geochem: !hasFigure(c) ? noFigure(c)
+        : 'How high the ' + (c.code === 'ree' ? 'lanthanum, cerium and yttrium' : name) + ' of sediment and soil samples stands among all samples in the eleven states. No colour means not enough samples, not a low figure. It is not part of prospectivity, and ordinary rock such as granite can give a high figure. ' + figureTest(c),
     }[state.colour];
     if (c.metals_doubt && ['availability', 'split'].includes(state.colour)) $('score-note').textContent += ' Ground closed except to metals is counted in. ' + c.metals_doubt;
     if (c.holding_note && (state.colour === 'availability' ? isStaked(c) : ['prospectivity', 'split'].includes(state.colour))) $('score-note').textContent += ' ' + c.holding_note;
@@ -383,7 +389,7 @@ function applyScores() {
   if (byDeposit) $('deposit-ground-text').textContent = 'Fewer mineral records, but likely open and within ' + setup.nearbyKm + ' km of a known ' + c.name.toLowerCase() + ' deposit with a documented resource: ' + plural(byDeposit.sections, 'section');
   $('staked-key').textContent = 'Claims entered in the last ' + setup.days + ' days there or nearby, for any mineral. From zoom 7';
   $('score-title').textContent = { township: 'Good sections in each township', section: 'Evidence of ' + c.name.toLowerCase() + ' in each section, 0 to 100', cell: 'Evidence of ' + c.name.toLowerCase() + ' in each 40-acre cell, 0 to 100' }[groundLevel()];
-  $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && (c.code === 'f' || !isSampled(c))) || (ground && !isStaked(c)) || outlining();
+  $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && !hasFigure(c)) || (ground && !isStaked(c)) || outlining();
   if (steps && outlining()) $('score-note').textContent = 'The grid is not coloured while a candidate is outlined.';
   for (const group of ['claims', 'placed', 'surface', 'estate', 'designations', 'withdrawals', 'staked']) applyVisibility(group);
   groundCells?.refresh();
@@ -419,7 +425,7 @@ function drawSamples(c) {
   const [field, high, top] = c.code === 'f' ? ['v_f', 1000, 5000] : ['r_' + c.code, 80, 95];
   map.setFilter('samples', ['has', field]);
   map.setPaintProperty('samples', 'circle-color', ['step', ['coalesce', ['get', field], 0], '#b9b3a5', high, '#d08a1e', top, '#8c1c13']);
-  const texts = !isSampled(c) ? ['No samples are loaded for ' + c.name.toLowerCase()] : c.code === 'f' ? ['Fluorine under 1,000 ppm', '1,000 to 4,999 ppm', '5,000 ppm and more']
+  const texts = !isSampled(c) ? ['Single samples are only kept for gold, silver, copper, rare earth elements and fluorite'] : c.code === 'f' ? ['Fluorine under 1,000 ppm', '1,000 to 4,999 ppm', '5,000 ppm and more']
     : [c.name + ': like most samples of its kind and method', 'Higher than 80% of them', 'Higher than 95% of them'];
   ['low', 'high', 'top'].forEach((id, i) => { $('sample-' + id).textContent = texts[i] ?? ''; $('sample-' + id).closest('li').hidden = texts[i] === undefined; });
 }
@@ -623,15 +629,16 @@ function geochemBlock(place) {
   const f = figures.find((x) => x.code === c.code);
   const near = samples[c.code] ?? { total: 0, nearest: [] };
   const what = c.code === 'ree' ? 'lanthanum, cerium and yttrium' : c.code === 'f' ? 'fluorine' : c.name.toLowerCase();
-  if (!isSampled(c)) return block('Geochemistry', el('p', { className: 'note' }, 'No geochemical samples are loaded for ' + what + '.'));
+  if (!isSampled(c) && !hasFigure(c)) return block('Geochemistry', el('p', { className: 'note' }, noFigure(c)));
   const figure = c.code === 'f' ? 'Fluorine was measured in too few samples for a figure of the township.'
     : f && f.score !== null ? 'The township stands at ' + Math.round(f.score) + ' of 100 for ' + what + ', from ' + plural(f.sites, 'sediment and soil site') + (f.blanks > 0 ? ' and ' + count(f.blanks) + ' more where a crude method found nothing, counted as ordinary' : '') + '. Around 50 is ordinary.'
     : 'Not enough samples in the township for a figure: ' + plural(f?.sites ?? 0, 'site') + ' with a usable value, ' + minSites + ' needed.';
+  if (!isSampled(c)) return block('Geochemistry', el('p', {}, figure), el('p', { className: 'note' }, 'From USGS sediment and soil samples, mostly of the 1970s to 1990s, each compared with others of its kind and method in the eleven states. Single samples are not kept for ' + what + '. ' + figureTest(c) + ' Not part of prospectivity.'));
   return block('Geochemistry', el('p', {}, figure),
     near.total === 0 ? el('p', { className: 'note' }, 'No sample with a usable value here or within ' + place.scores.nearbyKm + ' km.')
       : el('div', {},
         el('p', { className: 'note' }, (near.total > near.nearest.length ? 'The ' + near.nearest.length + ' nearest of ' + count(near.total) + ' samples. ' : '') + 'USGS samples, mostly of the 1970s to 1990s. ' +
-          (c.code === 'f' ? '' : 'The place compares each with others of its kind and method in the eleven states. ') + 'Not part of prospectivity.'),
+          (c.code === 'f' ? '' : 'The place compares each with others of its kind and method in the eleven states. ' + figureTest(c) + ' ') + 'Not part of prospectivity.'),
         table(['Sample', 'Value', ...(c.code === 'f' ? [] : [{ text: 'Higher than', n: true }]), { text: 'Distance', n: true }], near.nearest.map((s) => row(
           s.medium[0].toUpperCase() + s.medium.slice(1), s.values.map((v) => (s.values.length > 1 ? ELEMENTS[v.element] + ' ' : '') + ppm(v)).join(', '),
           ...(c.code === 'f' ? [] : [num(higherThan(s))]), num(s.km < 0.05 ? 'here' : s.km.toFixed(1) + ' km'))))));

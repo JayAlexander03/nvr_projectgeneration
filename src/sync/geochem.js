@@ -27,17 +27,43 @@ const ELEMENTS = {
 };
 const RANKED = ['au', 'ag', 'cu', 'la', 'ce', 'y'];
 const CODES = Object.keys(ELEMENTS);
-const methodOf = (code) => ELEMENTS[code].column.split('_')[0] + '_AM';
-const FIELDS = [
+
+// More minerals, for the township figure alone: only their ranks are kept, and only of sediment and soil. The
+// limit is twice the middle value found. Each passed a test on 26 December 2026: squares of about 9.5 km with
+// a mine record of the mineral stand higher than the others, in the eleven states together and within regions,
+// by more than chance explains, with at least 40 such squares. The order is that of geo.sample.other_rank.
+const ppm = (column, limit) => ({ column, times: 1, limit });
+const OTHERS = {
+  sb: ppm('Sb_ppm', 1.9), as: ppm('As_ppm', 13), cr: ppm('Cr_ppm', 90), li: ppm('Li_ppm', 52), w: ppm('W_ppm', 3.1), te: ppm('Te_ppm', 0.1), ta: ppm('Ta_ppm', 1.9),
+  bi: ppm('Bi_ppm', 0.46), nb: ppm('Nb_ppm', 25), cd: ppm('Cd_ppm', 0.56), zn: ppm('Zn_ppm', 140), th: ppm('Th_ppm', 20), pb: ppm('Pb_ppm', 40), ni: ppm('Ni_ppm', 36),
+  b: ppm('B_ppm', 52), co: ppm('Co_ppm', 20), be: ppm('Be_ppm', 3.6), sr: ppm('Sr_ppm', 500), mo: ppm('Mo_ppm', 2), sn: ppm('Sn_ppm', 4), hg: ppm('Hg_ppm', 0.1), ba: ppm('Ba_ppm', 1300),
+  u: ppm('U_ppm', 6), mn: { column: 'Mn_pct', times: 10000, limit: 1200 }, fe: { column: 'Fe_pct', times: 10000, limit: 57000 },
+  al: { column: 'Al_pct', times: 10000, limit: 120000 }, magnesite: { column: 'Mg_pct', times: 10000, limit: 19000 },
+};
+const OTHER_CODES = Object.keys(OTHERS);
+// How well the finished figure tells townships with a mine record of the mineral from the others: 0.5 is chance,
+// 1 is perfect. Counted on 26 December 2026; shown beside the figure, used by nothing.
+const TESTED = {
+  au: 0.59, ag: 0.61, cu: 0.62, ree: 0.68, sb: 0.77, as: 0.77, cr: 0.76, ta: 0.75, nb: 0.74, pb: 0.72, li: 0.72, b: 0.72, w: 0.72, zn: 0.70, be: 0.70, bi: 0.70, te: 0.70,
+  th: 0.68, ni: 0.68, co: 0.68, sr: 0.67, cd: 0.67, mn: 0.66, sn: 0.65, mo: 0.65, magnesite: 0.63, fe: 0.62, ba: 0.62, al: 0.62, hg: 0.61, u: 0.59,
+};
+// Measured, but no higher at known mines than elsewhere; and measured, with too few known mines to tell.
+const FAILED = ['v', 'ti', 'zr', 'se', 'pge'];
+const UNTESTED = ['re', 'rb', 'tl', 'hf', 'ga', 'sc', 'cs', 'in', 'ge'];
+
+const SOURCES = { ...ELEMENTS, ...OTHERS };
+const codesOf = (medium) => (medium === 'rock' ? CODES : [...CODES, ...OTHER_CODES]);
+const methodOf = (code) => SOURCES[code].column.split('_')[0] + '_AM';
+const fieldsOf = (medium) => [
   'OBJECTID', 'lab_id', 'group_id', 'nure_rec_no', 'reanalysis', 'state', 'latitude', 'longitude', 'coords_comment', 'date_collect',
-  ...CODES.flatMap((code) => [ELEMENTS[code].column, methodOf(code), ELEMENTS[code].column + '_ALL']),
+  ...codesOf(medium).flatMap((code) => [SOURCES[code].column, methodOf(code), SOURCES[code].column + '_ALL']),
 ];
 
 // Rows of one sample lie at one place. Where the source puts them further apart
 // than this, one of them carries another sample's number and stands by itself.
 const SAME_PLACE_M = 1000;
 // Raise this when the rules below change, so that the next sync works everything out again.
-const RULES = 2;
+const RULES = 3;
 
 const say = (n) => Number(n).toLocaleString('en-US');
 const text = (value) => {
@@ -59,7 +85,7 @@ function reading(value, method, times) {
 // often not the sharpest: "less than 0.1" gold where another method said "less
 // than 0.002". The _ALL column holds them all: '-0.1, AES_AZ_P; -0.002, AA_GF_HBr'.
 function readings(properties, code) {
-  const { column, times } = ELEMENTS[code];
+  const { column, times } = SOURCES[code];
   const chosen = reading(properties[column], properties[methodOf(code)], times);
   const all = (text(properties[column + '_ALL']) ?? '').split(';').map((part) => {
     const comma = part.indexOf(',');
@@ -116,7 +142,7 @@ async function storePage(db, medium, firstRow, features) {
     const [lon, lat] = position(p);
     [firstRow + i, text(p.lab_id) ?? 'object ' + p.OBJECTID, text(p.group_id), text(p.nure_rec_no), text(p.reanalysis) !== null,
       text(p.coords_comment) === 'CC', text(p.date_collect), text(p.state), lon, lat].forEach((v, k) => rows[k].push(v));
-    for (const code of CODES) {
+    for (const code of codesOf(medium)) {
       for (const r of readings(p, code)) [firstRow + i, code, r.value, r.method, r.over].forEach((v, k) => results[k].push(v));
     }
   });
@@ -197,6 +223,7 @@ const usableSql = (r) => `(${r}.value > 0 OR -${r}.value <= u.top_limit)`;
 // `blank`, for the township's average: leaving it out would let the finds alone speak.
 async function workOut(db, minGroup) {
   const ranks = RANKED.map((code) => `max(place) FILTER (WHERE element = '${code}' AND usable) AS ${code}_rank, max(place) FILTER (WHERE element = '${code}' AND NOT usable) AS ${code}_blank`).join(', ');
+  const others = ['usable', 'NOT usable'].map((kind) => 'ARRAY[' + OTHER_CODES.map((code) => `max(place) FILTER (WHERE element = '${code}' AND ${kind})`).join(', ') + ']::real[]');
   const values = CODES.map((code) => `max(value) FILTER (WHERE element = '${code}') AS ${code}, max(method) FILTER (WHERE element = '${code}') AS ${code}_method`).join(', ');
   await db.query(
     `CREATE TEMP TABLE stage_sample AS
@@ -233,7 +260,8 @@ async function workOut(db, minGroup) {
                  FROM chosen WINDOW whole AS (PARTITION BY medium, element, method), up_to AS (whole ORDER BY abs(value))) c
        WINDOW by_value AS (PARTITION BY medium, element, method, usable ORDER BY CASE WHEN value < 0 THEN -value / 2 ELSE value END)
      ), wide AS (
-       SELECT medium, sample, ${values}, ${ranks}, array_agg(element ORDER BY element) FILTER (WHERE more_than) AS more_than
+       SELECT medium, sample, ${values}, ${ranks}, ${others[0]} AS other_rank, ${others[1]} AS other_blank,
+              array_agg(element ORDER BY element) FILTER (WHERE more_than AND element = ANY ($4)) AS more_than
          FROM placed GROUP BY medium, sample
      ), place AS (
        SELECT DISTINCT ON (medium, sample) medium, sample, corner, collected, lon, lat
@@ -243,9 +271,10 @@ async function workOut(db, minGroup) {
             coalesce(w.more_than, '{}') AS more_than, w.au_rank, w.ag_rank, w.cu_rank, (w.la_rank + w.ce_rank + w.y_rank) / 3 AS ree_rank,
             w.au_blank, w.ag_blank, w.cu_blank, CASE WHEN w.la_rank + w.ce_rank + w.y_rank IS NULL
               THEN (coalesce(w.la_rank, w.la_blank) + coalesce(w.ce_rank, w.ce_blank) + coalesce(w.y_rank, w.y_blank)) / 3 END AS ree_blank,
+            CASE WHEN p.medium <> 'rock' THEN w.other_rank END AS other_rank, CASE WHEN p.medium <> 'rock' THEN w.other_blank END AS other_blank,
             ST_SetSRID(ST_MakePoint(p.lon, p.lat), 4326)::geometry(Point, 4326) AS geom
        FROM place p LEFT JOIN wide w USING (medium, sample)`,
-    [CODES, CODES.map((code) => ELEMENTS[code].limit), minGroup]
+    [Object.keys(SOURCES), Object.values(SOURCES).map((s) => s.limit), minGroup, CODES]
   );
 }
 
@@ -266,7 +295,7 @@ async function readSamples(db, arcgis, { layers, where, expected, progress, onPr
   let done = 0;
   for (const { url, medium, count } of layers) {
     const r = await arcgis.readLayer(url, {
-      where, fields: FIELDS, returnGeometry: false, pageSize: PAGE,
+      where, fields: fieldsOf(medium), returnGeometry: false, pageSize: PAGE,
       onPage: async (features) => {
         await storePage(db, medium, done, features);
         done += features.length;
@@ -284,7 +313,7 @@ async function readSamples(db, arcgis, { layers, where, expected, progress, onPr
   return done;
 }
 
-const COLUMNS = ['medium', 'state', 'collected', ...CODES.flatMap((c) => [c, c + '_method']), 'more_than', ...['au', 'ag', 'cu', 'ree'].flatMap((c) => [c + '_rank', c + '_blank']), 'geom'].join(', ');
+const COLUMNS = ['medium', 'state', 'collected', ...CODES.flatMap((c) => [c, c + '_method']), 'more_than', ...['au', 'ag', 'cu', 'ree'].flatMap((c) => [c + '_rank', c + '_blank']), 'other_rank', 'other_blank', 'geom'].join(', ');
 
 function syncGeochem(db, arcgis, { onProgress = () => {} } = {}) {
   return recordSync(db, SOURCE, async (source, runId, { finish, progress }) => {
@@ -398,29 +427,30 @@ function syncTownshipGeochem(db) {
       const stored = await db.query(
         `INSERT INTO app.township_geochem (plss_id, commodity_code, sites, blank_sites, score, top_share)
          WITH ranked AS (
-           SELECT t.plss_id, round(ST_X(s.geom)::numeric, 4) AS x, round(ST_Y(s.geom)::numeric, 4) AS y, ${FIGURES.map((c) => 's.' + c + '_rank, s.' + c + '_blank').join(', ')}
+           SELECT t.plss_id, round(ST_X(s.geom)::numeric, 4) AS x, round(ST_Y(s.geom)::numeric, 4) AS y, ${FIGURES.map((c) => 's.' + c + '_rank, s.' + c + '_blank').join(', ')}, s.other_rank, s.other_blank
              FROM geo.sample s JOIN land.township t ON ST_Intersects(t.geom, s.geom)
             WHERE s.medium IN ('sediment', 'soil') AND NOT s.corner_only
          ), site AS (
            SELECT r.plss_id, v.code, r.x, r.y, avg(coalesce(v.rank, v.blank)) AS place, count(v.rank) > 0 AS usable
-             FROM ranked r CROSS JOIN LATERAL (VALUES ${FIGURES.map((c) => `('${c}', r.${c}_rank, r.${c}_blank)`).join(', ')}) AS v (code, rank, blank)
+             FROM ranked r CROSS JOIN LATERAL (SELECT * FROM (VALUES ${FIGURES.map((c) => `('${c}', r.${c}_rank, r.${c}_blank)`).join(', ')}) AS b
+              UNION ALL SELECT * FROM unnest($3::text[], r.other_rank, r.other_blank)) AS v (code, rank, blank)
             WHERE coalesce(v.rank, v.blank) IS NOT NULL GROUP BY r.plss_id, v.code, r.x, r.y
          )
          SELECT plss_id, code, count(*) FILTER (WHERE usable), count(*) FILTER (WHERE NOT usable), CASE WHEN count(*) FILTER (WHERE usable) >= $1 THEN avg(place) END, 100.0 * count(*) FILTER (WHERE place >= $2) / count(*)
            FROM site GROUP BY plss_id, code HAVING bool_or(usable)`,
-        [minSites, TOP]
+        [minSites, TOP, OTHER_CODES]
       );
       const counts = (
         await db.query(
-          `SELECT c.name, count(g.score)::int AS n FROM app.commodity c LEFT JOIN app.township_geochem g ON g.commodity_code = c.code
+          `SELECT c.name, count(g.score)::int AS n FROM app.commodity_shown c LEFT JOIN app.township_geochem g ON g.commodity_code = c.code
             WHERE c.code = ANY ($1) GROUP BY c.code, c.name ORDER BY c.name`,
-          [FIGURES]
+          [[...FIGURES, ...OTHER_CODES]]
         )
       ).rows;
       const merged = {
         read: stored.rowCount,
         message: 'Townships with a figure: ' + counts.map((r) => r.name.toLowerCase() + ' ' + say(r.n)).join(', ') +
-          '. The others have fewer than ' + minSites + ' sampled places.',
+          '. Figures are kept for ' + (FIGURES.length + OTHER_CODES.length) + ' minerals in all. The other townships have fewer than ' + minSites + ' sampled places.',
       };
       await finish(merged);
       return merged;
@@ -430,4 +460,4 @@ function syncTownshipGeochem(db) {
   });
 }
 
-module.exports = { syncGeochem, syncTownshipGeochem };
+module.exports = { syncGeochem, syncTownshipGeochem, TESTED, FAILED, UNTESTED };
