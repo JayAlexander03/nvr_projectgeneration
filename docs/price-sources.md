@@ -1,6 +1,6 @@
 # Where prices closer to the day could come from
 
-Read on 26 December 2026 for the owner's question about the London Metal Exchange (LME). **The owner chose the Central Bank of Chile on 26 December 2026; it is built (HANDOFF, section 10).** No account was made and no terms were accepted. The app stores prices and shows them to a few people of one company; that is what the terms were read for.
+Read on 26 December 2026 for the owner's question about the London Metal Exchange (LME). **The owner chose the Central Bank of Chile, and the World Bank's monthly prices until its account is there (26 December 2026); both are built (HANDOFF, section 10).** No account was made and no terms were accepted. The app stores prices and shows them to a few people of one company; that is what the terms were read for.
 
 **No source found gives a plain yes for LME base metal prices.**
 
@@ -12,9 +12,24 @@ Read on 26 December 2026 for the owner's question about the London Metal Exchang
 | Twelve Data | Gold, silver, copper, platinum, palladium | Not found | $29 a month | Yes, storing is allowed by name; delete within 30 days of leaving |
 | Metals.dev | Precious metals, copper, aluminum, lead, nickel, zinc | One minute | $1.79 a month | Showing yes; storing is not mentioned |
 | Metals-API | Nearly all, with tin, lithium, cobalt, uranium, rare earths | 10 minutes | $19.99 a month | Showing yes; storing is not mentioned |
-| World Bank Pink Sheet | Gold, silver, platinum, six base metals, iron ore, phosphate, potash | Monthly | Free | CC BY 4.0 by the page; the file names other owners |
+| World Bank Pink Sheet | Gold, silver, platinum, six base metals, iron ore, phosphate, potash | Monthly | Free | Yes, CC BY 4.0 by the bank's Data Catalog (entry 0038238); the file names Bloomberg and the LME as sources of some prices |
 
 Not usable without a separate agreement: Yahoo Finance, CME (COMEX), LBMA gold and silver, Alpha Vantage, Shanghai Metals Market, FRED, IMF, Westmetall.
+
+## Without an account, second search of 26 December 2026
+
+Each was opened and tried; no account was made.
+
+| Source | What | How fresh | May the app store and show it? |
+|---|---|---|---|
+| Central Bank of Peru, BCRPData | Copper, zinc, gold, silver daily; lead, tin, nickel monthly | 22 December 2026 | Reproduction allowed when the source is named; the prices come from Reuters and the LME, which it leaves to them |
+| US Census, monthly import files | Average import value of fluorspar, lithium, cobalt, graphite, antimony, tungsten, gallium, germanium | October 2026 | Yes, CC0. **Not a market price**, and jumpy for small trades. Fluorspar over 97%: $458 a ton in October, $540 in August |
+| Eurostat, trade | The same for the European Union, and groups of rare earths | October 2026 | Yes, when named. Not a market price either |
+| National Bank of Ukraine | Gold, silver, platinum, palladium, in hryvnia | Daily | Its own figure yes; it is worked out from Bloomberg's |
+| IMF commodity prices | Also uranium and molybdenum, monthly | November 2026 | Commercial reuse needs its written permission |
+
+Not usable: Bank of Russia (no commercial use), the German Preismonitor (passing on is barred). Not opened: the terms of the National Bank of Poland, and Australia's Resources and Energy Quarterly.
+**No open source of rare earth market prices was found.** The nearest is Eurostat's import value of groups of them.
 
 - No exchange trades fluorite. Rare earths are only priced by paid services.
 - The terms of LME's website could not be opened; that they bar programs comes from search excerpts. The fee table was read from a PDF whose columns had shifted.

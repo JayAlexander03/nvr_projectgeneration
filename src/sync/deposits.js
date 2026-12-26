@@ -3,8 +3,8 @@
 // They are drawn beside the scores and never feed one: some are also well-known districts (docs/phase-5-survey.md).
 'use strict';
 
-const zlib = require('node:zlib');
 const { inTransaction } = require('../db');
+const { unzip } = require('../unzip');
 const { recordSync } = require('./run');
 const { coveredStates } = require('./stage');
 const { cutToStates, nearStates } = require('./mrds');
@@ -12,32 +12,10 @@ const { rebuildDepositPart } = require('./scores');
 const { fromText } = require('./mine-minerals');
 
 const LEAST = 1000; // version 3.0 has 1,271 in the whole country; far fewer means a file not understood
-const MAX_BYTES = 100 * 1024 * 1024;
 const COLUMNS = ['Deposit_na', 'Lat_WGS84', 'Long_WGS84', 'MinSystem', 'DepType', 'CritMin', 'DepCat', 'Prduction1', 'Resources1', 'Comments1', 'References', 'Links'];
 
 const say = (n) => Number(n).toLocaleString('en-US');
 const broken = (why) => new Error('The USGS file of deposits could not be read (' + why + '), so nothing was changed.');
-
-// One file out of a zip: its end lists where each file starts.
-function unzip(bytes, pattern) {
-  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
-  if (end < 0 || end + 22 > bytes.length) throw broken('it is not a zip');
-  let at = bytes.readUInt32LE(end + 16);
-  for (let i = bytes.readUInt16LE(end + 10); i > 0; i -= 1) {
-    if (at + 46 > bytes.length || bytes.readUInt32LE(at) !== 0x02014b50) throw broken('the zip is damaged');
-    const [name, extra, comment] = [28, 30, 32].map((o) => bytes.readUInt16LE(at + o));
-    if (pattern.test(bytes.toString('utf8', at + 46, at + 46 + name))) {
-      const from = bytes.readUInt32LE(at + 42);
-      const start = from + 30 + bytes.readUInt16LE(from + 26) + bytes.readUInt16LE(from + 28);
-      const packed = bytes.subarray(start, start + bytes.readUInt32LE(at + 20));
-      const method = bytes.readUInt16LE(at + 10);
-      if (method !== 0 && method !== 8) throw broken('it is packed in an unknown way');
-      return method === 0 ? packed : zlib.inflateRawSync(packed, { maxOutputLength: MAX_BYTES });
-    }
-    at += 46 + name + extra + comment;
-  }
-  throw broken('the table is missing');
-}
 
 // The rows of a dBase table, as text.
 function readTable(bytes) {
@@ -69,7 +47,7 @@ function joined(row, name) {
 }
 
 function readDeposits(bytes) {
-  const rows = readTable(unzip(bytes, /\.dbf$/i));
+  const rows = readTable(unzip(bytes, /\.dbf$/i, broken));
   const lost = COLUMNS.filter((c) => !(c in (rows[0] ?? {})));
   if (lost.length > 0) throw broken('missing columns: ' + lost.join(', '));
   if (rows.length < LEAST) throw broken('only ' + say(rows.length) + ' deposits');

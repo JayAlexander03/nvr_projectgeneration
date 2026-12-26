@@ -92,6 +92,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/026_usfs_withdrawals.sql` to `029_geochemistry.sql`, `030_phase5_review.sql`, `031_forest_service_answers.sql` | Phase 5: the withdrawal kinds and their draft rules, the sources beside MRDS, mineral ownership, samples and township figures; 030 holds what the review changed, 031 the geologist's answers on the Forest Service rules |
 | `db/migrations/035_prices.sql`, `src/sciencebase.js`, `src/sync/prices.js`, `src/prices.js` | Prices: the tables `app.price` and `app.price_release`, the read-only client, the step `prices`, and which USGS series stand for which mineral |
 | `db/migrations/040_market_prices.sql`, `src/bcentral.js`, `src/sync/market-prices.js`, `test/market-prices.test.js` | Daily metal prices: the table `app.market_price`, the client of the Central Bank of Chile, the step `market-prices` |
+| `db/migrations/041_monthly_prices.sql`, `src/worldbank.js`, `src/unzip.js`, `src/sync/monthly-prices.js`, `test/monthly-prices.test.js` | Monthly prices of 13 minerals: the client of the World Bank's page, one file out of a zip, the Excel reading and the step `monthly-prices`; in `app.market_price` as series `wb:...` |
 | `db/migrations/034_minerals.sql` | `app.mineral` (the 76 minerals that can be followed: names in the records, on the 2025 critical list or not, how held on federal land), `app.commodity.removed_at`, the view `app.commodity_shown` |
 | `db/migrations/032_ground_to_stake.sql`, `033_ground_counts.sql` | Ground to stake: the view `app.section_ground`, the counts `app.township_ground` with `app.rebuild_township_ground()`, and the settings `ground_min_evidence` (60) and `ground_min_open` (50) |
 | `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
@@ -773,7 +774,14 @@ The proposal, in steps, stopping after each for the owner to look:
   - *Dates.* The bank dates some prices to its next working day, a few days ahead. It does not explain this.
   - *Must be shown:* the bank as the source. For LME data it says to check with the LME.
   - *Tested with made-up answers only*, in the form the bank documents. What it answers for an unknown series is not known.
-  - Other sources are in [docs/price-sources.md](docs/price-sources.md). Rare earths and fluorite have no free source closer than a year. The World Bank's monthly file could add platinum, lead, zinc, tin, nickel, aluminum, phosphate and potash; its licence is not settled. The EIA gives uranium yearly, public domain (2025: $58.46 a pound).
+  - Other sources are in [docs/price-sources.md](docs/price-sources.md).
+- **Monthly prices, in use since 26 December 2026.** The owner: "We could just use the monthly prices from the World Bank in the meantime." No account. The Pink Sheet file gives gold, silver, copper, platinum, aluminum, lead, zinc, nickel, tin, iron ore, phosphate, potash and Australian coal, as averages of a month; the first load went to November 2026. They fill the same table; a daily price takes the place of a monthly one once it is there and not old.
+  - *Compared* with 1, 3 and 6 months before. A month's average says nothing of 1 or 2 weeks, and the page says "Monthly price" there.
+  - *Read* once a day; a new month is out about the second working day of the next. Five years are kept and replaced whole, since the bank corrects earlier months.
+  - *Checked:* the sheet and each column are found by name, and the unit must be the known one; otherwise that mineral keeps its earlier prices and a warning says why.
+  - *Units:* stored as published; the base metals are shown per pound. Iron ore is per dry ton (62% iron) by the file's description, though the head of its column says dmtu.
+  - *Licence:* the World Bank's Data Catalog marks the prices CC BY 4.0 (entry 0038238). Some come from Bloomberg and the LME, which say nothing about it.
+  - Rare earths and fluorite are not in it: they still have the yearly USGS price only.
 
 **Step 5, better evidence, pieces 1 to 3.** The survey is [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md).
 
@@ -791,7 +799,8 @@ The proposal, in steps, stopping after each for the owner to look:
 - [x] Step 1 of the vision, Ground to stake (section 10, last part).
 - [x] Step 2 of the vision, 40-acre cells when zooming in (section 10, last part).
 - [ ] The geologist's check of how each mineral is held and which carry a warning (`app.mineral`, step 3 of the vision).
-- [ ] Daily prices are built, not yet run against the bank: the owner opens the account and puts the token in `.env` ([docs/setup.md](docs/setup.md), Daily metal prices). Then check the first sync and the four prices against the bank's own page.
+- [ ] Daily prices, for when the monthly ones are not enough: built, not yet run against the bank; the owner opens the account and puts the token in `.env` ([docs/setup.md](docs/setup.md), Daily metal prices). Then check the first sync and the four prices against the bank's own page.
+- [ ] Offered to the owner: daily copper, gold, silver and zinc from the Central Bank of Peru, without an account; and monthly import values of fluorspar from the US Census. See [docs/price-sources.md](docs/price-sources.md).
 - [x] Step 5 of the vision, pieces 1 to 3 (section 10, last part). Pieces 4 (rock types) and 5 (satellite trial) of [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md) wait.
 - [ ] Wyoming's list of mines was not read again with the wider rules: the whole Wyoming survey was offline on 26 December 2026. Its 55 earlier records stay; the next sync tries again and should bring about 2,800, nearly half of them sand and gravel.
 - [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.

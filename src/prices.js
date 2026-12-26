@@ -87,6 +87,27 @@ const MARKET = {
 };
 // How far back each comparison goes, and how many days earlier a price may be to stand for that day: holidays leave gaps.
 const SPANS = [['w1', '1 week', '7 days', 5], ['w2', '2 weeks', '14 days', 5], ['m1', '1 month', '1 month', 10], ['m3', '3 months', '3 months', 10], ['m6', '6 months', '6 months', 10]];
+// Monthly averages of the World Bank, for what has no daily price: the column of its file, the unit it must have there (from),
+// what it is a price of, and the factor that turns it into the unit shown. The words are from the file's own description, which also says
+// that iron ore is a price per dry ton since 2008, whatever the head of the column says.
+const POUND = 1 / 2204.62262; // of a metric ton
+const month = (name, column, label, unit = 'dollars per pound', from = '($/mt)', factor = unit === 'dollars per pound' ? POUND : 1) => ({ series: 'wb:' + column, name, column, label, unit, from, factor });
+const MONTHLY = {
+  au: month('Gold', 'Gold', null, 'dollars per troy ounce', '($/troy oz)'),
+  ag: month('Silver', 'Silver', null, 'dollars per troy ounce', '($/troy oz)'),
+  cu: month('Copper', 'Copper', 'London Metal Exchange'),
+  pge: month('Platinum', 'Platinum', null, 'dollars per troy ounce', '($/troy oz)'),
+  al: month('Aluminum', 'Aluminum', 'London Metal Exchange'),
+  pb: month('Lead', 'Lead', 'London Metal Exchange'),
+  zn: month('Zinc', 'Zinc', 'London Metal Exchange'),
+  ni: month('Nickel', 'Nickel', 'London Metal Exchange'),
+  sn: month('Tin', 'Tin', 'London Metal Exchange'),
+  fe: month('Iron', 'Iron ore, cfr spot', 'Ore of 62% iron, delivered to China', 'dollars per dry metric ton', '($/dmtu)'),
+  p: month('Phosphate', 'Phosphate rock', 'Phosphate rock, North Africa', 'dollars per metric ton'),
+  k: month('Potash', 'Potassium chloride', 'Potassium chloride, delivered to Brazil', 'dollars per metric ton'),
+  coal: month('Coal', 'Coal, Australian', 'Thermal coal, Australia', 'dollars per metric ton'),
+};
+const OLD_MONTH_DAYS = 95; // from the first of the month: the next is out about 35 days after it, holidays and delays aside
 const OLD_DAYS = 21; // a price older than this says nothing about now; weekly lithium can miss two weeks at a Chinese holiday
 
 const NOTES = {
@@ -148,26 +169,37 @@ async function readPrices(db, { ready = readToken() !== null, now = today() } = 
 // For each series the newest price, how it stood 1 week to 6 months before that, and the line of those 6 months.
 async function readMarket(db, ready, now) {
   const { rows } = await db.query(
-    `SELECT l.series, l.day::text, l.value, l.day < $4::date - $5::int AS old,
+    `SELECT l.series, l.day::text, l.value, l.day < $4::date - CASE WHEN l.series LIKE 'wb:%' THEN $6::int ELSE $5::int END AS old,
             (SELECT jsonb_object_agg(s.key, jsonb_build_object('day', p.day, 'value', p.value))
                FROM unnest($1::text[], $2::text[], $3::int[]) AS s (key, span, gap)
                JOIN LATERAL (SELECT day, value FROM app.market_price b WHERE b.series = l.series AND b.day <= l.day - s.span::interval ORDER BY b.day DESC LIMIT 1) p
                  ON p.day >= l.day - s.span::interval - s.gap * interval '1 day') AS before,
             (SELECT jsonb_agg(jsonb_build_array(b.day, b.value) ORDER BY b.day) FROM app.market_price b WHERE b.series = l.series AND b.day >= l.day - interval '6 months') AS line
        FROM (SELECT DISTINCT ON (series) series, day, value FROM app.market_price ORDER BY series, day DESC) l`,
-    [SPANS.map(([key]) => key), SPANS.map(([, , span]) => span), SPANS.map(([, , , gap]) => gap), now, OLD_DAYS]
+    [SPANS.map(([key]) => key), SPANS.map(([, , span]) => span), SPANS.map(([, , , gap]) => gap), now, OLD_DAYS, OLD_MONTH_DAYS]
   );
   // Sections with ground to stake, of every commodity followed, whether or not it has a price here.
   const ground = Object.fromEntries((await db.query('SELECT commodity_code AS code, sum(sections)::int AS n FROM app.township_ground GROUP BY 1')).rows.map((r) => [r.code, r.n]));
-  const last = (await db.query("SELECT status, message FROM meta.sync_run WHERE source_code = 'bcch_prices' AND status <> 'running' ORDER BY id DESC LIMIT 1")).rows[0];
-  const readAt = (await db.query("SELECT max(finished_at) AS at FROM meta.sync_run WHERE source_code = 'bcch_prices' AND status IN ('ok', 'warning')")).rows[0].at;
-  const prices = Object.entries(MARKET).flatMap(([code, m]) => {
-    const r = rows.find((x) => x.series === m.series);
-    if (!r) return [];
-    const changes = Object.fromEntries(Object.entries(r.before ?? {}).map(([key, p]) => [key, { ...p, percent: (r.value / p.value - 1) * 100 }]));
-    return [{ code, name: m.name, label: m.label, unit: m.unit, origin: m.origin, day: r.day, old: r.old, value: r.value, changes, line: r.line }];
-  });
-  return { ready, readAt, problem: last?.status === 'failed' ? last.message : null, partial: last?.status === 'warning' ? last.message : null, ground, spans: SPANS.map(([key, label]) => ({ key, label })), prices };
+  // How the last reading of a source went, and when it last went well.
+  const reading = async (source) => {
+    const last = (await db.query("SELECT status, message FROM meta.sync_run WHERE source_code = $1 AND status <> 'running' ORDER BY id DESC LIMIT 1", [source])).rows[0];
+    const readAt = (await db.query("SELECT max(finished_at) AS at FROM meta.sync_run WHERE source_code = $1 AND status IN ('ok', 'warning')", [source])).rows[0].at;
+    return { readAt, problem: last?.status === 'failed' ? last.message : null, partial: last?.status === 'warning' ? last.message : null };
+  };
+  const priceOf = (code, m, every) => {
+    const r = m && rows.find((x) => x.series === m.series);
+    if (!r) return null;
+    const factor = m.factor ?? 1;
+    const changes = Object.fromEntries(Object.entries(r.before ?? {}).map(([key, p]) => [key, { day: p.day, value: p.value * factor, percent: (r.value / p.value - 1) * 100 }]));
+    return { code, every, name: m.name, label: [m.label, m.origin && (m.label ? '(' + m.origin + ')' : m.origin[0].toUpperCase() + m.origin.slice(1))].filter(Boolean).join(' '), unit: m.unit, day: r.day, old: r.old, value: r.value * factor, changes, line: r.line.map(([day, v]) => [day, v * factor]) };
+  };
+  // One price per mineral: the daily one, unless there is none, or it is old and the monthly one is newer.
+  const prices = [...new Set([...Object.keys(MARKET), ...Object.keys(MONTHLY)])].map((code) => {
+    const [day, average] = [priceOf(code, MARKET[code], 'day'), priceOf(code, MONTHLY[code], 'month')];
+    return day && (!day.old || !average || (average.old && day.day >= average.day)) ? day : average;
+  }).filter(Boolean);
+  const [daily, monthly] = [await reading('bcch_prices'), await reading('wb_prices')];
+  return { daily: { ready, ...daily }, monthly, ground, spans: SPANS.map(([key, label]) => ({ key, label })), prices };
 }
 
-module.exports = { readPrices, changedSeries, SERIES, MARKET, OLD_DAYS };
+module.exports = { readPrices, changedSeries, SERIES, MARKET, MONTHLY, OLD_DAYS };

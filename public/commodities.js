@@ -100,14 +100,14 @@ function trend(s, years) {
 }
 
 // Six months of days. The height stands for at least a fifth of the price, so that a quiet market looks quiet.
-function monthsLine({ line }) {
+function monthsLine({ line, every }) {
   const at = (day) => Date.parse(day) / 86400000;
   const values = line.map(([, v]) => v);
   const [min, max] = [Math.min(...values), Math.max(...values)];
   if (line.length < 3) return '';
   const spare = Math.max(0, max / 5 - (max - min)) / 2;
   return spark(line.map(([day, v]) => [at(day) - at(line[0][0]), v]), at(line.at(-1)[0]) - at(line[0][0]), [min - spare, max + spare],
-    'Since ' + dayText(line[0][0]) + ': lowest ' + money.format(min) + ', highest ' + money.format(max));
+    'Since ' + (every === 'month' ? monthText : dayText)(line[0][0]) + ': lowest ' + money.format(min) + ', highest ' + money.format(max));
 }
 
 // The last year against the one before, where both are single figures.
@@ -122,6 +122,8 @@ function changeOf(s, years) {
 
 const dayText = (day) => dateFormat.format(new Date(day + 'T12:00:00'));
 const shortDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });
+const monthText = (day) => monthFormat.format(new Date(day + 'T12:00:00'));
 const list = (names) => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1));
 const cents = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const tenth = (percent) => Math.round(percent * 10) / 10;
@@ -133,9 +135,11 @@ let span = 'm1'; // the time the table is sorted by
 
 // The way from a price to the ground: only a commodity that is followed has its ground worked out.
 function groundOf(code) {
-  const c = data.commodities.find((x) => x.code === code);
-  if (!c) return el('span', { className: 'note' }, 'Not followed. Add it below to see its ground.');
+  const followed = data.commodities.find((x) => x.code === code);
+  const c = followed ?? data.offered.find((x) => x.code === code);
+  if (!c) return null;
   if (['lease', 'sale'].includes(c.holding)) return el('span', { className: 'note' }, c.holding === 'lease' ? 'Leased, not staked' : 'Sold, not staked');
+  if (!followed) return null;
   const n = prices.market.ground[code] ?? 0;
   if (n === 0) return el('span', { className: 'note' }, 'No ground to stake found');
   const text = count(n) + (n === 1 ? ' section' : ' sections');
@@ -154,10 +158,23 @@ function drawMarket() {
   const sorted = [...m.prices].sort((a, b) => by(b) - by(a));
   const names = (test) => list(sorted.filter((p) => !p.old && p.changes[span] && test(tenth(p.changes[span].percent))).map((p) => p.name.toLowerCase()));
   const parts = [[names((x) => x > 0), 'higher'], [names((x) => x < 0), 'lower'], [names((x) => x === 0), 'the same']].filter(([n]) => n).map(([n, word]) => word + ': ' + n);
-  $('market-said').textContent = has ? (parts.length > 0 ? 'Against ' + label + ' ago, ' + parts.join('; ') + '.' : 'No price can be compared with that of ' + label + ' ago.')
-    : m.ready ? 'No daily prices are loaded yet: run a sync from Data health.'
-    : 'Daily prices of copper, gold, silver and lithium need a free account at the Central Bank of Chile. The steps are in docs/setup.md, "Daily metal prices". Until then there are yearly prices only.';
-  // A commodity without a daily price keeps its place, with what the yearly figures say.
+  $('market-said').textContent = !has ? 'No prices are loaded yet: run a sync from Data health.'
+    : parts.length > 0 ? 'Against ' + label + ' before, ' + parts.join('; ') + '.'
+    : ['w1', 'w2'].includes(span) && m.prices.some((p) => p.every === 'month') ? 'Monthly prices cannot be compared over ' + label + '.' : 'No recent price can be compared with that of ' + label + ' before.';
+  const isFollowed = (code) => data.commodities.some((c) => c.code === code);
+  // The first two comparisons are shorter than a month.
+  const rowOf = (p) => el('tr', {},
+    el('th', { scope: 'row' }, p.name, p.label ? el('small', {}, p.label) : null),
+    el('td', { className: 'n now' }, cents.format(p.value), el('small', {}, p.unit.replace(/^dollars per /, '$ per ')),
+      el('small', { className: p.old ? 'bad' : null }, (p.old ? 'Old price: ' : '') + (p.every === 'month' ? 'average of ' + monthText(p.day) : dayText(p.day)))),
+    p.every === 'month' ? el('td', { colSpan: 2, className: 'note' }, 'Monthly price') : null,
+    ...m.spans.slice(p.every === 'month' ? 2 : 0).map((s) => {
+      const c = p.changes[s.key];
+      return el('td', { className: 'n' + (s.key === span ? ' now' : '') }, c ? signed(c.percent) : 'not known', c ? el('small', {}, 'from ' + cents.format(c.value)) : null,
+        c ? el('small', {}, p.every === 'month' ? monthText(c.day) : shortDay.format(new Date(c.day + 'T12:00:00'))) : null);
+    }),
+    el('td', {}, monthsLine(p)), el('td', {}, groundOf(p.code)));
+  // A commodity without a closer price keeps its place, with what the yearly figures say.
   const yearly = data.commodities.filter((c) => !m.prices.some((p) => p.code === c.code)).map((c) => {
     const s = prices.minerals.find((x) => x.code === c.code)?.series[0];
     const last = s?.years.filter((y) => amount(y)).at(-1);
@@ -167,27 +184,27 @@ function drawMarket() {
       el('td', { colSpan: m.spans.length + 1, className: 'note' }, last ? 'Yearly price only (' + s.label + ', ' + last.year + (last.estimated ? ', estimated' : '') + ')' + (change ? ': ' + change + (change === 'no change' ? ' from ' : ' on ') + (last.year - 1) : '') + '.' : 'No price is known here.'),
       el('td', {}, groundOf(c.code)));
   });
+  const others = sorted.filter((p) => !isFollowed(p.code)).map(rowOf);
   $('market-table').replaceChildren(el('table', {},
     el('thead', {}, el('tr', {}, el('th', {}, 'Mineral'), el('th', { className: 'n' }, 'Newest price'),
-      ...m.spans.map((s) => el('th', { className: 'n', ariaSort: has && s.key === span ? 'descending' : null }, 'Against ' + s.label + ' ago')), el('th', {}, '6 months'), el('th', {}, 'Ground to stake'))),
-    el('tbody', {}, ...sorted.map((p) => el('tr', {},
-      el('th', { scope: 'row' }, p.name, el('small', {}, p.label ? p.label + ' (' + p.origin + ')' : p.origin[0].toUpperCase() + p.origin.slice(1))),
-      el('td', { className: 'n now' }, cents.format(p.value), el('small', {}, p.unit.replace(/^dollars per /, '$ per ')), el('small', { className: p.old ? 'bad' : null }, (p.old ? 'Old price: ' : '') + dayText(p.day))),
-      ...m.spans.map((s) => {
-        const c = p.changes[s.key];
-        return el('td', { className: 'n' + (s.key === span ? ' now' : '') }, c ? signed(c.percent) : 'not known', c ? el('small', {}, 'from ' + cents.format(c.value)) : null, c ? el('small', {}, shortDay.format(new Date(c.day + 'T12:00:00'))) : null);
-      }),
-      el('td', {}, monthsLine(p)), el('td', {}, groundOf(p.code)))), ...yearly)));
-  const stale = m.readAt && Date.now() - new Date(m.readAt) > 3 * 86400000;
-  const warning = !has ? ''
-    : !m.ready ? 'No new prices are read: the token of the bank is missing from the file .env. See docs/setup.md, "Daily metal prices". '
-    : m.partial ? 'Not every price is new. ' + m.partial + ' '
-    : m.problem ? 'The last attempt to read them failed. ' + m.problem + ' '
-    : stale ? 'These prices are not new: run a sync from Data health. ' : '';
-  $('market-note').replaceChildren(el('span', { className: 'bad' }, warning),
-    has ? 'Source: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named; the changes are worked out here. Read on ' +
-      dateFormat.format(new Date(m.readAt)) + '. The bank can date a price to its next working day. ' : m.problem ? 'The last attempt to read them failed. ' + m.problem + ' ' : '',
-    'Ground to stake counts the sections with good records and likely open ground; the link shows them on the map. A price changes no score.');
+      ...m.spans.map((s) => el('th', { className: 'n', ariaSort: has && s.key === span ? 'descending' : null }, 'Against ' + s.label + ' before')), el('th', {}, '6 months'), el('th', {}, 'Ground to stake'))),
+    el('tbody', {}, ...sorted.filter((p) => isFollowed(p.code)).map(rowOf), ...yearly,
+      ...(others.length > 0 ? [el('tr', {}, el('th', { colSpan: m.spans.length + 4 }, 'Not followed. The ground of one that is staked shows once you add it below')), ...others] : []))));
+
+  const days = (at) => (Date.now() - new Date(at)) / 86400000;
+  const [hasDaily, hasMonthly] = ['day', 'month'].map((every) => m.prices.some((p) => p.every === every));
+  const warnings = [['daily', m.daily, hasDaily, 3], ['monthly', m.monthly, true, 10]].map(([name, r, shown, most]) => (r.problem ? 'The last attempt to read the ' + name + ' prices failed. ' + r.problem
+    : r.partial ? 'Not every ' + name + ' price is new. ' + r.partial
+    : name === 'daily' && shown && !r.ready ? 'No new daily prices are read: the token of the Central Bank of Chile is missing from the file .env. See docs/setup.md, "Daily metal prices".'
+    : shown && r.readAt && days(r.readAt) > most ? 'The ' + name + ' prices were not read lately: run a sync from Data health.' : null)).filter(Boolean);
+  const readOn = (r) => (r.readAt ? ', read on ' + dateFormat.format(new Date(r.readAt)) : '');
+  $('market-note').replaceChildren(...[
+    warnings.length > 0 ? el('span', { className: 'bad' }, warnings.join(' ') + ' ') : null,
+    hasMonthly ? el('span', {}, 'Monthly averages: ', el('a', { href: 'https://www.worldbank.org/en/research/commodity-markets', rel: 'noreferrer', target: '_blank' }, 'World Bank Commodity Price Data (The Pink Sheet)'), ', ',
+      el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', rel: 'noreferrer', target: '_blank' }, 'CC BY 4.0'), readOn(m.monthly) + '; metals sold by the pound are converted from metric tons. A month is out in the first days of the next. ') : null,
+    hasDaily ? 'Daily prices: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named' + readOn(m.daily) + '. It can date a price to its next working day. '
+      : m.daily.ready ? null : 'Daily prices of copper, gold, silver and lithium need a free account at the Central Bank of Chile: see docs/setup.md, "Daily metal prices". ',
+    'The changes are worked out here. Ground to stake counts the sections with good records and likely open ground; the link shows them on the map. A price changes no score.'].filter(Boolean));
 }
 
 function drawPrices() {

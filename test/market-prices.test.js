@@ -125,8 +125,8 @@ test('a metal the bank no longer updates, or a history that came short, is notic
   assert.match(first.message, /Lithium: the bank has given no newer price than that of 2026-11-20/);
   const { market } = await readPrices(db, { ready: true, now: NOW });
   assert.deepEqual(market.prices.map((p) => [p.code, p.old]), [['au', false], ['ag', false], ['cu', false], ['li', true]]);
-  assert.match(market.partial, /Lithium/);
-  assert.equal(market.problem, null);
+  assert.match(market.daily.partial, /Lithium/);
+  assert.equal(market.daily.problem, null);
   // Copper came with five days: its history is asked for again, the others only for the last weeks.
   const again = bankOf(book());
   await syncMarketPrices(again)(db, null, { now: NOW });
@@ -147,7 +147,7 @@ test('a refused token fails the step, keeps the prices and is told on the page',
   assert.equal(refusing.asked.length, 1);
   const { market } = await readPrices(db, { ready: true, now: NOW });
   assert.equal(market.prices.length, 4);
-  assert.match(market.problem, /renew it/);
+  assert.match(market.daily.problem, /renew it/);
 });
 
 test('each price is compared with the last one on or before the day asked for', async () => {
@@ -162,7 +162,7 @@ test('each price is compared with the last one on or before the day asked for', 
   const at = (key) => [cu.changes[key].day, Math.round(cu.changes[key].percent * 10) / 10];
   assert.deepEqual(['w1', 'w2', 'm1', 'm3', 'm6'].map(at), [['2026-12-13', -9.1], ['2026-12-09', -9.1], ['2026-11-24', 0], ['2026-09-23', -37.5], ['2026-06-24', 25]]);
   assert.deepEqual(market.prices.find((p) => p.code === 'li').changes, {});
-  assert.deepEqual([market.ready, market.problem, market.ground], [true, null, {}]);
+  assert.deepEqual([market.daily.ready, market.daily.problem, market.ground], [true, null, {}]);
 });
 
 test('prices are read twice a day while the app is open, not again at once after a failure, and never without a token', async (t) => {
@@ -173,6 +173,7 @@ test('prices are read twice a day while the app is open, not again at once after
   const settingsAt = new Date(0);
   const sync = { running: false, start: (steps) => { started.push(...steps); return true; } };
   step.ready = () => false;
+  await db.query("INSERT INTO meta.sync_run (source_code, status, started_at, finished_at) VALUES ('wb_prices', 'ok', now() - interval '1 hour', now() - interval '1 hour')");
   assert.equal(await startOften({ db, sync, settingsAt }), false);
   step.ready = () => true;
   assert.equal(await startOften({ db, sync, settingsAt }), true);

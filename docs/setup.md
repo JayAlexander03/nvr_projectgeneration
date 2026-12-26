@@ -53,7 +53,7 @@ the data stays as it was before that sync.
 Then, at the `nvr=#` prompt:
 
     SELECT postgis_version();
-    SELECT count(*) FROM meta.source;     -- 58
+    SELECT count(*) FROM meta.source;     -- 59
     SELECT code, name FROM app.commodity ORDER BY priority;
     \q
 

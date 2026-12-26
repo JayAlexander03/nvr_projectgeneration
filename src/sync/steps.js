@@ -26,6 +26,8 @@ const { createScienceBase } = require('../sciencebase');
 const { syncPrices } = require('./prices');
 const { syncDeposits } = require('./deposits');
 const { syncMarketPrices } = require('./market-prices');
+const { syncMonthlyPrices } = require('./monthly-prices');
+const { createWorldBank } = require('../worldbank');
 const { readToken } = require('../bcentral');
 
 // `once` marks data that does not change from week to week: it is loaded when
@@ -73,6 +75,8 @@ const STEPS = {
   prices: { source: 'usgs_prices', run: (db) => syncPrices(createScienceBase())(db) },
   // Metal prices of the day. The bank publishes in the morning of Chile, so half a day apart catches each one.
   'market-prices': { source: 'bcch_prices', days: 0.5, ready: () => readToken() !== null, run: syncMarketPrices() },
+  // Monthly averages, which need no account. A new month comes in the first days of the next; asked for once a day.
+  'monthly-prices': { source: 'wb_prices', days: 1, run: syncMonthlyPrices(createWorldBank({ timeoutMs: 20000, retries: 1 })) },
   // Known deposits, shown beside the scores. After the grid, whose sections it marks.
   deposits: { source: 'usgs_deposits', run: (db) => syncDeposits(createScienceBase())(db) },
   // Reads only what the claims, names and grid steps stored, so it follows them.
