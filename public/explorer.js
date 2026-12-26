@@ -633,7 +633,7 @@ function cellBlock(cell) {
       : cell.claims === 0 && cell.state[kind] === 'closed' ? 'half of it or more is closed' : null].filter(Boolean);
   const plat = Math.max(shares.plat, mayClosePlat({ plat_effect: 'closes_nonmetallic' }) ? shares.platNonMetal : 0);
   const notes = [closed.length > 0 ? closed.join(', ') : null,
-    plat >= 1 ? 'a withdrawal may close ' + plat + '% of it: check the Master Title Plat' : null,
+    plat >= 1 ? 'a withdrawal or a law may close ' + plat + '% of it: check the Master Title Plat' : null,
     (good || byDeposit) && c.holding_note ? c.holding_note.replace(/\.$/, '') : null,
     (good ?? byDeposit) === 'doubt' ? 'open only if ' + name + ' counts as a metal' : null,
     shares.study >= 1 ? 'in a Wilderness Study Area: open, with stricter surface rules' : null,
@@ -662,7 +662,7 @@ function scoreBlock(place) {
     const unshown = Math.round(place.estate?.under?.unshown ?? 0);
     const doubts = place.platChecks.filter(mayClosePlat).map((w) => w.share);
     const plat = Math.round(100 * Math.max(0, ...doubts));
-    const warning = (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (plat >= 5 ? '. A withdrawal may close ' + (doubts.length > 1 && plat < 100 ? 'at least ' : '') + plat + '% of it' : '');
+    const warning = (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (plat >= 5 ? '. A withdrawal or a law may close ' + (doubts.length > 1 && plat < 100 ? 'at least ' : '') + plat + '% of it' : '');
     rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 || plat >= 50 ? 'Yes, not certain' : 'Yes') : s.depositGround ? 'Near a known deposit' : 'No'),
       s.ground ? 'Evidence ' + evidence + ' of 100 from mineral records, and ' + open + '% likely open' + (s.ground.doubtful ? ', but only if it counts as a metal' : '') + (s.ground.staked ? '. Claims were entered here or nearby in the last ' + days + ' days' : '') +
         warning + (c.holding_note ? '. ' + c.holding_note : '')
@@ -871,7 +871,7 @@ function drawReport(place) {
     : el('li', { className: 'bad' }, plural(closing.length, 'withdrawal closes', 'withdrawals close') + ' land here to ' + c.name.toLowerCase() + '.'));
   const named = (w) => section && w.sections.some((n) => Number(n) === Number(section.label));
   const mayClose = [...place.platChecks, ...place.shapelessWithdrawals.filter(named)].filter(mayClosePlat);
-  for (const g of platGroups(mayClose)) lines.push(el('li', { className: 'bad' }, 'Check the Master Title Plat' + (g.share > 0 && section ? ', ' + g.most + share(g.share) + ' of the section' : '') + ': ' + g.why + ' It counts as open here, and a claim could be void (' + g.cases.join(', ') + ').'));
+  for (const g of platGroups(mayClose)) lines.push(el('li', { className: 'bad' }, 'Check the Master Title Plat' + (g.share > 0 && section ? ', ' + g.most + share(g.share) + ' of the section' : '') + ': ' + g.why + ' What nothing else closes counts as open here, and a claim there could be void (' + g.cases.join(', ') + ').'));
   // A closure BLM records for this very section, though not where in it.
   const unmapped = !section ? [] : place.shapelessWithdrawals.filter((w) => closesFor(w) && named(w));
   if (unmapped.length > 0) lines.push(el('li', { className: 'bad' }, plural(unmapped.length, 'withdrawal without an outline names', 'withdrawals without an outline name') + ' this section and ' +
@@ -897,7 +897,7 @@ function drawReport(place) {
 
   if (place.designations.length > 0) {
     body.push(block('Designations', table(['Name', 'Kind', 'Effect', { text: 'Share', n: true }], place.designations.map((d) => row(
-      d.name || '(no name)', KINDS[d.kind], d.closes_land ? 'Excluded' : 'Open, with a note', num(section ? share(d.share) : ''))))));
+      d.name || '(no name)', KINDS[d.kind], el('td', {}, d.closes_land ? 'Excluded' : 'Open, with a note', d.law ? el('span', { className: 'note' }, el('br'), d.law) : null), num(section ? share(d.share) : ''))))));
   }
 
   if (place.withdrawals.length > 0) {

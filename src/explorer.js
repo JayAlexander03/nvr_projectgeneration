@@ -286,6 +286,9 @@ async function shapelessWithdrawals(db, plssId) {
   return rows;
 }
 
+// An area whose law may close it, in the form of a withdrawal with the same doubt.
+const areaCheck = (d) => ({ case_number: d.name, case_name: d.name, type_name: 'Area named by law', disposition: d.law, plat_note: d.plat_note, plat_effect: 'closes', share: d.share });
+
 // What lies on the section at a point: its surface managers, designations,
 // withdrawals and claims, each with the share of the section it covers. Where
 // no section is loaded, what lies at the point itself.
@@ -329,9 +332,9 @@ async function readPlace(db, lon, lat) {
     args
   );
   const designations = await db.query(
-    `SELECT kind, name, agency, closes_land, share FROM (
-       SELECT d.kind, d.name, d.agency, d.closes_land, sum(${share('d.geom')}) AS share
-         ${from('land.designation d')} WHERE ST_Intersects(d.geom, a.geom) GROUP BY 1, 2, 3, 4) x
+    `SELECT kind, name, agency, closes_land, law, plat_note, share FROM (
+       SELECT d.kind, d.name, d.agency, d.closes_land, d.law, d.plat_note, sum(${share('d.geom')}) AS share
+         ${from('land.designation d')} WHERE ST_Intersects(d.geom, a.geom) GROUP BY 1, 2, 3, 4, 5, 6) x
      ${kept} ORDER BY closes_land DESC, share DESC`,
     args
   );
@@ -397,9 +400,9 @@ async function readPlace(db, lon, lat) {
     state,
     section,
     surface: surface.rows,
-    designations: designations.rows,
+    designations: designations.rows.filter((d) => !d.plat_note),
     withdrawals: closing,
-    platChecks: withdrawals.rows.filter((w) => w.effect === 'open' && w.plat_note),
+    platChecks: [...withdrawals.rows.filter((w) => w.effect === 'open' && w.plat_note), ...designations.rows.filter((d) => d.plat_note).map(areaCheck)],
     shapelessWithdrawals: shapeless,
     openWithdrawals: {
       count: open.length,

@@ -345,9 +345,9 @@ test('ground that a withdrawal may close stays open, with the warning on the pag
     assert.equal(made.status, 201);
     const c = (await send('/api/candidates/' + made.data.id)).data;
     const file = async (format) => Buffer.from(await (await fetch(base + '/api/candidates/' + made.data.id + '/export.' + format)).arrayBuffer());
-    const warns = [await file('geojson'), await file('kml')].map((b) => /A withdrawal may close part of this ground/.test(b.toString()));
+    const warns = [await file('geojson'), await file('kml')].map((b) => /A withdrawal or a law may close part of this ground/.test(b.toString()));
     const dbf = Object.entries(unzip(await file('zip'))).find(([name]) => name.endsWith('_outline.dbf'))[1].toString();
-    warns.push(/A withdrawal may close part of this ground.*before staking\./.test(dbf));
+    warns.push(/A withdrawal or a law may close part of this ground.*before staking\./.test(dbf));
     return [c.availability > 99, (c.candidate ?? c).platChecks.map((x) => x.case_number), (c.candidate ?? c).withdrawals.some((x) => x.case_number === 'W3'), ...warns];
   };
   assert.deepEqual(await read('NWNE'), [true, ['W3'], false, true, true, true]);
@@ -357,6 +357,13 @@ test('ground that a withdrawal may close stays open, with the warning on the pag
   await db.query('SELECT land.apply_withdrawal_rules()');
   assert.deepEqual(await read('NWNE', 'again'), [true, [], false, false, false, false]);
   assert.deepEqual(await read('NWNE', 'fluorite', 'f'), [true, ['W3'], false, true, true, true]);
+  // An area whose own law may close it warns the same way, whatever the mineral, and is no Wilderness Study Area.
+  await db.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, law, plat_note, geom) VALUES
+    ('other', 'Maybe Refuge', 'USFS', 'usfs_designated', false, 'Law 3', 'A court may.', ${box(-117 + 2 * w, 39 + 3 * h, w, h)})`);
+  assert.deepEqual([(await cellNow('NWNE')).plat, (await cellNow('NWNE')).metal], [1, 'free']);
+  assert.deepEqual(await read('NWNE', 'by law'), [true, ['Maybe Refuge'], false, true, true, true]);
+  const saved = (await send('/api/candidates')).data.candidates.find((c) => c.name === 'by law');
+  assert.equal(saved.inStudyArea, false);
 });
 
 test('a claimed or closed cell is never saved, whatever the page sends', async (t) => {

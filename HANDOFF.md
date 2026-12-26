@@ -111,7 +111,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 325 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 327 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -872,23 +872,37 @@ The draft rules, ownership codes and mineral notes were compared with laws, orde
 - Migrations 049 and 050. `land.withdrawal.plat_note` holds why to check, `plat_effect` what the case would close (everything, or all but metals); `land.apply_withdrawal_rules()` sets both, and a rule for one case can bring its own (`land.withdrawal_case_rule`).
 - Marked: the Wyoming case, the four Colorado parts, Potash Reserve 7, and every case open only because BLM's segregation field says NONE although its type normally closes land.
 - **Where the user meets it:** the layer "Check before staking" (on at first, striped, also over Ground to stake and while outlining); the section report, with the reason and the cases; the 40-acre cell; the outline panel; the candidate page; and every exported file. A case that spares metals warns only for minerals that are not surely metals.
-- **No service gives Master Title Plats as data** for any of the 11 states (searched 26 December 2026). Idaho and Colorado publish georeferenced scans, which a person can read and the app cannot; California and Nevada ask for a token. No layer holds opening orders.
+- **No service gives whole Master Title Plats as data** for any of the 11 states (searched 26 December 2026). Parts of what they show, such as exchanges and closures for sales, are public on a second BLM server (last part of this section). Idaho and Colorado publish georeferenced scans, which a person can read and the app cannot; California and Nevada ask for a token. No layer holds opening orders.
 - Scandium counts as a metal (owner, 26 December 2026), as it already did. Wyoming's mines wait for the survey's website; the 2019 copy is not used (owner).
 
-### Closed land the app still misses, found 26 December 2026 (not built)
+### National Forest areas closed by law, 26 December 2026 (migrations 051 and 052)
 
-The owner's list of land that is never open: ACEC, national monuments, wilderness and national parks. Asked whether something is missing:
+The owner approved closing Forest Service monuments, recreation areas and the like, but only where a law does so. Each law or proclamation was read by one reader and checked by a second.
 
-- **Forest Service monuments and recreation areas are not loaded** (source `usfs_designated` is retired, 0 rows). Checked in the app: sections in Mount St. Helens (WA), the Smith River area (CA) and Ashley Karst (UT) read 100% open, although laws close them (Public Law 97-243; 16 U.S.C. 460bbb-6; 16 U.S.C. 460bbbb). BLM's Ashley Karst case UTUT106238620 has no outline. Others with open parts by sample points: Camp Hale, Hells Canyon, Jemez, San Gabriel, Newberry. **Read each area's law before closing it**; not every recreation area is closed. Boundaries: the Forest Service layer "Other National Designated Areas".
-- **Wild rivers**: only segments classed "wild" are closed, a quarter mile each side (16 U.S.C. 1280). Not loaded.
-- Already closed: refuges, military, reservations, Reclamation, Corps of Engineers and Energy land, BLM conservation areas, state and private land, and withdrawals that BLM or the Forest Service show closed.
+- **`land.area_law` decides area by area**: `closes` (46), `check` (3: open, striped, with a warning) or `open` (10, not loaded). The law is cited in the section report. All rows are `reviewed = false`.
+- **Outlines** come from the USGS inventory PAD-US 4.1 (source `usfs_designated`, step `forest-areas`), whose Forest Service outlines date from October 2024; the Forest Service's own server does not answer. The step stops, and changes nothing, if a listed area is missing from the source. An area that shrinks is reported. A new monument or recreation area is reported in Data health and stays open until its law is read.
+- **Sáttítla Highlands** (January 2025) is newer than PAD-US. Its outline is a public copy on a private account (source `sattitla`, loaded once): 229,371 acres, against 224,676 federal acres in the proclamation.
+- **Open by their own law**: Saint Francis Dam, Arapaho, Molas Pass, Mount Baker (BLM records a closure on both all the same, and it counts), Rattlesnake, North Cascades Scenic Area, and the Columbia River Gorge outside its four special management areas. BLM or wilderness records still close parts of these. Blue Range Primitive Area and Bridgeport Winter Recreation Area are open too and not listed.
+- **Bears Ears** is not taken from PAD-US, which has the outline from before the reduction of 13 July 2026 (Proclamation 11043). BLM's layer has the present one.
+- **Marked "Check before staking"**: Crystal Springs Watershed (closes once a land exchange is complete), Moore Wild Steelhead area (faulty wording), and Sheep Mountain Game Refuge (no word on claims).
+- **Left to the records that already close them** (052): Hermosa Creek, whose law spares two parcels, and Tahquitz Game Refuge.
+- **Result**: 5,651 sections lost availability and none gained; ground to stake is now silver 22,511, gold 29,687, copper 19,655, fluorite 2,513, rare earths 2,196 sections. 20 of 20 sample sections agree and 24 of 25 known districts pass, as before.
+- **Small known difference**: the Special Mining Management Zone at Clear Creek, Idaho, is open to cobalt inside a wilderness and is drawn closed.
 
-**Acquired land.** Minerals under land the government bought back are usually leased, not claimed. Two open layers show it, for a warning like "Check before staking", never a closure:
+### Closed land the app still misses (not built)
 
-- Forest Service: `services1.arcgis.com/gGHDlz6USftL5Pau/arcgis/rest/services/StaticSnapshotForMobile_LandsAreaStatistics_EDW/FeatureServer/0`, field `STATUS` ("Acquired" or "Reserved Public Domain"). Yearly.
-- BLM: `BLM_Natl_MLRS_Acquisitions` layer 1 beside the withdrawals service (45,393 cases in the 11 states; useful types Bankhead Jones, Submarginal Lands, Weeks Law). Some 40% are mapped to a whole section only, and a missing case proves nothing.
-- The national grasslands are managed by the Forest Service (36 CFR 213.1). In Thunder Basin, Comanche, Pawnee and Kiowa about 823,500 acres that read as claimable are "Acquired" and 208,100 are public domain.
-- No open map of federal minerals was found for AZ, CA, ID and NV. The Forest Service "Mineral Rights" layer covers forest parcels only.
+- **Wild rivers**: only segments classed "wild" are closed, a quarter mile each side (16 U.S.C. 1280). About 105,900 acres beside them still read open. A few rivers are closed in every class: Chetco, Whychus, Elk, Molalla, Nestucca, Merced, East Fork Jemez, Pecos and the Rogue tributaries of 2019.
+- **Sales, exchanges and land classifications.** BLM's layer `nlsdbpubgis.blm.gov/arcgis/rest/services/Land_Tenure/Segregations_Lands_Minerals_Both/MapServer/0` holds 5,373 cases in the 11 states that are not withdrawals and close locatable or all minerals (NV 1,173, CA 1,054, ID 756). The app reads the withdrawals layer only. No field says when a closure ended, and the server fails now and then. How much of this ground the app shows open was not measured.
+- **Las Vegas Valley** (Public Law 105-263): about 20,400 acres of BLM land read open. Only an unofficial copy of the boundary is public.
+- Already closed: parks, refuges, military, reservations, Reclamation, Corps of Engineers and Energy land, BLM conservation areas, state and private land, and withdrawals that BLM or the Forest Service show closed.
+
+**Acquired land.** Minerals under land the government bought back are leased, not claimed (43 CFR 3811.2-9). But **acquired surface is not acquired minerals**: under Montana's bought-back BLM land, 81% of the minerals are still public domain. So these layers are a warning, never a closure:
+
+- Forest Service: `services1.arcgis.com/gGHDlz6USftL5Pau/arcgis/rest/services/StaticSnapshotForMobile_LandsAreaStatistics_EDW/FeatureServer/0`, field `STATUS` ("Acquired" or "Reserved Public Domain"). Yearly. Useful in CO, WY and NM, where BLM's mineral maps do not mark acquired minerals; MT, OR, WA and UT mark them already.
+- BLM: `BLM_Natl_MLRS_Acquisitions` layer 1 beside the withdrawals service. Good for Bankhead Jones land, poor for other purchases; a missing case proves nothing.
+- The national grasslands are managed by the Forest Service (36 CFR 213.1). In Thunder Basin, Comanche, Pawnee and Kiowa 823,500 acres that read as claimable lie on "Acquired" land, which is the most that could be acquired minerals; 208,100 are public domain.
+- BLM's exchanges, `Land_Tenure/Exchanges_Case_Disp` on the same server, show land that came back to the government; four cases matched notes on two plats.
+- No open map of federal minerals was found for AZ, CA, ID and NV. The Forest Service "Mineral Rights" file covers forest parcels only, and marks some 390,000 acres of forest in those four states whose minerals someone else owns.
 
 ## 11. Open items
 
@@ -913,7 +927,9 @@ The owner's list of land that is never open: ACEC, national monuments, wildernes
 - [x] The geologist answered the five questions on the draft rules ([docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md)).
 - [ ] The geologist's review of the rules those answers do not cover, due before Phase 1 ends (section 5): 92 of the 94 type rules and all 16 segregation wordings are still `reviewed = false`. They were compared with law and orders on 26 December 2026 (section 10); the Master Title Plats were not read.
 - [x] Doubts that only the Master Title Plat can settle: open, with a warning on the map (owner, 26 December 2026; section 10, "Doubtful ground stays open").
-- [ ] Load the Forest Service monuments and recreation areas that a law closes, and the wild rivers (section 10, last part).
+- [x] Close the Forest Service monuments, recreation areas and similar areas that a law closes (section 10, migrations 051 and 052).
+- [ ] Close the strips along wild rivers (section 10, last part).
+- [ ] Sales, exchanges and classifications that close minerals: BLM has a public layer the app does not read (section 10, last part). Measure first how much open ground it touches.
 - [ ] Overlay acquired land as a warning, which also answers the national grasslands (section 10, last part).
 - [ ] Which possible openings to look up on the Master Title Plat (section 10, "Rules checked against the law").
 - [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).

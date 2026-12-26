@@ -201,8 +201,8 @@ async function read(db, id) {
       `SELECT * FROM (SELECT f.agency_code AS agency, f.land_class AS class, sum(${share('f.geom')})::float8 AS share
                         FROM land.surface f, ${GROUND} WHERE ST_Intersects(f.geom, g.geom) GROUP BY 1, 2) x WHERE share >= 0.001 ORDER BY share DESC`, [id]),
     await db.query(
-      `SELECT * FROM (SELECT d.kind, d.name, d.closes_land AS closes, sum(${share('d.geom')})::float8 AS share
-                        FROM land.designation d, ${GROUND} WHERE ST_Intersects(d.geom, g.geom) GROUP BY 1, 2, 3) x WHERE share >= 0.001 ORDER BY closes DESC, share DESC`, [id]),
+      `SELECT * FROM (SELECT d.kind, d.name, d.closes_land AS closes, d.plat_note, sum(${share('d.geom')})::float8 AS share
+                        FROM land.designation d, ${GROUND} WHERE ST_Intersects(d.geom, g.geom) GROUP BY 1, 2, 3, 4) x WHERE share >= 0.001 ORDER BY closes DESC, share DESC`, [id]),
     await db.query(
       `SELECT * FROM (SELECT ${WITHDRAWAL_COLUMNS}, ${TYPE_NAME}, (${share('w.geom')})::float8 AS share
                         FROM ${GROUND}, land.withdrawal w ${WITHDRAWAL_RULE}
@@ -237,7 +237,8 @@ async function read(db, id) {
     ...found, land,
     availability: 100 * mean(judgedCells, (c) => availOf(c.facts, commodity)),
     cellList: judgedCells.map(({ facts: f, ...c }) => ({ ...c, now: stateOf(f, commodity) })),
-    surface: surface.rows, designations: designations.rows, withdrawals: withdrawals.rows.filter((w) => !w.plat_note), platChecks: judgedCells.some((c) => platCheck(c.facts, commodity)) ? withdrawals.rows.filter((w) => platDoubt(w.plat_effect, commodity)) : [], claimsOn: claims.rows, claimsOnTotal: claims.rows[0]?.total ?? 0,
+    surface: surface.rows, designations: designations.rows.filter((d) => !d.plat_note), withdrawals: withdrawals.rows.filter((w) => !w.plat_note), platChecks: judgedCells.some((c) => platCheck(c.facts, commodity)) 
+      ? [...withdrawals.rows.filter((w) => platDoubt(w.plat_effect, commodity)), ...designations.rows.filter((d) => d.plat_note).map((d) => ({ case_number: d.name, plat_note: d.plat_note, share: d.share }))] : [], claimsOn: claims.rows, claimsOnTotal: claims.rows[0]?.total ?? 0,
     // Private individuals share one row, and so do claims with no known holder: neither is one holder.
     neighbours: { km, holders: neighbours.rows.filter((r) => r.holder !== null && !r.masked).length, listed: neighbours.rows.length,
       masked: neighbours.rows.find((r) => r.masked)?.claims ?? 0, unknown: neighbours.rows.find((r) => r.holder === null)?.claims ?? 0, claims: neighbours.rows.reduce((sum, r) => sum + r.claims, 0), rows: neighbours.rows.slice(0, 20) },

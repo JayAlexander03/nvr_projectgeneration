@@ -90,6 +90,10 @@ test.beforeEach(async () => {
   await finishSync();
 });
 
+// An area whose own law may close it, over the whole section.
+const doubtfulArea = () => pool.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, law, plat_note, geom) VALUES
+  ('other', 'Game Refuge', 'USFS', 'usfs_designated', false, 'Law 3', 'A court may.', ${box(-117, 39, 0.01)})`);
+
 // Section 1 becomes ground to stake for fluorite, if fluorite counts as a metal.
 async function goodGround() {
   await pool.query("INSERT INTO app.cell_mrds (grid_level, cell_id, commodity_code, points, score) VALUES ('section', 'NV210260N0480E0SN010', 'f', 9, 75)");
@@ -100,6 +104,7 @@ async function goodGround() {
 const noGround = () => pool.query('TRUNCATE app.cell_mrds, app.cell_land, app.township_ground');
 
 test('serves a tile for every layer, cut from the stored shapes', async () => {
+  await doubtfulArea();
   await pool.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_ut', 'UT', 'X', 'hardrock', ${box(-117, 39, 0.01)})`);
   await pool.query("INSERT INTO geo.deposit (id, name, has_resource, category, geom) VALUES (1, 'D', true, 'CM resources', ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
   await pool.query("INSERT INTO geo.deposit_mineral VALUES (1, 'cu')");
@@ -132,6 +137,8 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   const open = Buffer.from(await (await fetch(`${base}/tiles/open-withdrawals/${z}/${x}/${y}.pbf`)).arrayBuffer());
   assert.ok(open.includes(Buffer.from('W6')) && !['W1', 'W3', 'W5'].some((name) => open.includes(Buffer.from(name))));
   const doubted = Buffer.from(await (await fetch(`${base}/tiles/plat-check/${z}/${x}/${y}.pbf`)).arrayBuffer());
+  const drawn = Buffer.from(await (await fetch(`${base}/tiles/designations/${z}/${x}/${y}.pbf`)).arrayBuffer());
+  assert.ok(doubted.includes(Buffer.from('Game Refuge')) && drawn.includes(Buffer.from('Quiet Wilderness')) && !drawn.includes(Buffer.from('Game Refuge')), 'a doubt is drawn as a warning, not as a designation');
   assert.ok(doubted.includes(Buffer.from('W5')) && !['W1', 'W2', 'W3', 'W6'].some((name) => doubted.includes(Buffer.from(name))));
 });
 
@@ -177,6 +184,7 @@ test('keeps a tile until a later sync has finished', async () => {
 });
 
 test('reports what lies on the section clicked', async () => {
+  await doubtfulArea();
   const place = await (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
   assert.equal(place.section.section_id, 'NV210260N0480E0SN010');
   assert.equal(place.section.township, 'T26N R48E');
@@ -192,7 +200,7 @@ test('reports what lies on the section clicked', async () => {
   ]);
   assert.equal(place.withdrawals[0].type_name, 'Reclamation');
   assert.deepEqual(place.withdrawals.map((w) => w.outline_from), [null, 'Order 1']);
-  assert.deepEqual(place.platChecks.map((w) => [w.case_number, w.plat_note.slice(0, 22)]), [['W5', 'BLM records no closure']]);
+  assert.deepEqual(place.platChecks.map((w) => [w.case_number, w.plat_note.slice(0, 22)]), [['W5', 'BLM records no closure'], ['Game Refuge', 'A court may.']]);
   assert.deepEqual([place.openWithdrawals.count, place.openWithdrawals.statusRecords], [2, 1]);
   assert.equal(place.openWithdrawals.first.find((w) => w.case_number === 'W3').reviewed, true);
   // Named for this township by its land description, with no outline to draw.

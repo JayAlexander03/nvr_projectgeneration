@@ -85,6 +85,8 @@ const DESIGNATIONS = {
                 ELSE 'other' END`,
   },
   usfs_wilderness: { agency: 'USFS', where: '1=1', name: 'WILDERNESSNAME', kind: "'wilderness'", closes: true },
+  // One monument, which the source does not name.
+  sattitla: { agency: 'USFS', where: '1=1', name: 'OBJECTID', title: "'Sáttítla Highlands National Monument'", kind: "'national_monument'", closes: true, law: 'Proclamation of January 2025 (90 FR 6727)' },
 };
 
 function syncDesignation(code) {
@@ -105,7 +107,7 @@ function syncDesignation(code) {
         await db.query(
           `SELECT DISTINCT coalesce(name, '(no name)') AS name FROM land.designation d
             WHERE source_code = $1 AND NOT EXISTS (
-                  SELECT 1 FROM stage_designation s WHERE s.props->>'${d.name}' IS NOT DISTINCT FROM d.name)
+                  SELECT 1 FROM stage_designation s WHERE ${d.title ?? `s.props->>'${d.name}'`} IS NOT DISTINCT FROM d.name)
             ORDER BY 1`,
           [code]
         )
@@ -119,12 +121,12 @@ function syncDesignation(code) {
       ).rows[0];
       await db.query('DELETE FROM land.designation WHERE source_code = $1', [code]);
       await db.query(
-        `INSERT INTO land.designation (kind, name, agency, source_code, closes_land, geom)
-         SELECT kind, name, $1, $2, $3, ST_Multi(piece)
-           FROM (SELECT ${d.kind} AS kind, props->>'${d.name}' AS name, ST_Subdivide(geom, ${MAX_CORNERS}) AS piece
+        `INSERT INTO land.designation (kind, name, agency, source_code, closes_land, law, geom)
+         SELECT kind, name, $1, $2, $3, $4, ST_Multi(piece)
+           FROM (SELECT ${d.kind} AS kind, ${d.title ?? `props->>'${d.name}'`} AS name, ST_Subdivide(geom, ${MAX_CORNERS}) AS piece
                    FROM stage_designation WHERE geom IS NOT NULL) AS cut
           WHERE ST_Dimension(piece) = 2`,
-        [d.agency, code, d.closes]
+        [d.agency, code, d.closes, d.law ?? null]
       );
       const unsorted = (
         await db.query("SELECT DISTINCT name FROM land.designation WHERE source_code = $1 AND kind = 'other' ORDER BY 1", [code])
@@ -144,4 +146,57 @@ function syncDesignation(code) {
   });
 }
 
-module.exports = { syncSurface, syncDesignation, DESIGNATIONS };
+// Areas whose name alone does not say whether they are closed: land.area_law holds what the law of each says.
+// A monument or recreation area that is new in the source stays open until its law is read, and is reported.
+const NEW_KINDS = "'National Monument', 'National Volcanic Monument', 'National Recreation Area', 'National Scenic Area', 'National Scenic And Research Area', 'National Scenic Recreation Area'";
+
+function syncAreasByLaw(db, arcgis, { onProgress = () => {} } = {}) {
+  const code = 'usfs_designated';
+  return recordSync(db, code, async (source, runId, { finish, progress }) => {
+    const laws = (await db.query('SELECT name FROM land.area_law ORDER BY 1')).rows.map((r) => "'" + r.name.replaceAll("'", "''") + "'");
+    const where = "FeatClass = 'Designation' AND Mang_Name = 'USFS' AND State_Nm IN " + sqlList(await coveredStates(db)) +
+      ' AND (Loc_Ds IN (' + NEW_KINDS + ') OR Unit_Nm IN (' + laws.join(', ') + '))';
+    const expected = await arcgis.count(source.url, where);
+    await stopIfShrunk(db, code, expected);
+    await progress(0, expected);
+    let done = 0;
+    const { read, noShape } = await stageLayer(db, arcgis, {
+      table: 'stage_area', url: source.url, counted: expected, parts: [where], pageSize: 20, geometryPrecision: 7, fields: ['Unit_Nm'],
+      onRead: async (n) => { done += n; await progress(done, expected); onProgress(done, expected); },
+    });
+    await stopIfShapesLost(db, code, noShape);
+    const result = await inTransaction(db, async () => {
+      const names = async (sql) => (await db.query(sql)).rows.map((r) => r.name);
+      const absent = await names("SELECT title AS name FROM land.area_law l WHERE effect <> 'open' AND NOT EXISTS (SELECT 1 FROM stage_area s WHERE s.geom IS NOT NULL AND s.props->>'Unit_Nm' = l.name) ORDER BY 1");
+      const unread = await names("SELECT DISTINCT props->>'Unit_Nm' AS name FROM stage_area s WHERE NOT EXISTS (SELECT 1 FROM land.area_law l WHERE l.name = s.props->>'Unit_Nm') ORDER BY 1");
+      // An area in several pieces can lose one of them and keep its name.
+      const smaller = await names(`
+        SELECT was.name FROM (SELECT name, sum(ST_Area(geom::geography)) AS size FROM land.designation WHERE source_code = 'usfs_designated' GROUP BY 1) was
+          JOIN (SELECT l.title, sum(ST_Area(s.geom::geography)) AS size FROM stage_area s JOIN land.area_law l ON l.name = s.props->>'Unit_Nm' AND l.effect <> 'open' GROUP BY 1) now
+            ON now.title = was.name AND now.size < 0.99 * was.size ORDER BY 1`);
+      // A closure the source no longer holds would open land without anyone deciding so.
+      if (absent.length > 0) throw new Error('stopped: the source no longer has ' + some(absent) + '. Nothing was changed.');
+      await db.query('DELETE FROM land.designation WHERE source_code = $1', [code]);
+      await db.query(
+        `INSERT INTO land.designation (kind, name, agency, source_code, closes_land, law, plat_note, geom)
+         SELECT kind, title, 'USFS', $1, effect = 'closes', law, CASE WHEN effect = 'check' THEN note END, ST_Multi(piece)
+           FROM (SELECT l.*, ST_Subdivide(s.geom, ${MAX_CORNERS}) AS piece
+                   FROM stage_area s JOIN land.area_law l ON l.name = s.props->>'Unit_Nm' AND l.effect <> 'open' WHERE s.geom IS NOT NULL) AS cut
+          WHERE ST_Dimension(piece) = 2`,
+        [code]
+      );
+      const warnings = [];
+      if (noShape > 0) warnings.push(noShape + ' areas had no shape and were skipped.');
+      if (smaller.length > 0) warnings.push('Smaller than in the last sync, so some ground opened: ' + some(smaller) + '.');
+      if (unread.length > 0) warnings.push('New, and open until its law is read: ' + some(unread) + '.');
+      const merged = { read, noShape, warnings };
+      await finish(merged);
+      return merged;
+    });
+    await db.query('DROP TABLE stage_area').catch(() => {});
+    await db.query('VACUUM (ANALYZE) land.designation').catch(() => {});
+    return result;
+  });
+}
+
+module.exports = { syncSurface, syncDesignation, syncAreasByLaw, DESIGNATIONS };

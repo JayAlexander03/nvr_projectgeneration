@@ -81,7 +81,7 @@ const LAYERS = {
   designations: {
     minzoom: 5, detailFrom: 12,
     sql: (shape) => `SELECT ${shape('d.geom')} AS geom, d.kind, d.name, d.agency, d.closes_land
-                       FROM land.designation d, tile WHERE d.geom && tile.box`,
+                       FROM land.designation d, tile WHERE d.plat_note IS NULL AND d.geom && tile.box`,
   },
   // Only the cases that close land, or whose effect is not decided.
   withdrawals: {
@@ -103,7 +103,10 @@ const LAYERS = {
     minzoom: 5, detailFrom: 12,
     sql: (shape) => `SELECT ${shape('w.geom')} AS geom, w.case_number, w.plat_effect
                        FROM land.withdrawal w, tile
-                      WHERE w.is_current AND w.plat_note IS NOT NULL AND w.geom && tile.box`,
+                      WHERE w.is_current AND w.plat_note IS NOT NULL AND w.geom && tile.box
+                     UNION ALL
+                     SELECT ${shape('d.geom')}, d.name, 'closes'
+                       FROM land.designation d, tile WHERE d.plat_note IS NOT NULL AND d.geom && tile.box`,
   },
   townships: {
     minzoom: 8, detailFrom: 11,

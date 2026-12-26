@@ -70,7 +70,7 @@ test.beforeEach(async () => {
     ('BLM', 'W2', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), ${box(-117, 39, 0.01)}),
     ('BLM', 'W3', '231201', 'Status Record', NULL, now(), now(), ${box(-117, 39, 0.02)})`);
   await db.query('SELECT land.apply_withdrawal_rules()');
-  for (const source of ['blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_withdrawals', 'usfs_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'blm_sma', 'blm_plss', 'usgs_mrds']) {
+  for (const source of ['blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_withdrawals', 'usfs_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'usfs_designated', 'sattitla', 'blm_sma', 'blm_plss', 'usgs_mrds']) {
     await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
   }
   await claim('C1', box(-117, 39, 0.005));

@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connect } = require('../src/db');
 const { syncGrid } = require('../src/sync/grid');
-const { syncSurface, syncDesignation } = require('../src/sync/land-status');
+const { syncSurface, syncDesignation, syncAreasByLaw } = require('../src/sync/land-status');
 const { syncWithdrawals } = require('../src/sync/withdrawals');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
@@ -305,6 +305,38 @@ test('designations no longer listed are named in a warning', async () => {
   const r = await syncWild(wilderness(19));
   assert.deepEqual([r.status, r.closed], ['warning', 1]);
   assert.match(r.message, /No longer listed: W19\./);
+});
+
+test('forest areas: only what a law closes is closed, a doubt is marked, and a new area is reported', async () => {
+  await db.query('DELETE FROM land.area_law');
+  await db.query(`INSERT INTO land.area_law (name, title, kind, effect, law, note) VALUES
+    ('Shut''s National Monument', 'Shut', 'national_monument', 'closes', 'Law 1', NULL), ('Play National Recreation Area', 'Play', 'recreation_area', 'open', 'Law 2', NULL),
+    ('Maybe Game Refuge', 'Maybe', 'other', 'check', 'Law 3', 'A court may.')`);
+  const areas = (...names) => source({ '/0': names.map((Unit_Nm, i) => ({ Unit_Nm, geometry: box(-117 + i * 0.1, 39) })) });
+  const given = ["Shut's National Monument", 'Play National Recreation Area', 'Maybe Game Refuge'];
+  const from = areas(...given, 'Brand New National Monument');
+  const r = await syncAreasByLaw(db, from);
+  assert.match(from.asked[0], /'Shut''s National Monument'/, 'quotes in a name are doubled');
+  assert.deepEqual([r.status, /open until its law is read: Brand New National Monument\./.test(r.message)], ['warning', true]);
+  const stored = () => rows('SELECT name, closes_land AS c, law, plat_note AS p FROM land.designation ORDER BY name');
+  const expected = [{ name: 'Maybe', c: false, law: 'Law 3', p: 'A court may.' }, { name: 'Shut', c: true, law: 'Law 1', p: null }];
+  assert.deepEqual(await stored(), expected);
+  // Losing part of an area opens ground: stored as the source has it now, and reported.
+  const half = await syncAreasByLaw(db, source({ '/0': given.map((Unit_Nm, i) => ({ Unit_Nm, geometry: box(-117 + i * 0.1, 39, i === 0 ? 0.005 : 0.01, 0.01) })).concat({ Unit_Nm: 'Brand New National Monument', geometry: box(-116, 39) }) }));
+  assert.match(half.message, /some ground opened: Shut\./);
+  assert.deepEqual(await stored(), expected);
+  // A closed area that vanishes from the source is not opened without a decision.
+  await assert.rejects(syncAreasByLaw(db, areas(...given.slice(1), 'Brand New National Monument', 'Another National Monument')), /no longer has Shut\./);
+  assert.deepEqual(await stored(), expected);
+});
+
+test('a one-time copy of a single monument is named by the app, with its law', async () => {
+  const from = source({ '/11': [{ geometry: box(-117, 39) }] });
+  await syncDesignation('sattitla')(db, from);
+  const again = await syncDesignation('sattitla')(db, from);
+  assert.deepEqual([again.status, again.message], ['ok', null], 'the same monument is not reported as gone');
+  assert.deepEqual(await rows('SELECT name, kind, closes_land AS c, law FROM land.designation'),
+    [{ name: 'Sáttítla Highlands National Monument', kind: 'national_monument', c: true, law: 'Proclamation of January 2025 (90 FR 6727)' }]);
 });
 
 test('overlapping parts of one area do not leave a hole', async () => {
