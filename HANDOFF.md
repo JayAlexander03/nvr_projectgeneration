@@ -43,7 +43,6 @@ exploration and land status reports), vrify.com (prospectivity).
 | Phase 4, candidates | Built on 25 December 2026: 40-acre cells copied one township at a time, outlining in the Explorer, the Candidates page, export as KML, GeoJSON and Shapefile, a check of every candidate after each sync with an alert, and links from Falling open (migration 025, step `candidates`). The acceptance check passes. See section 10, Phase 4 |
 | Phase 5, more evidence | Built, loaded and reviewed on 25 December 2026: Forest Service withdrawals, mine records of ten more sources, mineral ownership, geochemistry (migrations 026 to 030). The Forest Service rules were answered on 26 December (migration 031); the sheet on mineral codes still waits for the geologist. See section 10, Phase 5 |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
-| Parallel claimant session | Its worktree `D:\Projects\nvr_projectgeneration-claimants` (branch `claimants`) and its database `nvr_claimants` still exist. See section 3 |
 
 ### Files
 
@@ -138,14 +137,7 @@ in name order on an empty database, and pass.
 - Docker names the volume `nvr_projectgeneration_nvr-pgdata`. Removing it
   (`docker compose down -v`) deletes the database; ask the owner first.
 
-- The parallel claimant session's database `nvr_claimants` (822 MB) is still in
-  the container. Ask the owner before dropping it.
-- That session's worktree, `D:\Projects\nvr_projectgeneration-claimants` on
-  branch `claimants`, is one commit ahead of `master`: `757a18f` adds
-  `docs/claimant-company-review.csv`, a list of the 275 largest claimants with a
-  proposed parent company, ticker and market capitalization, and empty columns
-  for the owner's answers. It was merged into `master` on 25 December 2026 and is the starting data for the company table
-  (Phase 2). The worktree and the branch can go once the owner agrees.
+- The folders, branches and databases of the two parallel sessions, `claimants` and `mrds`, were deleted on 26 December 2026 (owner: "Delete everything"). Commit `757a18f` with `docs/claimant-company-review.csv` had been merged first.
 - The weekly steps fall due one after another on the evening of 31 December
   2026 (20:33 to 22:50 on this PC). The app checks only when it starts and runs
   the steps due at that moment: from 22:50 on, that is all 19 weekly steps that
@@ -642,8 +634,6 @@ Agreed with the owner: the seven steps built in one go, a 5 km radius for minera
 
 **Explorer.** "Colour the grid by" shows either score, by township to zoom 10 and by section from 11. While it is on, claims are outlines and the surface managers are not drawn. Mineral records of the commodity picked appear from zoom 8. The section report gives both scores with what they are made of, and the ten nearest records.
 
-**Parallel branch `mrds`** (worktree `D:\Projects\nvr_projectgeneration-mrds`, database `nvr_mrds`): an earlier load of the same records, with the same totals (163,804). Its load is superseded by this one and must not be merged: its migration is also numbered 020. It also holds design mock-ups of the Candidates, Commodities and Falling open pages (`design/`), not used here.
-
 ### Not verified
 
 - `mrdata.usgs.gov` accepts a connection but sends nothing. No longer needed for MRDS (see above) or for USMIN, which is on ArcGIS Online.
@@ -816,7 +806,7 @@ The proposal, in steps, stopping after each for the owner to look:
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.
 - [ ] Owner decisions on defaults of Phase 5: Wyoming's trace code `T` (6 records, not counted) and rare earths in phosphate rock (30 records, counted).
 - [x] The folder `legacy/v0.2` stays deleted (owner, 26 December 2026); git history still has it.
-- [ ] Owner decision, not asked yet: may probably-private land in California, now stored as undetermined, be picked as a candidate?
+- [x] Probably-private land in California, stored as undetermined, stays excluded: it cannot be picked as a candidate (owner, 26 December 2026).
 - [x] Database up on the owner's PC with PostGIS; migrations applied (section 3).
 - [x] `git init`, first commit and push to GitHub.
 - [x] Draft `land.withdrawal_rule` from the product codes in the withdrawals layer.
@@ -837,10 +827,11 @@ The proposal, in steps, stopping after each for the owner to look:
 - [ ] Doubtful placements that remain: two claims whose description and listing name townships over 100 km apart (CA106788658, NV106861013; the description wins by rule); the 142 claims placed by a listing point; the 96 claims on undivided blocks, unplaced (an owner decision if they should be shown, marked as a block).
 - [ ] The 6,914 claims that cannot be placed, 4,828 of them in Wyoming: nothing in BLM's layer or the listings says where they are. BLM's Serial Number Index report (the manual import planned for Phase 2) may. California and Colorado also place poorly, partly on ground with no loaded sections.
 - [x] BLM's 232107 wilderness outlines checked against the wilderness areas (section 10, "Open items worked through").
-- [ ] Owner decision: should BLM's coarse wilderness outlines stop closing land outside the wilderness itself?
+- [x] BLM's coarse wilderness outlines keep closing the land outside the wilderness itself (owner, 26 December 2026).
+- [x] The state mine lists, which are not in `docs/Services.docx`, stay (owner, 26 December 2026). The owner also asked for further state survey data.
+- [ ] Ten further sources are worth adding, tested and measured in [docs/state-sources-survey.md](docs/state-sources-survey.md), which also says how often each state list changes. The owner chooses which to build.
 - [x] MRDS (Phase 3): loaded from the ArcGIS service, after migration 022.
-- [x] Commit `757a18f` from branch `claimants` is merged (25 December 2026). Still to do with the owner's agreement: remove that worktree and branch and drop the database `nvr_claimants` (section 3).
-- [ ] With the owner's agreement: remove the worktree, branch and database of `mrds`, after deciding whether to keep its design mock-ups (section 10, Phase 3).
+- [x] The side sessions `claimants` and `mrds`: folders, branches and databases deleted (owner, 26 December 2026).
 - [x] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) had only the last quarter in `claims.claim_section.quarters`: corrected (section 10, "Open items worked through").
 - [x] "Not verified" checked again on 26 December 2026: `mrdata.usgs.gov`, `apps.fs.usda.gov` and `data.fs.usda.gov` still do not answer from this PC. Nothing depends on them. How often the claimant services are refreshed and how they mask names is known only to their publishers.
 - [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.
