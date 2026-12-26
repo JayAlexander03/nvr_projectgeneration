@@ -899,7 +899,7 @@ Built on the owner's word ("Build the other six sources, shown beside the scores
 - [x] "Not verified" checked again on 26 December 2026: `mrdata.usgs.gov`, `apps.fs.usda.gov` and `data.fs.usda.gov` still do not answer from this PC. Nothing depends on them. How often the claimant services are refreshed and how they mask names is known only to their publishers.
 - [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.
 - [x] The company list was corrected from public sources (owner, 26 December 2026; section 10, "Companies corrected"). The owner can still change any of it on the Companies page.
-- [ ] Register the Windows task that syncs when the app is closed: `npm run sync:schedule`. Written, waiting for the owner's yes.
+- [x] The Windows task that syncs when the app is closed is registered (owner, 26 December 2026): daily at 13:30, run once by hand and fine. It has not yet done a full weekly sync by itself; the first is due 31 December.
 - [ ] AZGS mine files (AzMILS): their server answered 503 on 26 December 2026. A sample shows they mostly repeat MRDS; try again some day.
 - [ ] One sample export of BLM's Serial Number Index report from the owner, so its import can be designed.
 - [x] Daily database backup to the USB disk D: since 25 December 2026: Windows task "NV Resources database backup", 12:30 (docs/setup.md). The first real backup was restored in full and compared with the database, table by table. Both disks are at the same place: a copy elsewhere was offered and declined for now (owner, 25 December 2026).
