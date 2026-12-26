@@ -799,8 +799,7 @@ The proposal, in steps, stopping after each for the owner to look:
 - [x] Step 1 of the vision, Ground to stake (section 10, last part).
 - [x] Step 2 of the vision, 40-acre cells when zooming in (section 10, last part).
 - [ ] The geologist's check of how each mineral is held and which carry a warning (`app.mineral`, step 3 of the vision).
-- [ ] Daily prices, for when the monthly ones are not enough: built, not yet run against the bank; the owner opens the account and puts the token in `.env` ([docs/setup.md](docs/setup.md), Daily metal prices). Then check the first sync and the four prices against the bank's own page.
-- [ ] Offered to the owner: daily copper, gold, silver and zinc from the Central Bank of Peru, without an account; and monthly import values of fluorspar from the US Census. See [docs/price-sources.md](docs/price-sources.md).
+- [x] Prices closer to the day: monthly is enough (owner, 26 December 2026). Do not offer daily ones again. The daily step for the Central Bank of Chile stays built and off: it starts when the owner puts a token in `.env` ([docs/setup.md](docs/setup.md)), and its first sync must then be checked against the bank's own page. The sources of Peru and the US Census in [docs/price-sources.md](docs/price-sources.md) are not built.
 - [x] Step 5 of the vision, pieces 1 to 3 (section 10, last part). Pieces 4 (rock types) and 5 (satellite trial) of [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md) wait.
 - [ ] Wyoming's list of mines was not read again with the wider rules: the whole Wyoming survey was offline on 26 December 2026. Its 55 earlier records stay; the next sync tries again and should bring about 2,800, nearly half of them sand and gravel.
 - [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.
