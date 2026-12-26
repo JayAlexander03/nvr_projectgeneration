@@ -791,11 +791,20 @@ The proposal, in steps, stopping after each for the owner to look:
 - *Known deposits.* USGS Critical Mineral Deposits, version 3.0: 889 in or near the states, 609 with a documented resource. It adds colour to 934 sections for copper, 1,162 silver, 172 rare earths, 131 fluorite. Gold is not on the list. One point per deposit; a resource can be of any of the minerals named.
 - *Sample figures.* For 27 more minerals, sediment and soil only, ranks only. Each passed a test against known mines, in all states together and within them; the result is shown beside the figure (`TESTED` in `src/sync/geochem.js`). Vanadium, titanium, zirconium, platinum and potash failed and say so. Ten more have too few known mines to test. It is a figure of the township, never of a section.
 
+### Open items worked through, 26 December 2026
+
+- **Claims coloured by claimant.** "Coloured by" under Open claims on the Explorer: kind of claim (as before) or claimant, in the five groups of the Activity page. Placers keep a white edge. A change of a company's tier redraws the map.
+- **Withdrawals that leave land open**, a layer that is off at first: those in force only. The 39,070 old Status Records cover most of the West and are counted in the report instead.
+- **Withdrawals without a shape.** 84 of the 105 have a land description, but it often names one section for a case of thousands of acres (WAOR105941022: section 13, 16,682 acres), and only 4 of the 84 name a section in the grid. So none is drawn or counted. The report names them in the townships they mention (72 cases), and warns at the top when one names the very section. The rest stay a number under the map's layers: 21 have no description, 12 name a township the grid does not hold. A case of type wilderness is usually counted already, as a designation.
+- **Land descriptions.** `quartersOf` reads lists in words, `¼` and `½`, spaces inside `NE 1/4` and compass words. It changes 103 of 1.3 million listings, each looked at. Half of a lot gives no quarter any more, since the lot's place is not known. Availability counts the whole section, so no score depends on it. The stored listings follow with the next weekly sync.
+- **BLM's wilderness cases (232107)** in force cover 10.93 million acres; 1.95 million of them lie outside every wilderness, monument and other closed area, 1.78 million on Forest Service land. BLM draws them by whole sections, so they reach past the true boundary. They close that ground all the same. At most 421 sections with good evidence of gold, 394 of silver and 362 of copper are under half open partly for this reason. The largest, Lake Tahoe Basin (CACA106281351, 106,231 acres outside), is no wilderness, so its code may be wrong but its closure may be real.
+- **The owner's list of services** ([docs/Services.docx](docs/Services.docx)) compared with the app's sources: BLM's layers, MRDS, USMIN and the samples come from it. Added since: claim listings per state (claimant names), mines per state (after 2011) and mineral ownership per state. Not used yet: geologic maps, faults, gravity, magnetics, radiometrics, acquisitions, sales, leases and rights-of-way.
+
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
 - [x] The geologist answered the 7 questions on the Forest Service withdrawal rules: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
-- [ ] Ask a BLM state office in writing whether rare earths count as metalliferous on ground closed except to metals. The app counts such ground as open, with a warning.
+- [ ] Ask a BLM state office in writing whether rare earths count as metalliferous on ground closed except to metals. The app counts such ground as open, with a warning. A draft for the owner to send is in [docs/letter-blm-metalliferous.md](docs/letter-blm-metalliferous.md).
 - [x] Step 1 of the vision, Ground to stake (section 10, last part).
 - [x] Step 2 of the vision, 40-acre cells when zooming in (section 10, last part).
 - [ ] The geologist's check of how each mineral is held and which carry a warning (`app.mineral`, step 3 of the vision).
@@ -818,21 +827,22 @@ The proposal, in steps, stopping after each for the owner to look:
 - [x] `docs/known-districts.csv`: the owner confirmed on 25 December 2026 that the data is correct.
 - [ ] Defaults of Phase 3 to confirm or change: the number of records for a full score, 100 weighted claims for full staking, thorium left out of rare earths, and section scores kept without history.
 - [x] Availability (Phase 3): kept apart from prospectivity in `app.cell_land` (migration 023); placed claims count by their whole section.
-- [ ] Explorer, later: colour claims by claimant tier (Phase 2); an optional layer for the withdrawals that do not close land.
+- [x] Explorer: claims coloured by claimant, and an optional layer for the withdrawals in force that do not close land (section 10, "Open items worked through").
 - [ ] Alerts are built (section 10). The thresholds are settings the owner may change: 20 claims make a burst (`alert_burst_claims`), within 14 days (`alert_burst_days`); one newly closed claim on likely open ground makes an alert (`alert_open_min_claims`). After a few weekly runs, say whether the list is too long or too short.
-- [ ] Withdrawal cases that close land but have no shape (105): place them from their land description, or show them as a count.
+- [x] Withdrawal cases that close land but have no shape (105 on 25 December 2026): not placed, but named in the report of the townships they mention (section 10, "Open items worked through").
 - [x] Areas of Critical Environmental Concern: the owner confirmed on 24 December 2026 that all stay excluded. Excluding all is the cautious default; many remain legally open, and 5,749 claims have been made in them since 2024.
 - [ ] Wilderness Study Areas are open by the owner's decision although their surface limits are stricter than most ACECs. Flagged to the owner; no change requested.
 - [x] Migration 003: `usgs_mrds` points at the ArcGIS Online service; the four `usfs_*` sources are retired. Migration 005 brought `usfs_wilderness` back, so three stay retired.
 - [x] Claims without a shape: 7,533 are placed on PLSS sections, and the rest are counted per state on the Data health page (section 10, Claims placed on the grid). The placing rule was measured against claims with a shape and corrected on 25 December 2026.
 - [ ] Doubtful placements that remain: two claims whose description and listing name townships over 100 km apart (CA106788658, NV106861013; the description wins by rule); the 142 claims placed by a listing point; the 96 claims on undivided blocks, unplaced (an owner decision if they should be shown, marked as a block).
 - [ ] The 6,914 claims that cannot be placed, 4,828 of them in Wyoming: nothing in BLM's layer or the listings says where they are. BLM's Serial Number Index report (the manual import planned for Phase 2) may. California and Colorado also place poorly, partly on ground with no loaded sections.
-- [ ] Cross-check BLM's 232107 wilderness outlines against the Forest Service wilderness areas. Both are now in the local database, so this is a local query.
+- [x] BLM's 232107 wilderness outlines checked against the wilderness areas (section 10, "Open items worked through").
+- [ ] Owner decision: should BLM's coarse wilderness outlines stop closing land outside the wilderness itself?
 - [x] MRDS (Phase 3): loaded from the ArcGIS service, after migration 022.
 - [x] Commit `757a18f` from branch `claimants` is merged (25 December 2026). Still to do with the owner's agreement: remove that worktree and branch and drop the database `nvr_claimants` (section 3).
 - [ ] With the owner's agreement: remove the worktree, branch and database of `mrds`, after deciding whether to keep its design mock-ups (section 10, Phase 3).
-- [ ] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) have only the last quarter in `claims.claim_section.quarters`: CA105277546, CA106753869, OR105259217, OR105283663, OR106352048, OR106358923. Five of them have a shape, so only a placement of the sixth could be affected; not checked.
-- [ ] Re-check the rest of "Not verified".
+- [x] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) had only the last quarter in `claims.claim_section.quarters`: corrected (section 10, "Open items worked through").
+- [x] "Not verified" checked again on 26 December 2026: `mrdata.usgs.gov`, `apps.fs.usda.gov` and `data.fs.usda.gov` still do not answer from this PC. Nothing depends on them. How often the claimant services are refreshed and how they mask names is known only to their publishers.
 - [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.
 - [ ] The owner's corrections to the provisional companies (section 10, Phase 2), once the Companies page exists.
 - [ ] One sample export of BLM's Serial Number Index report from the owner, so its import can be designed.

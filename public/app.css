@@ -105,9 +105,18 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .layer input { width: 18px; height: 18px; accent-color: var(--contour); margin: 0; flex: none; }
 .key { list-style: none; margin: 0 0 8px 26px; padding: 0; font-size: 13.5px; color: var(--muted); }
 .key li { display: flex; gap: 8px; align-items: baseline; margin: 3px 0; }
+.key li[hidden] { display: none; }
+.key li select { width: auto; margin: 0; padding: 2px 4px; font-size: 13px; }
+.key li label { margin: 0; font-size: inherit; font-weight: normal; }
 .swatch, .ramp { flex: none; width: 18px; height: 12px; border: 1px solid rgb(0 0 0 / .25); position: relative; top: 1px; }
 .swatch.claim { background: rgb(11 79 158 / .35); border-color: #0b4f9e; }
 .swatch.claim-placer { background: rgb(154 106 0 / .35); border-color: #9a6a00; }
+.swatch.tier-large { background: rgb(11 79 158 / .75); border-color: #0b4f9e; }
+.swatch.tier-tracked { background: rgb(31 159 208 / .75); border-color: #1f9fd0; }
+.swatch.tier-untracked { background: rgb(176 122 0 / .75); border-color: #b07a00; }
+.swatch.tier-private { background: rgb(140 47 95 / .75); border-color: #8c2f5f; }
+.swatch.tier-none { background: rgb(95 99 104 / .75); border-color: #5f6368; }
+.swatch.open-withdrawal { background: #efeae0; border: 2px dotted #1e6b33; }
 .swatch.claim-site { background: rgb(95 99 104 / .35); border-color: #5f6368; }
 .claim-kind { white-space: nowrap; border-left: 4px solid #5f6368; padding-left: 6px; }
 .claim-kind.lode { border-color: #0b4f9e; }

@@ -63,14 +63,14 @@ const LAYERS = {
   },
   claims: {
     minzoom: 10, detailFrom: 10,
-    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.serial_number, c.claim_name, c.claim_type
-                       FROM claims.claim c, tile WHERE c.is_open AND c.geom && tile.box`,
+    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.serial_number, c.claim_name, c.claim_type, coalesce(o.tier, 'none') AS tier
+                       FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number), tile WHERE c.is_open AND c.geom && tile.box`,
   },
   // Claims without a shape of their own, on the section their description names.
   'placed-claims': {
     minzoom: 10, detailFrom: 10,
-    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.serial_number, p.section_id, p.basis, c.claim_name, c.claim_type
-                       FROM claims.claim_placement p JOIN claims.claim c USING (serial_number), tile
+    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.serial_number, p.section_id, p.basis, c.claim_name, c.claim_type, coalesce(o.tier, 'none') AS tier
+                       FROM claims.claim_placement p JOIN claims.claim c USING (serial_number) LEFT JOIN claims.claim_owner o USING (serial_number), tile
                       WHERE c.is_open AND p.geom && tile.box`,
   },
   surface: {
@@ -90,6 +90,13 @@ const LAYERS = {
                             coalesce(w.effect::text, 'undecided') AS effect
                        FROM land.withdrawal w, tile
                       WHERE w.is_current AND w.effect IS DISTINCT FROM 'open' AND w.geom && tile.box`,
+  },
+  // In force and leaving the land open. The historic Status Records cover most of the West: the report counts them.
+  'open-withdrawals': {
+    minzoom: 7, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('w.geom')} AS geom, w.case_number, w.case_name
+                       FROM land.withdrawal w, tile
+                      WHERE w.is_current AND w.effect = 'open' AND w.disposition IS DISTINCT FROM 'Status Record' AND w.geom && tile.box`,
   },
   townships: {
     minzoom: 8, detailFrom: 11,

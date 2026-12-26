@@ -304,7 +304,23 @@ test('quarter sections are worked out from the subdivision', () => {
   assert.deepEqual(quartersOf('SW,SE'), ['SW', 'SE']);
   assert.deepEqual(quartersOf('Remainder Aliquot Part NWSW'), ['SW']);
   assert.deepEqual(quartersOf('N2'), ['NE', 'NW']);
-  for (const none of ['Government Lot 1', 'Unsurveyed Protracted null', '4', '', null, 'Remainder Aliquot Part ,,,,,']) {
+  // Two pieces or more, in words or set apart by gaps.
+  assert.deepEqual(quartersOf('Por SE1/4 of NW1/4  and Por NE1/4 of SW1/4'), ['NW', 'SW']);
+  assert.deepEqual(quartersOf('SE1/4 of the NE1/4 of the SW1/4 and the SW1/4 of the NW1/4 of the SE1/4'), ['SW', 'SE']);
+  assert.deepEqual(quartersOf('The claim comprises the S1/2 of the SE1/4 of the NE1/4 and the N1/2 of the NE1/4 of the SE ¼ of Section 35 Township 13 South'), ['NE', 'SE']);
+  assert.deepEqual(quartersOf('W2 SE4 SE4 SW4   NE4 SE4 SE4 SW4     S2 NW4 NW4 SE4'), ['SW', 'SE']);
+  assert.deepEqual(quartersOf('NWSW1/4 and the SWNW1/4'), ['NW', 'SW']);
+  // One piece, however it is spaced.
+  assert.deepEqual(quartersOf('E1/2  NWSW'), ['SW']);
+  assert.deepEqual(quartersOf('E 1/2 NE 1/4 SE 1/4 Section 14 T03N R20W'), ['SE']);
+  assert.deepEqual(quartersOf('East Half of  the SWNW'), ['NW']);
+  assert.deepEqual(quartersOf('East ½ of lot 14 of the SW ¼ of the NE ¼'), ['NE']);
+  assert.deepEqual(quartersOf('NE¼'), ['NE']);
+  assert.deepEqual(quartersOf('S 1/2, NW 1/4, SE 1/4, Section 32, Township 16S, 9W New Mexico PM. 20.66 Acres'), ['SE']);
+  assert.deepEqual(quartersOf('E1/2NE1/4NE1/4 or E1/2 LOT 1'), ['NE']);
+  assert.deepEqual(quartersOf('The (SE ¼ NW ¼ SE ¼) and the (NE ¼ SW ¼ SE ¼), of Section 12'), ['SE']);
+  assert.deepEqual(quartersOf('in the south half of Section 5 in the southeast quarter'), ['SE']);
+  for (const none of ['N 1/2 of L-11', 'E 1/2 of GOVERNMENT LOT 9', 'Government Lot 1', 'Unsurveyed Protracted null', '4', '', null, 'Remainder Aliquot Part ,,,,,']) {
     assert.deepEqual(quartersOf(none), [], String(none));
   }
 });

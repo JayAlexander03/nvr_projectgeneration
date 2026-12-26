@@ -97,9 +97,17 @@
 
       <label class="layer"><input type="checkbox" data-group="claims" checked> Open claims</label>
       <ul class="key" data-for="claims">
-        <li><span class="swatch claim"></span>Lode claim, as BLM maps it</li>
-        <li><span class="swatch claim-placer"></span>Placer claim</li>
-        <li><span class="swatch claim-site"></span>Mill or tunnel site</li>
+        <li><label for="claim-colour">Coloured by</label>
+          <select id="claim-colour"><option value="kind">Kind of claim</option><option value="tier">Claimant</option></select></li>
+        <li class="by-kind"><span class="swatch claim"></span>Lode claim, as BLM maps it</li>
+        <li class="by-kind"><span class="swatch claim-placer"></span>Placer claim</li>
+        <li class="by-kind"><span class="swatch claim-site"></span>Mill or tunnel site</li>
+        <li class="by-tier" hidden><span class="swatch tier-large"></span>Large tracked company</li>
+        <li class="by-tier" hidden><span class="swatch tier-tracked"></span>Tracked company</li>
+        <li class="by-tier" hidden><span class="swatch tier-untracked"></span>Untracked</li>
+        <li class="by-tier" hidden><span class="swatch tier-private"></span>Private Individuals</li>
+        <li class="by-tier" hidden><span class="swatch tier-none"></span>No holder known yet</li>
+        <li class="by-tier" hidden>Placer claims keep a white edge.</li>
         <li id="density-key"><span class="ramp"></span>Zoomed out: claims per township, 1 to 500 and more</li>
       </ul>
 
@@ -157,6 +165,12 @@
       <ul class="key" data-for="withdrawals">
         <li><span class="swatch withdrawn"></span>Closed to claims</li>
         <li><span class="swatch metals"></span><span id="metals-key">Closed except to metals</span></li>
+      </ul>
+
+      <label class="layer"><input type="checkbox" data-group="open-withdrawals"> Withdrawals that leave land open</label>
+      <ul class="key" data-for="open-withdrawals">
+        <li><span class="swatch open-withdrawal"></span>In force, but open to claims. From zoom 7</li>
+        <li>Old Status Records are left out: click the map to see them counted.</li>
       </ul>
 
       <label class="layer"><input type="checkbox" data-group="grid" checked> Townships and sections</label>

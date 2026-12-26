@@ -114,17 +114,45 @@ function quartersOfAliquot(token) {
 // The quarter sections a subdivision names: 'NW' -> NW, 'SWNE' (the south-west
 // quarter of the north-east quarter) -> NE, 'NW,SW' and 'SE SW' -> two quarters,
 // 'Government Lot 3' -> none. Parts with sizes separated by spaces are one
-// description, not a list: 'S2 NW4 NE4' -> NE.
+// description, not a list: 'S2 NW4 NE4' -> NE. A list in words is read too:
+// 'SE1/4 of NW1/4 and the NE 1/4 of SW 1/4' -> NW and SW.
 function quartersOf(subdivision) {
   const found = new Set();
-  for (const item of String(subdivision ?? '').toUpperCase().split(',')) {
+  for (const item of plainAliquots(subdivision).split(/[,;&]|\b(?:AND|OR)\b/).flatMap(listedByGaps)) {
     const tokens = item.split(/\s+/).filter((token) => quartersOfAliquot(token) !== null);
+    if (tokens.length === 0) continue;
+    // 'N1/2 of Lot 9' halves the lot, whose place in the section is not known.
+    if (isHalf(tokens.at(-1)) && /\bL(?:OTS?)?[\s-]*\d/.test(item)) continue;
     const isOneDescription = tokens.some((token) => /\d/.test(token));
     for (const token of isOneDescription ? tokens.slice(-1) : tokens) {
       quartersOfAliquot(token).forEach((q) => found.add(q));
     }
   }
   return QUARTERS.filter((q) => found.has(q));
+}
+
+// 'the East ½ of the NE 1/4' -> 'THE E1/2 NE1/4'.
+const plainAliquots = (text) => String(text ?? '').toUpperCase()
+  .replace(/¼/g, '1/4').replace(/½/g, '1/2')
+  .replace(/\b([NS])(?:ORTH|OUTH)([EW])(?:AST|EST)\s+QUARTER\b/g, (_, ns, ew) => ns + ew + '1/4')
+  .replace(/\b([NSEW])(?:ORTH|OUTH|AST|EST)\s+(?:HALF|1\/2)(?!\d)/g, '$11/2')
+  .replace(/\b([NS][EW]|[NSEW])\s+(1\/[24])(?!\d)/g, '$1$2')
+  .replace(/\s+OF\s+(?:THE\s+)?/g, ' ')
+  .replace(/[()]|\.(?=[\s,]|$)/g, '')
+  // 'S 1/2, NW 1/4, SE 1/4' is one piece: a claim is never half a section.
+  .replace(/\b[NSEW]1\/2(?:,\s*[NS][EW]1\/4)+/g, (one) => one.replace(/,/g, ' '));
+
+const partsOf = (text) => text.split(/\s+/).filter((t) => quartersOfAliquot(t) !== null).flatMap((t) => t.match(ALIQUOT_PART));
+const isHalf = (token) => !/^[NS][EW]/.test(token.match(ALIQUOT_PART).pop());
+
+// Pieces set apart only by wider gaps: 'NE4 SE4 SW4   W2 NE4 NW4 SE4'. Only where each
+// piece is a whole description, so 'E1/2  NWSW' stays one.
+function listedByGaps(item) {
+  const pieces = item.trim().split(/\s{2,}/);
+  return pieces.length > 1 && pieces.every((piece) => {
+    const parts = partsOf(piece);
+    return parts.length > 1 && !isHalf(parts.at(-1));
+  }) ? pieces : [item];
 }
 
 // [longitude, latitude] of a listing point, or two nulls when it has none.

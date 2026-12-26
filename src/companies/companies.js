@@ -291,10 +291,9 @@ function createCompanies(pool) {
             WHERE h.claimant_id = ANY ($1) AND ${CURRENT} AND c.is_open AND ${ENTERED} >= ${TODAY} - $2::int LIMIT 1`,
           [claimantIds, Number(await getSetting(db, 'activity_window_days'))]
         );
-        if (weighs.rowCount > 0) {
-          await rebuildStakingPart(db);
-          await markChanged(db);
-        }
+        if (weighs.rowCount > 0) await rebuildStakingPart(db);
+        // The map can colour every claim by tier, old ones too, so its tiles are drawn anew.
+        await markChanged(db);
       }
       await db.query('COMMIT');
       edits += 1;

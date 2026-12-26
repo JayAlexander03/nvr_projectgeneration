@@ -79,6 +79,9 @@ const COLOR = {
 };
 // Lode claims cover minerals in solid rock, placer claims those in loose ground; mill and tunnel sites hold no minerals.
 const CLAIM_COLOR = ['match', ['get', 'claim_type'], 'placer', COLOR.placer, ['mill site', 'tunnel site'], COLOR.site, COLOR.claim];
+// Or by who holds them, as on the Activity page.
+const TIER_COLOR = ['match', ['get', 'tier'], 'large', '#0b4f9e', 'tracked', '#1f9fd0', 'untracked', '#b07a00', 'private', '#8c2f5f', '#5f6368'];
+const claimColour = () => (state.claimColour === 'tier' ? TIER_COLOR : CLAIM_COLOR);
 const DENSITY = ['step', ['get', 'open_claims'], '#c6dbef', 10, '#6baed6', 50, '#3182bd', 200, '#08519c', 500, '#08306b'];
 
 // The scores: where each step starts, its colour, and what the key says.
@@ -99,12 +102,13 @@ const scoredFor = (colour) => (colour === 'ground' ? setup.scored.prospectivity 
 // Each tick box shows or hides these map layers.
 const GROUPS = {
   claims: ['density-fill', 'claims-fill', 'claims-casing', 'claims-line'],
-  placed: ['placed-fill', 'placed-line'],
+  placed: ['placed-fill', 'placed-casing', 'placed-line'],
   surface: ['surface-fill'],
   // Surface and designations are stored cut into pieces, so they are drawn
   // without outlines: an outline would show every cut.
   designations: ['designations-fill', 'wsa-fill'],
   withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
+  'open-withdrawals': ['open-withdrawals-line'],
   minerals: ['minerals-uncounted', 'minerals', 'minerals-placer'],
   deposits: ['deposits'],
   samples: ['samples'],
@@ -125,10 +129,10 @@ const firstColour = (() => {
     return kept === '' || Object.hasOwn(SCORES, kept ?? '-') ? kept : 'ground';
   } catch { return 'ground'; }
 })();
-const state = { layers: { ...saved.layers }, commodity: saved.commodity || null, colour: firstColour };
+const state = { layers: { ...saved.layers }, commodity: saved.commodity || null, colour: firstColour, claimColour: saved.claimColour === 'tier' ? 'tier' : 'kind' };
 const remember = () => {
   try {
-    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, commodity: state.commodity }));
+    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, commodity: state.commodity, claimColour: state.claimColour }));
     sessionStorage.setItem('nvr.explorer.colour', state.colour);
   } catch { /* private window */ }
 };
@@ -178,6 +182,7 @@ function buildStyle() {
       paint: { 'fill-color': COLOR.closed, 'fill-opacity': 0.3, 'fill-antialias': false } },
     { id: 'wsa-fill', type: 'fill', ...from('designations'), filter: ['!', closing],
       paint: { 'fill-color': COLOR.wsa, 'fill-opacity': 0.28, 'fill-antialias': false } },
+    { id: 'open-withdrawals-line', type: 'line', ...from('open-withdrawals'), paint: { 'line-color': '#1e6b33', 'line-width': 1.8, 'line-dasharray': [1, 1.5] } },
     { id: 'withdrawals-fill', type: 'fill', ...from('withdrawals'), paint: { 'fill-color': COLOR.withdrawn, 'fill-opacity': 0.3 } },
     { id: 'withdrawals-line', type: 'line', ...from('withdrawals'), filter: ['==', ['get', 'effect'], 'closes'],
       paint: { 'line-color': COLOR.withdrawn, 'line-width': 1.2 } },
@@ -213,6 +218,7 @@ function buildStyle() {
     { id: 'claims-line', type: 'line', ...from('claims'), minzoom: 10,
       paint: { 'line-color': CLAIM_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 1.4] } },
     { id: 'placed-fill', type: 'fill', ...from('placed-claims'), minzoom: 10, paint: { 'fill-color': CLAIM_COLOR, 'fill-opacity': 0.1 } },
+    { id: 'placed-casing', type: 'line', ...from('placed-claims'), minzoom: 10, filter: ['==', ['get', 'claim_type'], 'placer'], paint: { 'line-color': '#ffffff', 'line-width': 4 } },
     { id: 'placed-line', type: 'line', ...from('placed-claims'), minzoom: 10,
       paint: { 'line-color': CLAIM_COLOR, 'line-width': 1.4, 'line-dasharray': [2, 2] } },
 
@@ -276,7 +282,7 @@ function addLabels() {
   }
 }
 
-const OFF_AT_FIRST = ['samples', 'estate'];
+const OFF_AT_FIRST = ['samples', 'estate', 'open-withdrawals'];
 const isOn = (group) => state.layers[group] ?? !OFF_AT_FIRST.includes(group);
 // Fills that would hide or be mistaken for the colours of the scores.
 const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill', 'estate-fill'];
@@ -400,6 +406,15 @@ function applyScores() {
   if (steps && outlining()) $('score-note').textContent = 'The grid is not coloured while a candidate is outlined.';
   for (const group of ['claims', 'placed', 'surface', 'estate', 'designations', 'withdrawals', 'staked']) applyVisibility(group);
   groundCells?.refresh();
+}
+
+function applyClaimColour() {
+  const colour = claimColour();
+  for (const id of ['claims-fill', 'placed-fill']) map.setPaintProperty(id, 'fill-color', colour);
+  for (const id of ['claims-line', 'placed-line']) map.setPaintProperty(id, 'line-color', colour);
+  $('claim-colour').value = state.claimColour;
+  for (const li of document.querySelectorAll('.by-kind')) li.hidden = state.claimColour !== 'kind';
+  for (const li of document.querySelectorAll('.by-tier')) li.hidden = state.claimColour !== 'tier';
 }
 
 // "Closed except to metals" closes ground for some commodities only.
@@ -710,6 +725,10 @@ function drawReport(place) {
   lines.push(closing.length === 0
     ? el('li', {}, 'No mapped withdrawal closes ' + scope + ' to ' + c.name.toLowerCase() + '.')
     : el('li', { className: 'bad' }, plural(closing.length, 'withdrawal closes', 'withdrawals close') + ' land here to ' + c.name.toLowerCase() + '.'));
+  // A closure BLM records for this very section, though not where in it.
+  const unmapped = !section ? [] : place.shapelessWithdrawals.filter((w) => closesFor(w) && w.sections.some((n) => Number(n) === Number(section.label)));
+  if (unmapped.length > 0) lines.push(el('li', { className: 'bad' }, plural(unmapped.length, 'withdrawal without an outline names', 'withdrawals without an outline name') + ' this section and ' +
+    (unmapped.length === 1 ? 'closes' : 'close') + ' land to ' + c.name.toLowerCase() + ', not counted in the figures: ' + unmapped.map((w) => w.case_name || w.case_number).join(', ') + '. See below.'));
   if (place.withdrawals.some(inDoubt)) lines.push(el('li', { className: 'bad' }, 'Land here is closed except to metals, and counted as open to ' + c.name.toLowerCase() + '. ' + c.metals_doubt));
   const ground = place.estate.under;
   if (ground && ground.split >= 1) lines.push(el('li', {}, Math.round(ground.split) + '% is private land over federal minerals: possible under special rules, not counted as likely open.'));
@@ -743,6 +762,18 @@ function drawReport(place) {
           el('span', { className: 'note' }, basisText(w)),
           w.reviewed ? null : tag('draft rule', 'The rule behind this has not been reviewed by the geologist yet.')),
         num(section ? share(w.share) : ''))))));
+  }
+  if (place.shapelessWithdrawals.length > 0) {
+    const some = place.shapelessWithdrawals;
+    body.push(block('Withdrawals without an outline',
+      el('p', { className: 'note' }, 'BLM names this township for ' + (some.length === 1 ? 'this case' : 'these cases') + ' but publishes no outline, so ' + (some.length === 1 ? 'it is' : 'they are') +
+        ' not counted from here.' + (some.some((w) => /wilderness/i.test(w.type_name || '')) ? ' A wilderness is usually counted already, as a designation.' : '') + ' Check the Master Title Plat.'),
+      table(['Case', 'Type and status', 'Effect'], some.map((w) => row(
+        el('td', {}, w.case_name || '(no name)', el('br'), el('span', { className: 'note' }, w.case_number), el('br'),
+          el('span', { className: 'note' }, (w.sections.length > 1 ? 'Sections ' : 'Section ') + w.sections.map((n) => n.replace(/^0+(?=.)/, '')).join(', ') + ' named' +
+            (w.acres >= 1 ? '; ' + count(Math.round(w.acres)) + ' acres in all' : ''))),
+        el('td', {}, w.type_name || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
+        el('td', { className: closesFor(w) || inDoubt(w) ? 'bad' : null }, effectText(w)))))));
   }
   const open = place.openWithdrawals;
   if (open.count > 0) {
@@ -997,6 +1028,7 @@ async function start() {
     addLabels();
     for (const group of Object.keys(GROUPS)) applyVisibility(group);
     applyCommodity();
+    applyClaimColour();
     drawZoomNote();
     drawCandidates();
     groundCells = createGroundCells({
@@ -1052,6 +1084,11 @@ async function start() {
     state.commodity = event.target.value;
     remember();
     applyCommodity();
+  });
+  $('claim-colour').addEventListener('change', (event) => {
+    state.claimColour = event.target.value;
+    remember();
+    applyClaimColour();
   });
   $('colour').addEventListener('change', (event) => {
     state.colour = event.target.value;

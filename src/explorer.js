@@ -190,6 +190,22 @@ async function readGeochem(db, section, km) {
   return { figures, samples, minSites: Number(await getSetting(db, 'geochem_min_sites')) };
 }
 
+// Withdrawals that close land and have no shape, by the township their land description names. BLM often
+// names one section for a case of thousands of acres, so they can be neither drawn nor counted.
+async function shapelessWithdrawals(db, plssId) {
+  const { rows } = await db.query(
+    `SELECT w.case_number, w.case_name, coalesce(w.effect::text, 'undecided') AS effect, w.acres::float8 AS acres, w.disposition, ${TYPE_NAME},
+            (SELECT array_agg(DISTINCT split_part(trim(p), ' ', 5) ORDER BY split_part(trim(p), ' ', 5))
+               FROM regexp_split_to_table(w.land_description, '[|]') AS p WHERE starts_with(trim(p), k.named)) AS sections
+       FROM land.withdrawal w,
+            (SELECT concat_ws(' ', substr($1, 1, 2), substr($1, 3, 2), substr($1, 5, 5), substr($1, 10, 5)) || ' ' AS named) k
+      WHERE w.is_current AND w.geom IS NULL AND w.effect IS DISTINCT FROM 'open' AND strpos(w.land_description, k.named) > 0
+      ORDER BY w.acres DESC NULLS LAST, w.case_number`,
+    [plssId]
+  );
+  return rows;
+}
+
 // What lies on the section at a point: its surface managers, designations,
 // withdrawals and claims, each with the share of the section it covers. Where
 // no section is loaded, what lies at the point itself.
@@ -247,6 +263,10 @@ async function readPlace(db, lon, lat) {
      ORDER BY array_position(ARRAY['closes', 'closes_nonmetallic', 'undecided', 'open'], effect), share DESC`,
     args
   );
+  const township = section?.plss_id ?? (
+    await db.query(`SELECT plss_id FROM land.township WHERE ST_Intersects(geom, ${point}) ORDER BY plss_id LIMIT 1`, [lon, lat])
+  ).rows[0]?.plss_id;
+  const shapeless = township ? await shapelessWithdrawals(db, township) : [];
   const claims = await db.query(
     `SELECT * FROM (
        SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created,
@@ -298,6 +318,7 @@ async function readPlace(db, lon, lat) {
     surface: surface.rows,
     designations: designations.rows,
     withdrawals: closing,
+    shapelessWithdrawals: shapeless,
     openWithdrawals: {
       count: open.length,
       statusRecords: open.filter((w) => w.disposition === 'Status Record').length,
