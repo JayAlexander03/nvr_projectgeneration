@@ -104,7 +104,7 @@ async function withHolders(db, claims) {
 // The rule that rated a withdrawal, and whether the geologist has reviewed it.
 const WITHDRAWAL_COLUMNS = `
   w.case_number, w.case_name, w.product_code, w.disposition, w.mineral_segregation,
-  coalesce(w.effect::text, 'undecided') AS effect, w.effect_basis,
+  coalesce(w.effect::text, 'undecided') AS effect, w.effect_basis, w.outline_from,
   r.product_name,
   CASE w.effect_basis
     WHEN 'case' THEN (SELECT c.reviewed FROM land.withdrawal_case_rule c

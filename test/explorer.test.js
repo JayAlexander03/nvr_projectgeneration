@@ -60,8 +60,9 @@ test.beforeEach(async () => {
     ('BLM', 'W2', 'Spring', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), ${box(-117, 39, 0.01)}),
     ('BLM', 'W3', NULL, '231201', 'Status Record', NULL, now(), now(), ${box(-117, 39, 0.01)}),
     ('BLM', 'W4', 'No shape', '231201', 'Authorized', NULL, now(), now(), NULL),
-    ('BLM', 'W5', 'In force, open', '231201', 'Authorized', 'NONE', now(), now(), ${box(-117, 39, 0.01)})`);
+    ('BLM', 'W5', 'In force, open', '231125', 'Authorized', 'NONE', now(), now(), ${box(-117, 39, 0.01)})`);
   await pool.query("UPDATE land.withdrawal SET acres = 900, land_description = 'NV 21 0250N 0480E 001 1 ALL|NV 21 0260N 0480E 036 1 ALL | NV 21 0260N 0480E 002 A NE' WHERE case_number = 'W4'");
+  await pool.query("UPDATE land.withdrawal SET outline_from = 'Order 1' WHERE case_number = 'W2'");
   await pool.query('SELECT land.apply_withdrawal_rules()');
   await pool.query(`INSERT INTO claims.claim (serial_number, claim_name, claim_type, disposition, is_open, geo_state, first_seen, last_seen, geom) VALUES
     ('NV1', 'GOLD BAR 1', 'lode', 'Active', true, 'NV', now(), now(), ${box(-117, 39, 0.005)}),
@@ -185,6 +186,7 @@ test('reports what lies on the section clicked', async () => {
     ['W2', 'closes_nonmetallic', 'segregation', false, 100],
   ]);
   assert.equal(place.withdrawals[0].type_name, 'Reclamation');
+  assert.deepEqual(place.withdrawals.map((w) => w.outline_from), [null, 'Order 1']);
   assert.deepEqual([place.openWithdrawals.count, place.openWithdrawals.statusRecords], [2, 1]);
   assert.equal(place.openWithdrawals.first.find((w) => w.case_number === 'W3').reviewed, true);
   // Named for this township by its land description, with no outline to draw.

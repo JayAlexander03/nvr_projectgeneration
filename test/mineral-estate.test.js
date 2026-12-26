@@ -132,7 +132,14 @@ test('Utah: the patent number tells acquired and tribal minerals apart', async (
     [{ ALL_MIN: 'X', Patent_NR: 'AQC 1/2 MIN' }, 'ALL_MIN X / ACQ PART', 'acquired'],
     [{ ALL_MIN: 'X', Patent_NR: 'ACQ', Unknown_: 'X' }, 'ALL_MIN X / ACQ', 'acquired'],
     [{ ALL_MIN: 'X', Patent_NR: 'TrIbal' }, 'ALL_MIN X / TRIBAL', 'tribal'],
-    [{ ALL_MIN: 'X', Patent_NR: 'RECON' }, 'ALL_MIN X / RECON', 'hardrock'],
+    [{ ALL_MIN: 'X', Patent_NR: 'RECON', Serial_NR: 'UTU 77266 01' }, 'ALL_MIN X / RECON', 'hardrock'],
+    [{ ALL_MIN: 'X', Patent_NR: 'RECON' }, 'ALL_MIN X / RECON OLD', 'undetermined'],
+    [{ ALL_MIN: 'X', Patent_NR: 'REON', Serial_NR: 'UTSL 062724 01' }, 'ALL_MIN X / RECON OLD', 'undetermined'],
+    [{ ALL_MIN: 'X', Patent_NR: 'RECON 1/2 MIN' }, 'ALL_MIN X / RECON PART', 'undetermined'],
+    [{ ALL_MIN: 'X', Patent_NR: 'WD', Admin: 'NPS' }, 'ALL_MIN X / WD', 'acquired'],
+    [{ ALL_MIN: 'X', Patent_NR: 'Base Lands' }, 'ALL_MIN X / BASE LANDS', 'undetermined'],
+    [{ ALL_MIN: 'X', Patent_NR: 'Federal', Admin: 'Tribal' }, 'ALL_MIN X / TRIBAL SURFACE', 'undetermined'],
+    [{ ALL_MIN: 'X', Patent_NR: 'Tribal', Admin: 'Tribal' }, 'ALL_MIN X / TRIBAL', 'tribal'],
     [{ ALL_MIN: 'X', Patent_NR: 'QCD' }, 'ALL_MIN X / QCD', 'undetermined'],
     [{ ALL_MIN: 'X', Unknown_: 'X' }, 'ALL_MIN X / UNKNOWN', 'undetermined'],
     [{ ALL_MIN: 'X', Unknown_: '' }, 'ALL_MIN X', 'hardrock'],
@@ -150,14 +157,18 @@ test('Utah: the patent number tells acquired and tribal minerals apart', async (
 });
 
 test('Montana: only hardrock rows are asked for, and both columns are read', async () => {
-  const lot = (pd, acq, i) => ({ PD_SUBSURFACE_RIGHTS: pd, ACQ_SUBSURFACE_RIGHTS: acq, geometry: box(-110 + i * 0.2, 47) });
-  const cases = [['ALL', null], ['ALL', 'NON'], ['NON', 'ALL'], ['ALL', 'ALL'], ['HRD', null], ['COL', 'XCO'], ['ALL', 'COL'], [null, 'ACQ']];
-  const client = source(cases.map(([pd, acq], i) => lot(pd, acq, i)), { edited: '2024-12-17', field: 'PD_SUBSURFACE_RIGHTS', domain: ['ALL', 'NON', 'NEW'] });
+  const lot = (pd, acq, i, comment) => ({ PD_SUBSURFACE_RIGHTS: pd, ACQ_SUBSURFACE_RIGHTS: acq, COMMENT: comment, geometry: box(-110 + i * 0.2, 47) });
+  const cases = [['ALL', null], ['ALL', 'NON'], ['NON', 'ALL'], ['ALL', 'ALL'], ['HRD', null], ['COL', 'XCO'], ['ALL', 'COL'], [null, 'ACQ'],
+    ['XOG', 'RST'], ['XCO', 'NON', 'Recon'], ['XCO', 'NON', 'Rercon'], ['XGE', 'NON', 'Recon, research required'], ['XGG', 'NON', 'Uncertain Acq mineral title'],
+    ['XSG', 'NON', 'All Min except Coal - D/C Coal'], ['HRD', 'ALL', 'Recon'], ['ACQ', 'RST', 'Recon'], ['XCO', 'NON', '50% ']];
+  const client = source(cases.map(([pd, acq, comment], i) => lot(pd, acq, i, comment)), { edited: '2024-12-17', field: 'PD_SUBSURFACE_RIGHTS', domain: ['ALL', 'NON', 'NEW'] });
   const r = await syncMineralEstate('minerals_mt')(db, client);
   assert.match(client.wheres[0], /^PD_SUBSURFACE_RIGHTS IN \('ALL'.* OR ACQ_SUBSURFACE_RIGHTS IN/);
   assert.doesNotMatch(client.wheres[0], /'NON'|'UND'|'COL'/);
   assert.deepEqual(await classes('minerals_mt'), {
     'PD ALL': 'hardrock', 'ACQ ALL': 'acquired', 'PD ALL + ACQ ALL': 'undetermined', 'PD HRD': 'hardrock', 'ACQ XCO': 'acquired', 'ACQ ACQ': 'acquired',
+    'PD XOG / ACQ RST': 'undetermined', 'PD XCO / RECON': 'undetermined', 'PD XCO / PART': 'undetermined', 'PD XGE / TITLE': 'undetermined', 'PD XGG / TITLE': 'undetermined',
+    'PD XSG': 'hardrock', 'PD HRD + ACQ ALL': 'undetermined', 'PD ACQ': 'acquired',
   });
   assert.equal(r.status, 'warning');
   assert.match(r.message, /codes that are not read yet: NEW\./);

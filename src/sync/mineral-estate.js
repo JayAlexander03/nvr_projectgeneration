@@ -18,13 +18,18 @@ const text = (field) => `trim(coalesce(props->>'${field}', ''))`;
 const UT_LEASABLE = ['Oil_Gas', 'Coal', 'Oil_Shale', 'Potash_Pot', 'Sodium', 'Phosphate', 'Geo_Steam', 'Gilsonite'];
 const utLeasable = `upper(concat(${UT_LEASABLE.map(text).join(', ')}))`;
 const utAcquired = "'A(CQ|QC)'"; // one row says AQC
+const utExchanges = "'(77266|79162|87577)'"; // land exchanges after 1988, when the law began to open such land by itself
 const UTAH_CODE = `CASE
   WHEN upper(${text('ALL_MIN')}) = 'X' THEN 'ALL_MIN X' || CASE
     WHEN ${text('Patent_NR')} ~* ${utAcquired} AND ${text('Patent_NR')} ~ '\\d/\\d' THEN ' / ACQ PART'
     WHEN ${text('Patent_NR')} ~* ${utAcquired} OR ${text('Serial_NR')} ~* ${utAcquired} THEN ' / ACQ'
     WHEN ${text('Patent_NR')} ILIKE '%tribal%' THEN ' / TRIBAL'
     WHEN ${text('Unknown_')} <> '' THEN ' / UNKNOWN'
-    WHEN upper(${text('Patent_NR')}) IN ('RECON', 'QCD') THEN ' / ' || upper(${text('Patent_NR')})
+    WHEN ${text('Patent_NR')} ILIKE 'recon%' AND ${text('Patent_NR')} ~ '\\d/\\d' THEN ' / RECON PART'
+    WHEN upper(${text('Patent_NR')}) IN ('RECON', 'REON') THEN
+      CASE WHEN ${text('Serial_NR')} ~ ${utExchanges} THEN ' / RECON' ELSE ' / RECON OLD' END
+    WHEN upper(${text('Patent_NR')}) IN ('QCD', 'WD', 'BASE LANDS') THEN ' / ' || upper(${text('Patent_NR')})
+    WHEN upper(${text('Admin')}) = 'TRIBAL' THEN ' / TRIBAL SURFACE'
     ELSE '' END
   WHEN ${text('ALL_MIN')} <> '' THEN 'ALL_MIN ' || upper(${text('ALL_MIN')})
   WHEN ${text('Unknown_')} <> '' THEN 'UNKNOWN'
@@ -34,13 +39,20 @@ const UTAH_CODE = `CASE
 
 // Montana: two columns, for minerals the government always held (PD, public domain) and
 // for those it bought back (ACQ). Three rows in four hold no hardrock minerals and are not read.
+// A comment tells of land given back (Recon, once typed Rercon) and of doubt about the title.
 const MT_HARDROCK = ['ALL', 'HRD', 'XCO', 'XGE', 'XGG', 'XOG', 'XSG', 'ACQ'];
 const MT_OTHER = ['COG', 'COL', 'GAS', 'GEO', 'GES', 'GET', 'GEU', 'NON', 'OIL', 'O&G', 'OGE', 'OSP', 'OTH',
   'POT', 'RST', 'SOD', 'SOP', 'THR', 'URA', 'URT', 'UND', 'WATER'];
 const mtList = "('" + MT_HARDROCK.join("', '") + "')";
 const MT_COLUMNS = ['PD_SUBSURFACE_RIGHTS', 'ACQ_SUBSURFACE_RIGHTS'];
 const MONTANA_CODE = `concat_ws(' + ',
-  CASE WHEN ${text(MT_COLUMNS[0])} IN ${mtList} THEN 'PD ' || ${text(MT_COLUMNS[0])} END,
+  CASE WHEN ${text(MT_COLUMNS[0])} IN ${mtList} THEN 'PD ' || ${text(MT_COLUMNS[0])} || CASE
+    WHEN ${text(MT_COLUMNS[0])} = 'ACQ' OR ${text(MT_COLUMNS[1])} IN ${mtList} THEN ''
+    WHEN ${text(MT_COLUMNS[1])} = 'RST' THEN ' / ACQ RST'
+    WHEN ${text('COMMENT')} ~* 'uncertain|research' THEN ' / TITLE'
+    WHEN ${text('COMMENT')} ~ '\\d\\s*%' THEN ' / PART'
+    WHEN ${text('COMMENT')} ~* 'rer?con' THEN ' / RECON'
+    ELSE '' END END,
   CASE WHEN ${text(MT_COLUMNS[1])} IN ${mtList} THEN 'ACQ ' || ${text(MT_COLUMNS[1])} END)`;
 
 // `code` is SQL giving the code from the staged properties; land.mineral_code says what it means.
@@ -48,11 +60,11 @@ const SOURCES = {
   minerals_co: { states: ['CO'], fields: ['SubSurRights'], code: text('SubSurRights'), pageSize: 500 },
   minerals_nm: { states: ['NM'], fields: ['minown'], code: text('minown'), pageSize: 500 },
   minerals_ut: {
-    states: ['UT'], fields: ['ALL_MIN', ...UT_LEASABLE, 'Unknown_', 'Patent_NR', 'Serial_NR'], code: UTAH_CODE, pageSize: 1000,
+    states: ['UT'], fields: ['ALL_MIN', ...UT_LEASABLE, 'Unknown_', 'Patent_NR', 'Serial_NR', 'Admin'], code: UTAH_CODE, pageSize: 1000,
   },
   minerals_wy: { states: ['WY'], fields: ['FEDMIN'], code: text('FEDMIN'), pageSize: 500 },
   minerals_mt: {
-    states: ['MT'], fields: MT_COLUMNS, code: MONTANA_CODE, pageSize: 2000,
+    states: ['MT'], fields: [...MT_COLUMNS, 'COMMENT'], code: MONTANA_CODE, pageSize: 2000,
     where: MT_COLUMNS.map((c) => c + ' IN ' + mtList).join(' OR '),
     known: [...MT_HARDROCK, ...MT_OTHER],
   },

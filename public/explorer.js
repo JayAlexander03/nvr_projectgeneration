@@ -881,6 +881,7 @@ function drawReport(place) {
         el('td', {}, w.type_name || w.product_name || w.product_code || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
         el('td', { className: closesFor(w) || inDoubt(w) ? 'bad' : null }, effectText(w), el('br'),
           el('span', { className: 'note' }, basisText(w)),
+          w.outline_from ? el('span', { className: 'note' }, el('br'), 'BLM publishes no outline: drawn from the land listed in ' + w.outline_from + ', which may not be all of it.') : null,
           w.reviewed ? null : tag('draft rule', 'The rule behind this has not been reviewed by the geologist yet.')),
         num(section ? share(w.share) : ''))))));
   }

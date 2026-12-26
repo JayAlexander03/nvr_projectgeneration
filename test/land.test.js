@@ -214,8 +214,16 @@ test('withdrawals: the drafted rules follow the agreed decisions', async () => {
     ['231104', 'Authorized', METALS, 'closes_nonmetallic'],
     ['231104', 'Authorized', null, 'closes_nonmetallic'],
     ['231201', 'Authorized', null, 'closes'],
-    ['231201', 'Authorized', 'NONE', 'open'],
-    ['231201', 'Authorized', 'NONE,OTHER OR COMBINATIONS', 'closes'],  // unsettled wording: the type decides
+    ['231125', 'Authorized', 'NONE', 'open'],
+    ['231201', 'Authorized', 'NONE', 'closes'],               // only an order of the Secretary opens it
+    ['234400', 'Authorized', 'NONE', 'closes'],               // a power licence closes, whatever the field says
+    ['234400', 'Status Record', 'NONE', 'open'],
+    ['231126', 'Authorized', 'NONE', 'closes'],
+    ['231201', 'Authorized', METALS, 'closes_nonmetallic'],   // every other wording still counts
+    ['231201', 'Authorized', 'NONE,' + METALS, 'closes'],
+    ['231170', 'Authorized', 'NONE', 'closes_nonmetallic', { CSE_NR: 'NMNM106092934' }],
+    ['232111', 'Authorized', 'NONE', 'closes', { CSE_NR: 'COCO106279155' }],
+    ['231125', 'Authorized', 'NONE,OTHER OR COMBINATIONS', 'closes'],  // unsettled wording: the type decides
     ['231109', 'Authorized', 'SUBJECT TO SEC.24 OF FPA', 'open'],
     ['231109', 'Authorized', 'SUBJECT TO SEC.24 OF FPA,' + METALS, 'closes_nonmetallic'],
     ['231109', 'Authorized', METALS + ',Something new', 'closes_nonmetallic'],
@@ -231,6 +239,34 @@ test('withdrawals: the drafted rules follow the agreed decisions', async () => {
   // Rare earths and fluorite count as metals there; fluorite with a warning.
   assert.deepEqual((await rows('SELECT code, is_metal, metals_doubt IS NOT NULL AS doubt FROM app.commodity ORDER BY code')).map((r) => [r.code, r.is_metal, r.doubt]),
     [['ag', true, false], ['au', true, false], ['cu', true, false], ['f', true, true], ['ree', true, false]]);
+});
+
+test('withdrawals: a case without an outline is drawn from the land its order lists, until BLM publishes one', async () => {
+  const [T, NR] = ['WY060180N1060W0', 'WYWY105904564'];
+  const [order] = await rows('SELECT sum((SELECT sum(upper(r) - lower(r)) FROM unnest(sections) r))::int AS sections, count(*)::int AS townships FROM land.withdrawal_listed_land');
+  assert.deepEqual(order, { sections: 6673, townships: 233 }); // as printed in the Federal Register
+  await statesAre('WY');
+  await db.query("INSERT INTO land.withdrawal_rule (agency, product_code, effect) VALUES ('BLM', '231115', 'closes')");
+  const oilShale = (over) => source({ '/1': [wdl(NR, '231115', 'Authorized', null, { geometry: null, ...over })] });
+  const grid = (list) => source({
+    '/1': [{ PLSSID: T, TWNSHPLAB: '18N 106W', geometry: box(-109, 41, 0.1) }, { PLSSID: 'WY060010N0600W0', TWNSHPLAB: '1N 60W', geometry: box(-105, 41, 0.1) }],
+    '/2': list.map(([p, label, x]) => ({ PLSSID: p, FRSTDIVID: p + 'SN' + label + x, FRSTDIVTYP: 'SN', FRSTDIVLAB: label, geometry: box(x, 41) })),
+  });
+  const drawn = async () => (await rows('SELECT round(ST_Area(geom)::numeric, 6)::text AS area, outline_from, effect FROM land.withdrawal'))[0];
+
+  // No grid yet, so nothing to draw from.
+  assert.match((await syncWithdrawals(db, oilShale())).message, /1 cases that close land, or may close it, have no shape/);
+  // The grid draws it: the listed sections of the listed township only, whatever their label.
+  await syncGrid(db, grid([[T, '01', -109], [T, '36', -108.99], [T, '37', -108.98], [T, 'LOT', -108.97], ['WY060010N0600W0', '01', -105]]));
+  assert.deepEqual(await drawn(), { area: '0.000200', outline_from: 'Public Land Order 4522 (1968, 33 FR 14349)', effect: 'closes' });
+  // A new grid draws it again, and a sync that still brings no outline keeps it.
+  await syncGrid(db, grid([[T, '01', -109], [T, '02', -108.99], [T, '03', -108.98], [T, 'LOT', -108.97], ['WY060010N0600W0', '01', -105]]));
+  assert.equal((await syncWithdrawals(db, oilShale())).status, 'ok');
+  assert.equal((await drawn()).area, '0.000300');
+  // An outline from BLM wins, and stays.
+  await syncWithdrawals(db, oilShale({ geometry: box(-109, 41, 0.05) }));
+  await syncWithdrawals(db, oilShale());
+  assert.deepEqual(await drawn(), { area: '0.002500', outline_from: null, effect: 'closes' });
 });
 
 test('withdrawals: a closing case without a shape is a warning by itself', async () => {

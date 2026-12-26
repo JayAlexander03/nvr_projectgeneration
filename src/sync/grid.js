@@ -66,6 +66,8 @@ function syncGrid(db, arcgis, { onProgress = () => {} } = {}) {
                    FROM stage_section WHERE geom IS NOT NULL) AS pieces
           GROUP BY id`
       );
+      // Some withdrawals are drawn from the sections an order lists.
+      await db.query('SELECT land.draw_listed_outlines()');
       const merged = {
         read,
         noShape,

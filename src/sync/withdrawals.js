@@ -44,7 +44,8 @@ function syncWithdrawals(db, arcgis, { date = today(), onProgress = () => {} } =
                 mineral_segregation = EXCLUDED.mineral_segregation, geo_state = EXCLUDED.geo_state,
                 acres = EXCLUDED.acres, land_description = EXCLUDED.land_description,
                 last_seen = EXCLUDED.last_seen, is_current = true,
-                geom = coalesce(EXCLUDED.geom, w.geom)
+                geom = coalesce(EXCLUDED.geom, w.geom),
+                outline_from = CASE WHEN EXCLUDED.geom IS NULL THEN w.outline_from END
          RETURNING xmax = 0 AS inserted`,
         [AGENCY, date]
       );
@@ -55,6 +56,7 @@ function syncWithdrawals(db, arcgis, { date = today(), onProgress = () => {} } =
                 SELECT 1 FROM stage_withdrawal s WHERE s.props->>'CSE_NR' = w.case_number)`,
         [AGENCY]
       );
+      await db.query('SELECT land.draw_listed_outlines()'); // before the rules: some look at the size
       await db.query('SELECT land.apply_withdrawal_rules()');
       const check = (
         await db.query(
