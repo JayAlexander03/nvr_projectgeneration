@@ -144,7 +144,7 @@ function createGroundCells(pool, cells) {
           ...c, evidence: found, ground, byDeposit,
           state: { metal: f.metal, nonMetal: f.nonMetal }, open: { metal: percent(f.avail_metal), nonMetal: percent(f.avail_nonmetal) },
           claims: f.claims, unshown: f.unshown === null ? null : percent(f.unshown),
-          shares: { private: percent(f.private), split: f.split === null ? null : percent(f.split), designation: percent(f.designation), withdrawn: percent(f.withdrawn), nonmetal: percent(f.nonmetal), study: percent(f.study), other: percent(Math.max(0, 1 - f.open - f.private)) },
+          shares: { private: percent(f.private), split: f.split === null ? null : percent(f.split), designation: percent(f.designation), withdrawn: percent(f.withdrawn), nonmetal: percent(f.nonmetal), study: percent(f.study), plat: percent(f.plat), platNonMetal: percent(f.plat_nonmetal), other: percent(Math.max(0, 1 - f.open - f.private)) },
         };
       }),
     };

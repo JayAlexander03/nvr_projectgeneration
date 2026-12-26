@@ -96,7 +96,14 @@ const LAYERS = {
     minzoom: 7, detailFrom: 12,
     sql: (shape) => `SELECT ${shape('w.geom')} AS geom, w.case_number, w.case_name
                        FROM land.withdrawal w, tile
-                      WHERE w.is_current AND w.effect = 'open' AND w.disposition IS DISTINCT FROM 'Status Record' AND w.geom && tile.box`,
+                      WHERE w.is_current AND w.effect = 'open' AND w.disposition IS DISTINCT FROM 'Status Record' AND w.plat_note IS NULL AND w.geom && tile.box`,
+  },
+  // Counted as open, but an order or the Master Title Plat may close it: drawn over the map as a warning.
+  'plat-check': {
+    minzoom: 5, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('w.geom')} AS geom, w.case_number, w.plat_effect
+                       FROM land.withdrawal w, tile
+                      WHERE w.is_current AND w.plat_note IS NOT NULL AND w.geom && tile.box`,
   },
   townships: {
     minzoom: 8, detailFrom: 11,

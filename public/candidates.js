@@ -1,5 +1,6 @@
 // The Candidates page: saved outlines by status, and everything known about one.
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
+import { platGroups } from '/plat.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -249,6 +250,7 @@ function drawFacts(c) {
   const effect = (w) => (w.effect === 'closes' ? 'Closed' : w.effect === 'closes_nonmetallic' ? (c.metalsDoubt ? 'Counted as open, not certain, to ' : c.isMetal ? 'Open to ' : 'Closed to ') + c.commodityName.toLowerCase() + ' (closed except to metals)' : 'Not decided: counts as closed');
   body.push(c.withdrawals.length === 0 ? note('No mapped withdrawal closes any of it.')
     : table(['Withdrawal', 'Effect', { text: 'Share', n: true }], c.withdrawals.slice(0, 20).map((w) => row((w.case_name || w.type_name || w.product_name || '(no name)') + ', ' + w.case_number, effect(w), num(percent(w.share))))));
+  for (const g of platGroups(c.platChecks)) body.push(note('Check the Master Title Plat, ' + g.most + percent(g.share) + ' of it: ' + g.why + ' It counts as open, and a claim there could be void (' + g.cases.join(', ') + ').'));
   if (c.metalsDoubt && c.land.metals_only >= 0.001) body.push(note(percent(c.land.metals_only) + ' of it is closed except to metals and counted as open to ' + c.commodityName.toLowerCase() + '. ' + c.metalsDoubt));
 
   body.push(el('h3', {}, 'Open claims on the outline'), c.claimsOn.length === 0 ? note('None, as BLM maps them.')

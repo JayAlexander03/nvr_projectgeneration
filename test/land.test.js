@@ -215,13 +215,17 @@ test('withdrawals: the drafted rules follow the agreed decisions', async () => {
     ['231104', 'Authorized', null, 'closes_nonmetallic'],
     ['231201', 'Authorized', null, 'closes'],
     ['231125', 'Authorized', 'NONE', 'open'],
-    ['231201', 'Authorized', 'NONE', 'closes'],               // only an order of the Secretary opens it
-    ['234400', 'Authorized', 'NONE', 'closes'],               // a power licence closes, whatever the field says
+    ['231201', 'Authorized', 'NONE', 'open'],                 // NONE opens, with a warning on a type that closes
+    ['234400', 'Authorized', 'NONE', 'open'],
     ['234400', 'Status Record', 'NONE', 'open'],
-    ['231126', 'Authorized', 'NONE', 'closes'],
+    ['231126', 'Authorized', 'NONE', 'open'],
+    ['231108', 'Authorized', 'NONE', 'open'],
     ['231201', 'Authorized', METALS, 'closes_nonmetallic'],   // every other wording still counts
-    ['231201', 'Authorized', 'NONE,' + METALS, 'closes'],
-    ['231170', 'Authorized', 'NONE', 'closes_nonmetallic', { CSE_NR: 'NMNM106092934' }],
+    ['231201', 'Authorized', 'NONE,' + METALS, 'closes_nonmetallic'],
+    ['231170', 'Authorized', 'NONE', 'open', { CSE_NR: 'NMNM106092934' }],
+    ['231104', 'Authorized', 'NONE', 'open', { CSE_NR: 'SPARES' }],
+    ['231115', 'Authorized', 'ALL MINERALS', 'open', { CSE_NR: 'WYWY105904564' }], // known from an order only
+    ['231115', 'Status Record', null, 'open', { CSE_NR: 'COC    001269  05' }],
     ['232111', 'Authorized', 'NONE', 'closes', { CSE_NR: 'COCO106279155' }],
     ['231125', 'Authorized', 'NONE,OTHER OR COMBINATIONS', 'closes'],  // unsettled wording: the type decides
     ['231109', 'Authorized', 'SUBJECT TO SEC.24 OF FPA', 'open'],
@@ -236,6 +240,11 @@ test('withdrawals: the drafted rules follow the agreed decisions', async () => {
     const number = c[4]?.CSE_NR ?? 'c' + String(i).padStart(2, '0');
     assert.equal(got.get(number), c[3], c.slice(0, 4).join(' | '));
   });
+  // Open ground that may be closed carries the reason: NONE on a type that closes land, and the cases an order closes.
+  const doubted = (await rows('SELECT DISTINCT product_code AS p, left(plat_note, 23) AS why FROM land.withdrawal WHERE plat_note IS NOT NULL ORDER BY 1')).map((r) => [r.p, r.why]);
+  assert.deepEqual(doubted, [['231104', 'BLM records no closure '], ['231115', 'Public Land Order 4522 '], ['231125', 'BLM records no closure '], ['231126', 'BLM records no closure '], ['231170', 'BLM records no closure '], ['231201', 'BLM records no closure '], ['234400', 'BLM records no closure ']]);
+  assert.equal((await rows("SELECT 1 FROM land.withdrawal WHERE plat_note IS NOT NULL AND effect <> 'open'")).length, 0);
+  assert.deepEqual((await rows("SELECT case_number AS c FROM land.withdrawal WHERE plat_effect = 'closes_nonmetallic' AND plat_note LIKE '%metals%' ORDER BY 1")).map((r) => r.c), ['NMNM106092934', 'SPARES'], 'open to metals either way');
   // Rare earths and fluorite count as metals there; fluorite with a warning.
   assert.deepEqual((await rows('SELECT code, is_metal, metals_doubt IS NOT NULL AS doubt FROM app.commodity ORDER BY code')).map((r) => [r.code, r.is_metal, r.doubt]),
     [['ag', true, false], ['au', true, false], ['cu', true, false], ['f', true, true], ['ree', true, false]]);

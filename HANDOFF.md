@@ -111,7 +111,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 324 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 325 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -853,19 +853,27 @@ Built on the owner's word ("Build the other six sources, shown beside the scores
 
 ### Rules checked against the law, 26 December 2026
 
-The draft rules, ownership codes and mineral notes were compared with laws, orders and rulings, each finding by a second reader. Migration 048 holds what came of it. **It only closes land or adds a warning; nothing was opened, and everything stays `reviewed = false`** for the geologist.
+The draft rules, ownership codes and mineral notes were compared with laws, orders and rulings, each finding by a second reader. Migration 048 holds what came of it, and closed 4,282 sections. **The owner took those closures back the same day (next part): the ground is open again, with a warning on the map.** What stays of 048: the drawn Wyoming outline, the ownership codes, the mineral notes, and the case rules for Piedra, Roubideau, El Mirage and Placitas, which BLM's service shows closed anyway.
 
-- **Southwest Wyoming read as open and is closed.** BLM's largest case, oil shale WYWY105904564, has no outline. Public Land Order 4522 (1968) lists the land: 233 townships, 6,673 sections, checked against the printed page. The app draws the case from that list on the grid (`land.withdrawal_listed_order`, `land.withdrawal_listed_land`, `land.draw_listed_outlines()`), says so in the report, and gives way if BLM ever publishes an outline. Public Land Order 7726 (2009) says the closure still stands, but speaks of 6.0 million acres; the list draws 4.2 million, private land included. **Some closed land there may still be missing.**
-- **NONE in BLM's segregation field no longer opens** power projects under federal licence, reclamation land, Indian power sites and reservoir site reserves (column `none_opens`). Five cases have a rule of their own.
-- Effect: 4,282 sections fall below half open, 3,999 of them in Wyoming; none rises. Ground to stake loses little: silver 27 sections, gold 25, copper 30, rare earths 4, fluorite none. Both acceptance checks are unchanged.
+- **Southwest Wyoming, oil shale land.** BLM's largest case, oil shale WYWY105904564, has no outline. Public Land Order 4522 (1968) lists the land: 233 townships, 6,673 sections, checked against the printed page. The app draws the case from that list on the grid (`land.withdrawal_listed_order`, `land.withdrawal_listed_land`, `land.draw_listed_outlines()`), says so in the report, and gives way if BLM ever publishes an outline. Public Land Order 7726 (2009) says the closure still stands, but speaks of 6.0 million acres; the list draws 4.2 million, private land included. **Some closed land there may still be missing.**
 - **Ownership codes**: Utah's older reconveyed land and tribal surface, and Montana's reconveyed land, now read as undetermined (some 824,000 acres). That adds the ownership flag, not a lower score.
 - **Minerals nobody follows yet**: lithium and aluminum are partly leased, and 21 minerals carry a new or stronger warning under "closed except to metals". Of all, a ruling names only gold, silver, copper, iron, tin, lead, zinc, nickel and uranium as metals.
 - **Openings that look right but wait for the Master Title Plat.** A closing note on BLM's records bars claims even when it is wrong or out of date (Kosanke v. Interior, D.C. Cir. 1998). Ruby Mountains NVNV106695370 (3 sections, about leasing only) is the one best proven. Others: Upper Pecos NMNM106385733 (189 sections; cancelled, 91 FR 17305), Potash Reserve 6 NMNM106092937 (1,973), Grand Staircase UTUT106280678 (1,352; lawsuits running), Wyoming driveways WYWY106163350 (521) and sagebrush WYWY105891672 (259).
-- **Colorado's part of Order 4522** is not closed in the app. Order 7516 (2002) released only named townships; for 1,174 sections in the others no release was found, and 1,024 of them read as half open or more. BLM's records there are old Status Records, which the geologist decided to leave open. None is ground to stake.
+- **Colorado's part of Order 4522.** Order 7516 (2002) released only named townships; for 1,174 sections in the others no release was found, and 1,024 of them read as half open or more. BLM's records there are old Status Records, `COC    001269` parts 02, 04, 05 and 08, now drawn with the warning. None is ground to stake.
 - **Look again after 15 January 2027:** Amargosa, NVNV106391927, ends then.
 - **Defaults measured**, sections of ground to stake if the count for a full record score is halved / as now / doubled: silver 29,655 / 21,959 / 13,717; gold 37,964 / 29,227 / 19,178; copper 29,161 / 19,451 / 12,337; fluorite 5,981 / 2,429 / 1,416; rare earths 3,688 / 2,158 / 1,192. Measured apart from the app's own count, so "as now" differs by a few per cent.
 - **Arizona fluorspar report of 1971** read in full: nothing to add.
 - Sample exports of a made-up candidate are in `data/export-samples` (not in git) for the owner to open.
+
+### Doubtful ground stays open, 26 December 2026
+
+**The owner's rule: ground counts as open unless a map service shows it closed.** Where only an order or the Master Title Plat could tell, the app draws the ground over the map with a warning, and the user decides whether to claim. Do not turn such a doubt into a closure again.
+
+- Migrations 049 and 050. `land.withdrawal.plat_note` holds why to check, `plat_effect` what the case would close (everything, or all but metals); `land.apply_withdrawal_rules()` sets both, and a rule for one case can bring its own (`land.withdrawal_case_rule`).
+- Marked: the Wyoming case, the four Colorado parts, Potash Reserve 7, and every case open only because BLM's segregation field says NONE although its type normally closes land.
+- **Where the user meets it:** the layer "Check before staking" (on at first, striped, also over Ground to stake and while outlining); the section report, with the reason and the cases; the 40-acre cell; the outline panel; the candidate page; and every exported file. A case that spares metals warns only for minerals that are not surely metals.
+- **No service gives Master Title Plats as data** for any of the 11 states (searched 26 December 2026). Idaho and Colorado publish georeferenced scans, which a person can read and the app cannot; California and Nevada ask for a token. No layer holds opening orders.
+- Scandium counts as a metal (owner, 26 December 2026), as it already did. Wyoming's mines wait for the survey's website; the 2019 copy is not used (owner).
 
 ## 11. Open items
 
@@ -874,10 +882,10 @@ The draft rules, ownership codes and mineral notes were compared with laws, orde
 - [x] BLM is not asked whether rare earths count as metalliferous: the owner decided on 26 December 2026 that they are metals. The draft letter was removed.
 - [x] Step 1 of the vision, Ground to stake (section 10, last part).
 - [x] Step 2 of the vision, 40-acre cells when zooming in (section 10, last part).
-- [ ] The geologist's check of how each mineral is held and which carry a warning (`app.mineral`, step 3 of the vision). Compared with law and rulings on 26 December 2026 (section 10). Left to the owner: 17 plain nonmetals still count as metals there, with a warning; and whether "rare earths are metals" includes scandium.
+- [ ] The geologist's check of how each mineral is held and which carry a warning (`app.mineral`, step 3 of the vision). Compared with law and rulings on 26 December 2026 (section 10). Left to the owner: 17 plain nonmetals still count as metals there, with a warning.
 - [x] Prices closer to the day: monthly is enough (owner, 26 December 2026). Do not offer daily ones again. The daily step for the Central Bank of Chile stays built and off: it starts when the owner puts a token in `.env` ([docs/setup.md](docs/setup.md)), and its first sync must then be checked against the bank's own page. The sources of Peru and the US Census in [docs/price-sources.md](docs/price-sources.md) are not built.
 - [x] Step 5 of the vision, pieces 1 to 3 (section 10, last part). Pieces 4 (rock types) and 5 (satellite trial) of [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md) wait.
-- [ ] Wyoming's list of mines was not read again with the wider rules: the whole Wyoming survey was offline on 26 December 2026. Its 55 earlier records stay; the next sync tries again and should bring about 2,800, nearly half of them sand and gravel. Still offline at a second try. The Internet Archive keeps the survey's official download of 2019 (4,285 rows, 847 of metals and energy metals): usable as a dated edition if the owner agrees.
+- [ ] Wyoming's list of mines was not read again with the wider rules: the whole Wyoming survey was offline on 26 December 2026. Its 55 earlier records stay; the next sync tries again and should bring about 2,800, nearly half of them sand and gravel. Still offline at a second try. The owner waits for the website and does not want the 2019 copy of the Internet Archive.
 - [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md). First question: the national grasslands (question 10 there).
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.
@@ -889,7 +897,8 @@ The draft rules, ownership codes and mineral notes were compared with laws, orde
 - [x] Draft `land.withdrawal_rule` from the product codes in the withdrawals layer.
 - [x] The geologist answered the five questions on the draft rules ([docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md)).
 - [ ] The geologist's review of the rules those answers do not cover, due before Phase 1 ends (section 5): 92 of the 94 type rules and all 16 segregation wordings are still `reviewed = false`. They were compared with law and orders on 26 December 2026 (section 10); the Master Title Plats were not read.
-- [ ] Owner decisions from that check (section 10, "Rules checked against the law"): Colorado's 1,174 oil shale sections, and which openings to look up on the Master Title Plat.
+- [x] Doubts that only the Master Title Plat can settle: open, with a warning on the map (owner, 26 December 2026; section 10, "Doubtful ground stays open").
+- [ ] Which possible openings to look up on the Master Title Plat (section 10, "Rules checked against the law").
 - [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).
 - [x] The 20 sample sections (`docs/sample-sections.csv`), the hand check of Phases 1 and 3: the owner confirmed on 25 December 2026 that the data is correct. The hand-check columns were left empty.
 - [x] `docs/known-districts.csv`: the owner confirmed on 25 December 2026 that the data is correct.

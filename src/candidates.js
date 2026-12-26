@@ -61,6 +61,9 @@ async function requireStakeable(db, code) {
 const stateOf = (facts, commodity) => (commodity.is_metal ? facts.metal : facts.nonMetal);
 // Ground that is open to the commodity only if it counts as a metal, which is not certain.
 const inDoubt = (facts, commodity) => commodity.metals_doubt !== null && facts.metals_only >= 0.01;
+// Ground a withdrawal may close to this commodity, counted as open.
+const platDoubt = (effect, commodity) => effect === 'closes' || (effect === 'closes_nonmetallic' && (!commodity.is_metal || Boolean(commodity.metals_doubt)));
+const platCheck = (facts, commodity) => facts.plat >= 0.01 || (platDoubt('closes_nonmetallic', commodity) && facts.plat_nonmetal >= 0.01);
 const availOf = (facts, commodity) => (commodity.is_metal ? facts.avail_metal : facts.avail_nonmetal);
 
 // The cells asked for, judged for the commodity; refused when any cannot be picked.
@@ -169,7 +172,7 @@ async function read(db, id) {
     )
   ).rows[0];
   if (!found) throw refuse(404, 'There is no such candidate. It may have been deleted.');
-  const commodity = { is_metal: found.isMetal, name: found.commodityName };
+  const commodity = { is_metal: found.isMetal, metals_doubt: found.metalsDoubt, name: found.commodityName };
   const min = Number(await getSetting(db, 'cell_min_overlap_acres'));
   const km = Number(await getSetting(db, 'nearby_km'));
   const masked = await getSetting(db, 'masked_claimant_label');
@@ -203,7 +206,7 @@ async function read(db, id) {
     await db.query(
       `SELECT * FROM (SELECT ${WITHDRAWAL_COLUMNS}, ${TYPE_NAME}, (${share('w.geom')})::float8 AS share
                         FROM ${GROUND}, land.withdrawal w ${WITHDRAWAL_RULE}
-                       WHERE w.is_current AND w.effect IS DISTINCT FROM 'open' AND ST_Intersects(w.geom, g.geom)) x WHERE share >= 0.0001 ORDER BY share DESC`, [id]),
+                       WHERE w.is_current AND (w.effect IS DISTINCT FROM 'open' OR w.plat_note IS NOT NULL) AND ST_Intersects(w.geom, g.geom)) x WHERE share >= 0.0001 ORDER BY share DESC`, [id]),
     // Claims on its cells by the rule of the outline: those that cover more of a cell than a shared boundary.
     await db.query(
       `SELECT c.serial_number AS serial, c.claim_name AS name, c.claim_type AS type, to_char(c.blm_created AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS entered,
@@ -234,7 +237,7 @@ async function read(db, id) {
     ...found, land,
     availability: 100 * mean(judgedCells, (c) => availOf(c.facts, commodity)),
     cellList: judgedCells.map(({ facts: f, ...c }) => ({ ...c, now: stateOf(f, commodity) })),
-    surface: surface.rows, designations: designations.rows, withdrawals: withdrawals.rows, claimsOn: claims.rows, claimsOnTotal: claims.rows[0]?.total ?? 0,
+    surface: surface.rows, designations: designations.rows, withdrawals: withdrawals.rows.filter((w) => !w.plat_note), platChecks: judgedCells.some((c) => platCheck(c.facts, commodity)) ? withdrawals.rows.filter((w) => platDoubt(w.plat_effect, commodity)) : [], claimsOn: claims.rows, claimsOnTotal: claims.rows[0]?.total ?? 0,
     // Private individuals share one row, and so do claims with no known holder: neither is one holder.
     neighbours: { km, holders: neighbours.rows.filter((r) => r.holder !== null && !r.masked).length, listed: neighbours.rows.length,
       masked: neighbours.rows.find((r) => r.masked)?.claims ?? 0, unknown: neighbours.rows.find((r) => r.holder === null)?.claims ?? 0, claims: neighbours.rows.reduce((sum, r) => sum + r.claims, 0), rows: neighbours.rows.slice(0, 20) },
@@ -332,4 +335,4 @@ function createCandidates(pool) {
   return { list: () => list(pool), shapes: () => shapes(pool), read: (id) => read(pool, known(id)), create, save, remove, comment };
 }
 
-module.exports = { createCandidates, EDIT_LOCK, PROSPECT, mean, availOf, CLAIMS_ON, HOLDER, HOLDER_NAME, refreshLand, stateOf, inDoubt };
+module.exports = { createCandidates, EDIT_LOCK, PROSPECT, mean, availOf, CLAIMS_ON, HOLDER, HOLDER_NAME, refreshLand, stateOf, inDoubt, platCheck };

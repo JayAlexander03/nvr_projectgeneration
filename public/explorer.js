@@ -2,6 +2,7 @@
 // /tiles; only the background is fetched from OpenStreetMap.
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { cellLayers, createOutline } from '/outline.js';
+import { platDoubt, platGroups } from '/plat.js';
 import { CELL_ZOOM, createGroundCells, groundCellSource } from '/ground-cells.js';
 
 const $ = (id) => document.getElementById(id);
@@ -76,7 +77,7 @@ const ELEMENTS = { au: 'Au', ag: 'Ag', cu: 'Cu', la: 'La', ce: 'Ce', y: 'Y', f: 
 // Map colours. The interface colours are in app.css.
 const COLOR = {
   blm: '#f2d76b', usfs: '#8fc47f', private: '#c4c4c4', excluded: '#8a7a99',
-  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', placer: '#9a6a00', site: '#5f6368', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c', deposit: '#3fb8a5', candidate: '#c2007a',
+  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', check: '#b8860b', claim: '#0b4f9e', placer: '#9a6a00', site: '#5f6368', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c', deposit: '#3fb8a5', candidate: '#c2007a',
 };
 // Lode claims cover minerals in solid rock, placer claims those in loose ground; mill and tunnel sites hold no minerals.
 const CLAIM_COLOR = ['match', ['get', 'claim_type'], 'placer', COLOR.placer, ['mill site', 'tunnel site'], COLOR.site, COLOR.claim];
@@ -110,6 +111,7 @@ const GROUPS = {
   designations: ['designations-fill', 'wsa-fill'],
   withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
   'open-withdrawals': ['open-withdrawals-line'],
+  'plat-check': ['plat-check-fill', 'plat-check-line'],
   minerals: ['minerals-uncounted', 'minerals', 'minerals-placer'],
   deposits: ['deposits'],
   samples: ['samples'],
@@ -224,6 +226,9 @@ function buildStyle() {
       paint: { 'fill-color': DENSITY, 'fill-opacity': 0.7, 'fill-outline-color': 'rgba(255,255,255,0.5)' } },
     { id: 'claims-fill', type: 'fill', ...from('claims'), minzoom: 10, paint: { 'fill-color': CLAIM_COLOR, 'fill-opacity': 0.14 } },
     ...cellLayers,
+    // Over the scores and the cells of an outline: thin stripes, so that the colours below stay readable.
+    { id: 'plat-check-fill', type: 'fill', ...from('plat-check'), paint: { 'fill-pattern': 'plat-check', 'fill-antialias': false } },
+    { id: 'plat-check-line', type: 'line', ...from('plat-check'), paint: { 'line-color': COLOR.check, 'line-width': 2, 'line-dasharray': [4, 2] } },
     // Brown alone is lost on the orange of the scores.
     { id: 'claims-casing', type: 'line', ...from('claims'), minzoom: 10, filter: ['==', ['get', 'claim_type'], 'placer'],
       paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.4, 14, 4] } },
@@ -446,6 +451,8 @@ function applyCommodity() {
     ? 'Closed except to metals: open to ' + c.name.toLowerCase()
     : 'Closed except to metals: closed to ' + c.name.toLowerCase();
   document.querySelector('.swatch.metals').classList.toggle('open', c.is_metal);
+  const mayClose = ['in', ['get', 'plat_effect'], ['literal', ['closes', 'closes_nonmetallic'].filter((e) => mayClosePlat({ plat_effect: e }))]];
+  for (const id of GROUPS['plat-check']) map.setFilter(id, mayClose);
   const isPlacer = ['in', ['coalesce', ['get', 'deposit_kind'], ''], ['literal', ['placer', 'both']]];
   map.setFilter('minerals', ['all', ['has', 'c_' + c.code], ['!', isPlacer]]);
   map.setFilter('minerals-placer', ['all', ['has', 'c_' + c.code], isPlacer]);
@@ -524,6 +531,14 @@ function hatch() {
   return { width: size, height: size, data };
 }
 
+// Counted as open, but a withdrawal may close it: thin stripes the other way.
+function stripes() {
+  const size = 28;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) if ((x - y + size) % size < 3) data.set([143, 100, 0, 220], (y * size + x) * 4);
+  return { width: size, height: size, data };
+}
+
 // A known deposit: a diamond, to stand apart from the round mineral records.
 function diamond(fill) {
   const size = 28;
@@ -562,12 +577,15 @@ function effectText(w) {
   if (w.effect === 'closes_nonmetallic') {
     return (c.metals_doubt ? 'Counted as open, not certain, to ' : c.is_metal ? 'Open to ' : 'Closed to ') + c.name.toLowerCase() + ' (closed except to metals)';
   }
+  if (w.plat_note) return 'Counted as open. ' + w.plat_note;
   if (w.effect === 'open') return 'Does not close land';
   return 'Not decided: no rule yet';
 }
 const closesFor = (w) => w.effect === 'closes' || w.effect === 'undecided' || (w.effect === 'closes_nonmetallic' && !commodity().is_metal);
 // Open to the commodity picked only if it counts as a metal, which is not certain.
 const inDoubt = (w) => w.effect === 'closes_nonmetallic' && Boolean(commodity().metals_doubt);
+// Counted as open, though a withdrawal may close it to the commodity picked.
+const mayClosePlat = (w) => platDoubt(w.plat_effect, { isMetal: commodity().is_metal, metalsDoubt: commodity().metals_doubt });
 const basisText = (w) => (w.effect_basis === 'case' ? 'decided for this case'
   : w.effect_basis === 'segregation' ? 'by its segregation, ' + (w.mineral_segregation || '')
   : w.effect_basis === 'type' ? 'by its type' : '');
@@ -613,13 +631,15 @@ function cellBlock(cell) {
     cell.claims === 0 && cell.placed > 0 ? plural(cell.placed, 'open claim') + ' without a shape ' + (cell.placed === 1 ? 'lies' : 'lie') + ' somewhere in its section, so the whole section counts as claimed' : null,
     cell.claims === 0 && cell.open[kind] < setup.ground.open ? cell.open[kind] + '% likely open, ' + setup.ground.open + '% needed'
       : cell.claims === 0 && cell.state[kind] === 'closed' ? 'half of it or more is closed' : null].filter(Boolean);
+  const plat = Math.max(shares.plat, mayClosePlat({ plat_effect: 'closes_nonmetallic' }) ? shares.platNonMetal : 0);
   const notes = [closed.length > 0 ? closed.join(', ') : null,
+    plat >= 1 ? 'a withdrawal may close ' + plat + '% of it: check the Master Title Plat' : null,
     (good || byDeposit) && c.holding_note ? c.holding_note.replace(/\.$/, '') : null,
     (good ?? byDeposit) === 'doubt' ? 'open only if ' + name + ' counts as a metal' : null,
     shares.study >= 1 ? 'in a Wilderness Study Area: open, with stricter surface rules' : null,
     cell.unshown >= 10 ? 'no federal minerals are shown under ' + cell.unshown + '% of it: check the Master Title Plat' : null].filter(Boolean);
   return block('40-acre cell ' + cell.label,
-    el('p', {}, el('strong', {}, 'Ground to stake for ' + name + ': ' + (good ? (good === 'doubt' || cell.unshown >= 50 ? 'Yes, not certain' : 'Yes') : byDeposit ? 'Near a known deposit' : 'No')),
+    el('p', {}, el('strong', {}, 'Ground to stake for ' + name + ': ' + (good ? (good === 'doubt' || cell.unshown >= 50 || plat >= 50 ? 'Yes, not certain' : 'Yes') : byDeposit ? 'Near a known deposit' : 'No')),
       '. ' + (good ? 'Evidence ' + found.score + ' of 100, from ' + plural(found.points, 'mineral record') + ' there or within ' + setup.nearbyKm + ' km, and ' + cell.open[kind] + '% likely open.' : byDeposit ? cell.open[kind] + '% likely open, and within ' + setup.nearbyKm + ' km of a known deposit that holds it, with a documented resource of it or of another mineral. The mineral records alone give ' + found.score + ' of 100, ' + setup.ground.evidence + ' needed.' : (short.join('; ') || 'see below').replace(/^./, (a) => a.toUpperCase()) + '.') +
       (notes.length > 0 ? ' Also: ' + notes.join('; ') + '.' : '')),
     el('p', { className: 'note' }, count(Math.round(cell.acres)) + ' acres' + (cell.approximate ? ', approximate: BLM has no such cell here' : ', as BLM maps it') + '. The rest of this report is about the whole section.'));
@@ -640,10 +660,13 @@ function scoreBlock(place) {
       open < setup.ground.open ? open + '% likely open, ' + setup.ground.open + '% needed' : null].filter(Boolean);
     // Federal land where the map shows no federal minerals: null where they are not mapped.
     const unshown = Math.round(place.estate?.under?.unshown ?? 0);
-    rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 ? 'Yes, not certain' : 'Yes') : s.depositGround ? 'Near a known deposit' : 'No'),
+    const doubts = place.platChecks.filter(mayClosePlat).map((w) => w.share);
+    const plat = Math.round(100 * Math.max(0, ...doubts));
+    const warning = (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (plat >= 5 ? '. A withdrawal may close ' + (doubts.length > 1 && plat < 100 ? 'at least ' : '') + plat + '% of it' : '');
+    rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 || plat >= 50 ? 'Yes, not certain' : 'Yes') : s.depositGround ? 'Near a known deposit' : 'No'),
       s.ground ? 'Evidence ' + evidence + ' of 100 from mineral records, and ' + open + '% likely open' + (s.ground.doubtful ? ', but only if it counts as a metal' : '') + (s.ground.staked ? '. Claims were entered here or nearby in the last ' + days + ' days' : '') +
-        (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (c.holding_note ? '. ' + c.holding_note : '')
-        : s.depositGround ? open + '% likely open' + (s.depositGround.doubtful ? ', but only if it counts as a metal' : '') + ', and within ' + nearbyKm + ' km of a known deposit that holds it, with a documented resource of it or of another mineral. The mineral records alone give ' + evidence + ' of 100, ' + setup.ground.evidence + ' needed' + (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (c.holding_note ? '. ' + c.holding_note : '')
+        warning + (c.holding_note ? '. ' + c.holding_note : '')
+        : s.depositGround ? open + '% likely open' + (s.depositGround.doubtful ? ', but only if it counts as a metal' : '') + ', and within ' + nearbyKm + ' km of a known deposit that holds it, with a documented resource of it or of another mineral. The mineral records alone give ' + evidence + ' of 100, ' + setup.ground.evidence + ' needed' + warning + (c.holding_note ? '. ' + c.holding_note : '')
         : short.join('; ')));
   }
   if (at.prospectivity) {
@@ -846,8 +869,11 @@ function drawReport(place) {
   lines.push(closing.length === 0
     ? el('li', {}, 'No mapped withdrawal closes ' + scope + ' to ' + c.name.toLowerCase() + '.')
     : el('li', { className: 'bad' }, plural(closing.length, 'withdrawal closes', 'withdrawals close') + ' land here to ' + c.name.toLowerCase() + '.'));
+  const named = (w) => section && w.sections.some((n) => Number(n) === Number(section.label));
+  const mayClose = [...place.platChecks, ...place.shapelessWithdrawals.filter(named)].filter(mayClosePlat);
+  for (const g of platGroups(mayClose)) lines.push(el('li', { className: 'bad' }, 'Check the Master Title Plat' + (g.share > 0 && section ? ', ' + g.most + share(g.share) + ' of the section' : '') + ': ' + g.why + ' It counts as open here, and a claim could be void (' + g.cases.join(', ') + ').'));
   // A closure BLM records for this very section, though not where in it.
-  const unmapped = !section ? [] : place.shapelessWithdrawals.filter((w) => closesFor(w) && w.sections.some((n) => Number(n) === Number(section.label)));
+  const unmapped = !section ? [] : place.shapelessWithdrawals.filter((w) => closesFor(w) && named(w));
   if (unmapped.length > 0) lines.push(el('li', { className: 'bad' }, plural(unmapped.length, 'withdrawal without an outline names', 'withdrawals without an outline name') + ' this section and ' +
     (unmapped.length === 1 ? 'closes' : 'close') + ' land to ' + c.name.toLowerCase() + ', not counted in the figures: ' + unmapped.map((w) => w.case_name || w.case_number).join(', ') + '. See below.'));
   if (place.withdrawals.some(inDoubt)) lines.push(el('li', { className: 'bad' }, 'Land here is closed except to metals, and counted as open to ' + c.name.toLowerCase() + '. ' + c.metals_doubt));
@@ -881,8 +907,15 @@ function drawReport(place) {
         el('td', {}, w.type_name || w.product_name || w.product_code || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
         el('td', { className: closesFor(w) || inDoubt(w) ? 'bad' : null }, effectText(w), el('br'),
           el('span', { className: 'note' }, basisText(w)),
-          w.outline_from ? el('span', { className: 'note' }, el('br'), 'BLM publishes no outline: drawn from the land listed in ' + w.outline_from + ', which may not be all of it.') : null,
           w.reviewed ? null : tag('draft rule', 'The rule behind this has not been reviewed by the geologist yet.')),
+        num(section ? share(w.share) : ''))))));
+  }
+  if (place.platChecks.length > 0) {
+    body.push(block('Counted as open, but check the Master Title Plat', table(['Case', 'Type and status', 'Why to check', { text: 'Share', n: true }],
+      place.platChecks.map((w) => row(
+        el('td', {}, w.case_name || '(no name)', el('br'), el('span', { className: 'note' }, w.case_number)),
+        el('td', {}, w.type_name || w.product_code || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
+        el('td', {}, w.plat_note, w.outline_from ? el('span', { className: 'note' }, el('br'), 'BLM publishes no outline: drawn from the land listed in ' + w.outline_from + ', which may not be all of it.') : null),
         num(section ? share(w.share) : ''))))));
   }
   if (place.shapelessWithdrawals.length > 0) {
@@ -895,7 +928,7 @@ function drawReport(place) {
           el('span', { className: 'note' }, (w.sections.length > 1 ? 'Sections ' : 'Section ') + w.sections.map((n) => n.replace(/^0+(?=.)/, '')).join(', ') + ' named' +
             (w.acres >= 1 ? '; ' + count(Math.round(w.acres)) + ' acres in all' : ''))),
         el('td', {}, w.type_name || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
-        el('td', { className: closesFor(w) || inDoubt(w) ? 'bad' : null }, effectText(w)))))));
+        el('td', { className: closesFor(w) || inDoubt(w) || mayClosePlat(w) ? 'bad' : null }, effectText(w)))))));
   }
   const open = place.openWithdrawals;
   if (open.count > 0) {
@@ -1145,6 +1178,7 @@ async function start() {
   });
   map.on('load', () => {
     map.addImage('staked', hatch(), { pixelRatio: 2 });
+    map.addImage('plat-check', stripes(), { pixelRatio: 2 });
     map.addImage('deposit', diamond([63, 184, 165]), { pixelRatio: 2 });
     map.addImage('deposit-placer', diamond([154, 106, 0]), { pixelRatio: 2 });
     map.addImage('deposit-past', diamond([255, 255, 255]), { pixelRatio: 2 });

@@ -1,6 +1,8 @@
 // Outlining a candidate on the Explorer map: 40-acre cells are picked with a
 // click, or a section at a time, then saved for the commodity on show.
 
+import { platDoubt } from '/plat.js';
+
 // What the map and the key show for each state of a cell. The last two cannot be picked.
 const STATES = {
   free: ['#1a7f37', 'Free: open land, no closure, no open claim'],
@@ -44,6 +46,8 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, ref
   const say = (text, bad = false) => { $('outline-say').textContent = text; $('outline-say').className = 'said' + (bad ? ' bad' : ''); };
   // Why the commodity on show cannot be outlined, or ''. A saved candidate may keep its own.
   const refused = () => (editing?.commodity === commodity().code ? '' : refusal());
+  // Counted as open, though a withdrawal may close it to this commodity.
+  const mayClose = (x) => { const c = commodity(); return x.plat >= 0.01 || (platDoubt('closes_nonmetallic', { isMetal: c.is_metal, metalsDoubt: c.metals_doubt }) && x.platNonMetal >= 0.01); };
   const list = () => [...picked].map((id) => cells.get(id));
   const stuck = () => list().filter((c) => !PICKABLE.includes(stateOf(c)));
 
@@ -77,6 +81,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, ref
       if (chosen.some((x) => x.split >= 0.01)) notes.push('Includes private land over federal minerals: special rules apply, and it is not counted as likely open.');
       if (chosen.some((x) => x.unshown >= 0.1)) notes.push('Includes federal land where the mineral map shows no federal minerals open to claims: check the Master Title Plat.');
       if (c.metals_doubt && chosen.some((x) => x.metalsOnly >= 0.01)) notes.push('Includes ground closed except to metals. ' + c.metals_doubt);
+      if (chosen.some(mayClose)) notes.push('Includes ground that a withdrawal may close: check the Master Title Plat. A claim there could be void.');
       if (chosen.some((x) => stateOf(x) === 'partly')) notes.push('Includes cells that are closed in part.');
       if (chosen.some((x) => x.study >= 0.01)) notes.push('Inside a Wilderness Study Area: open, with stricter surface rules.');
       if (chosen.some((x) => x.approximate)) notes.push('Includes approximate cells: BLM has no 40-acre cells there.');
@@ -252,7 +257,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, ref
       if (state === 'claimed') { say(name + ' cannot be picked: ' + (c.claims > 0 ? plural(c.claims, 'open claim covers', 'open claims cover') + ' part of it, as BLM maps them.' : 'an open claim covers it.'), true); return; }
       if (state === 'closed') { say(name + ' cannot be picked: ' + why(c) + '.', true); return; }
       pick(c.id, true);
-      say('Picked: ' + name + ', ' + Math.round(c.acres) + ' acres.' + (state === 'split' ? ' ' + SPLIT : state === 'private' ? ' Private land: possible, not recommended.' : state === 'partly' ? ' ' + why(c)[0].toUpperCase() + why(c).slice(1) + '.' : ''));
+      say('Picked: ' + name + ', ' + Math.round(c.acres) + ' acres.' + (state === 'split' ? ' ' + SPLIT : state === 'private' ? ' Private land: possible, not recommended.' : state === 'partly' ? ' ' + why(c)[0].toUpperCase() + why(c).slice(1) + '.' : '') + (mayClose(c) ? ' A withdrawal may close it: check the Master Title Plat.' : ''));
     }
     drawPanel();
   }

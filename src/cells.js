@@ -241,6 +241,7 @@ async function whichTownships(db, { lon, lat, closed, candidate }) {
 // Shares are of the cell, 0 to 1. `usable` is open or private land under no closure; `avail` leaves out
 // private land and whatever a claim covers. `split` is private land over federal minerals that include
 // hardrock, `metals_only` usable ground that is closed except to metals, `unshown` open land where no such minerals are mapped; null where they are not mapped ($3: states that are).
+// `plat` counts as open but a withdrawal may close it, `plat_nonmetal` the same except to metals.
 // What is left of shape `a` without shape `b`, either missing; and the share of the cell a shape covers.
 const left = (a, b) => `CASE WHEN ${b} IS NULL THEN ${a} ELSE ST_CollectionExtract(ST_Difference(${a}, ${b}, ${GRID}), 3) END`;
 const part = (g) => `least(1, coalesce(ST_Area(${g}) / area, 0))::float8`;
@@ -253,6 +254,8 @@ const FACTS = `
     UNION ALL SELECT c.qq_id, CASE WHEN d.closes_land THEN 'designation' ELSE 'study' END, d.geom, NULL FROM cell c JOIN land.designation d ON ST_Intersects(d.geom, c.geom)
     UNION ALL SELECT c.qq_id, CASE WHEN w.effect = 'closes_nonmetallic' THEN 'nonmetal' ELSE 'withdrawn' END, w.geom, NULL
                 FROM cell c JOIN land.withdrawal w ON w.is_current AND w.effect IS DISTINCT FROM 'open' AND ST_Intersects(w.geom, c.geom)
+    UNION ALL SELECT c.qq_id, CASE WHEN w.plat_effect = 'closes' THEN 'plat' ELSE 'plat_nonmetal' END, w.geom, NULL
+                FROM cell c JOIN land.withdrawal w ON w.is_current AND w.plat_effect IS NOT NULL AND ST_Intersects(w.geom, c.geom)
     UNION ALL SELECT c.qq_id, 'hardrock', e.geom, NULL FROM cell c JOIN land.mineral_estate e ON c.mapped AND e.class = 'hardrock' AND ST_Intersects(e.geom, c.geom)
     UNION ALL SELECT c.qq_id, 'claim', k.geom, k.serial_number FROM cell c JOIN claims.claim k ON k.is_open AND ST_Intersects(k.geom, c.geom)
     UNION ALL SELECT c.qq_id, 'claim', p.geom, p.serial_number
@@ -262,7 +265,7 @@ const FACTS = `
            CASE WHEN ST_Covers(p.geom, c.geom) THEN c.geom ELSE ST_CollectionExtract(ST_Intersection(p.geom, c.geom, ${GRID}), 3) END AS g
       FROM pieces p JOIN cell c USING (qq_id)
   ), kinds AS (
-    SELECT qq_id, ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'claim', 'study', 'hardrock']
+    SELECT qq_id, ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'claim', 'study', 'hardrock', 'plat', 'plat_nonmetal']
     .map((kind) => `ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = '${kind}'), 3) AS ${kind}_g`).join(', ')},
            count(DISTINCT serial) FILTER (WHERE kind = 'claim' AND ST_Area(g::geography) >= $2::float8 * ${ACRE})::int AS claims
       FROM cut WHERE NOT ST_IsEmpty(g) GROUP BY qq_id
@@ -279,7 +282,7 @@ const FACTS = `
   SELECT id, coalesce(claims, 0) AS claims,
          CASE WHEN mapped THEN greatest(0, ${part('private_g')} - ${part(left('private_g', 'hardrock_g'))}) END AS split,
          CASE WHEN mapped THEN ${part(left('open_g', 'hardrock_g'))} END AS unshown,
-         ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study'].map((kind) => part(kind + '_g') + ' AS ' + kind).join(', ')},
+         ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study', 'plat', 'plat_nonmetal'].map((kind) => part(kind + '_g') + ' AS ' + kind).join(', ')},
          greatest(0, ${part('open_metal')} + ${part('private_metal')} - ${part('open_nonmetal')} - ${part('private_nonmetal')}) AS metals_only,
          ${['metal', 'nonmetal'].map((kind) => `least(1, ${part('open_' + kind)} + ${part('private_' + kind)}) AS usable_${kind},
          ${part(left('open_' + kind, 'claim_g'))} AS avail_${kind}`).join(',\n         ')}
@@ -333,7 +336,7 @@ async function readTownshipCells(db, plss) {
       return {
         id: c.qq_id, section: c.section_id, label: c.label, acres: c.acres, approximate: c.is_approximate, shape: c.shape,
         metal: f.metal, nonMetal: f.nonMetal, availMetal: f.avail_metal, availNonMetal: f.avail_nonmetal,
-        claims: f.claims, private: f.private, split: f.split, unshown: f.unshown, study: f.study, designation: f.designation, withdrawn: f.withdrawn, nonmetal: f.nonmetal, metalsOnly: f.metals_only, open: f.open,
+        claims: f.claims, private: f.private, split: f.split, unshown: f.unshown, study: f.study, designation: f.designation, withdrawn: f.withdrawn, nonmetal: f.nonmetal, metalsOnly: f.metals_only, open: f.open, plat: f.plat, platNonMetal: f.plat_nonmetal,
       };
     }),
   };

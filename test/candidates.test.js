@@ -333,6 +333,32 @@ test('ground closed except to metals is open to rare earths as to gold, and to f
   assert.ok((await send('/api/candidates')).data.candidates.every((c) => !c.hasMetalsOnly));
 });
 
+test('ground that a withdrawal may close stays open, with the warning on the page and in every file', async () => {
+  await open();
+  await db.query(`INSERT INTO land.withdrawal (agency, case_number, product_code, disposition, mineral_segregation, first_seen, last_seen, geom) VALUES
+    ('BLM', 'W3', '234400', 'Authorized', 'NONE', now(), now(), ${box(-117 + 2 * w, 39 + 3 * h, w, h)})`);
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  const cellNow = async (cell) => (await open()).data.townships[0].cells.find((x) => x.id === cellId(cell));
+  assert.deepEqual([(await cellNow('NWNE')).plat, (await cellNow('NWNE')).metal, (await cellNow('SWNE')).plat], [1, 'free', 0], 'told while outlining');
+  const read = async (cell, name = cell, commodity = 'au') => {
+    const made = await save([cell], { name, commodity });
+    assert.equal(made.status, 201);
+    const c = (await send('/api/candidates/' + made.data.id)).data;
+    const file = async (format) => Buffer.from(await (await fetch(base + '/api/candidates/' + made.data.id + '/export.' + format)).arrayBuffer());
+    const warns = [await file('geojson'), await file('kml')].map((b) => /A withdrawal may close part of this ground/.test(b.toString()));
+    const dbf = Object.entries(unzip(await file('zip'))).find(([name]) => name.endsWith('_outline.dbf'))[1].toString();
+    warns.push(/A withdrawal may close part of this ground.*before staking\./.test(dbf));
+    return [c.availability > 99, (c.candidate ?? c).platChecks.map((x) => x.case_number), (c.candidate ?? c).withdrawals.some((x) => x.case_number === 'W3'), ...warns];
+  };
+  assert.deepEqual(await read('NWNE'), [true, ['W3'], false, true, true, true]);
+  assert.deepEqual(await read('SWNE'), [true, [], false, false, false, false], 'the cell beside it only touches');
+  // A reserve that would leave the ground open to metals anyway is no doubt for gold.
+  await db.query("UPDATE land.withdrawal SET product_code = '231104' WHERE case_number = 'W3'");
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  assert.deepEqual(await read('NWNE', 'again'), [true, [], false, false, false, false]);
+  assert.deepEqual(await read('NWNE', 'fluorite', 'f'), [true, ['W3'], false, true, true, true]);
+});
+
 test('a claimed or closed cell is never saved, whatever the page sends', async (t) => {
   await open();
   const refused = await save(['SWNE', 'SENE', 'SWSW', 'SESE']);

@@ -4,7 +4,7 @@
 
 const zlib = require('node:zlib');
 const { readFacts, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
-const { PROSPECT, mean, availOf, stateOf, inDoubt } = require('./candidates');
+const { PROSPECT, mean, availOf, stateOf, inDoubt, platCheck } = require('./candidates');
 const { scoredAt } = require('./scores');
 
 const NOTICE = 'Likely open, never confirmed. Check the Master Title Plat and the ground before staking.';
@@ -53,13 +53,15 @@ async function readForExport(db, id) {
   const minerals = (yes) => (c.cells.some(yes) ? 'yes' : c.cells.some((x) => x.facts.split === null) ? 'not mapped' : 'no');
   c.split = minerals((x) => x.facts.split >= 0.01);
   c.unshown = minerals((x) => x.facts.unshown >= UNSHOWN_FROM);
+  c.platCheck = c.cells.some((x) => platCheck(x.facts, c));
   c.outlined = day(c.outlined_at);
   c.checked = day(new Date());
   return c;
 }
 
 // What every file says about itself.
-const noticeOf = (c) => (c.holding_note ? c.holding_note + ' ' : '') + NOTICE;
+const warningOf = (c) => (c.platCheck ? 'A withdrawal may close part of this ground, and a claim there could be void. ' : '') + NOTICE;
+const noticeOf = (c) => (c.holding_note ? c.holding_note + ' ' : '') + warningOf(c);
 
 const round = (n) => (n === null ? null : Math.round(n));
 const facts = (c) => ({
@@ -203,8 +205,8 @@ function shapefile(c) {
   const base = fileName(c);
   return zip([
     ...layer(base + '_outline', [c.shape],
-      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['PROSPECT', 'N', 4], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['HOLDING', 'C', 254], ['NOTICE', 'C', 120]],
-      [[f.name, f.commodity, f.status, f.acres, f.cells, f.prospectivity, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.outlined, f.checked, c.holding_note, NOTICE]]),
+      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['PROSPECT', 'N', 4], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['HOLDING', 'C', 254], ['NOTICE', 'C', 254]],
+      [[f.name, f.commodity, f.status, f.acres, f.cells, f.prospectivity, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.outlined, f.checked, c.holding_note, warningOf(c)]]),
     ...layer(base + '_cells', c.cells.map((x) => x.shape),
       [['CELL', 'C', 40], ['SECTION', 'C', 40], ['LABEL', 'C', 40], ['ACRES', 'N', 10, 2], ['APPROX', 'C', 3], ['CONFLICT', 'C', 10]],
       c.cells.map((x) => [x.id, x.section, x.label, x.acres, x.approximate ? 'yes' : 'no', x.conflict])),

@@ -104,7 +104,7 @@ async function withHolders(db, claims) {
 // The rule that rated a withdrawal, and whether the geologist has reviewed it.
 const WITHDRAWAL_COLUMNS = `
   w.case_number, w.case_name, w.product_code, w.disposition, w.mineral_segregation,
-  coalesce(w.effect::text, 'undecided') AS effect, w.effect_basis, w.outline_from,
+  coalesce(w.effect::text, 'undecided') AS effect, w.effect_basis, w.outline_from, w.plat_note, w.plat_effect,
   r.product_name,
   CASE w.effect_basis
     WHEN 'case' THEN (SELECT c.reviewed FROM land.withdrawal_case_rule c
@@ -270,16 +270,16 @@ async function potentialOf(db, sectionId) {
   )).rows;
 }
 
-// Withdrawals that close land and have no shape, by the township their land description names. BLM often
+// Withdrawals that close land, or may, and have no shape, by the township their land description names. BLM often
 // names one section for a case of thousands of acres, so they can be neither drawn nor counted.
 async function shapelessWithdrawals(db, plssId) {
   const { rows } = await db.query(
-    `SELECT w.case_number, w.case_name, coalesce(w.effect::text, 'undecided') AS effect, w.acres::float8 AS acres, w.disposition, ${TYPE_NAME},
+    `SELECT w.case_number, w.case_name, coalesce(w.effect::text, 'undecided') AS effect, w.acres::float8 AS acres, w.disposition, w.plat_note, w.plat_effect, ${TYPE_NAME},
             (SELECT array_agg(DISTINCT split_part(trim(p), ' ', 5) ORDER BY split_part(trim(p), ' ', 5))
                FROM regexp_split_to_table(w.land_description, '[|]') AS p WHERE starts_with(trim(p), k.named)) AS sections
        FROM land.withdrawal w,
             (SELECT concat_ws(' ', substr($1, 1, 2), substr($1, 3, 2), substr($1, 5, 5), substr($1, 10, 5)) || ' ' AS named) k
-      WHERE w.is_current AND w.geom IS NULL AND w.effect IS DISTINCT FROM 'open' AND strpos(w.land_description, k.named) > 0
+      WHERE w.is_current AND w.geom IS NULL AND (w.effect IS DISTINCT FROM 'open' OR w.plat_note IS NOT NULL) AND strpos(w.land_description, k.named) > 0
       ORDER BY w.acres DESC NULLS LAST, w.case_number`,
     [plssId]
   );
@@ -391,7 +391,7 @@ async function readPlace(db, lon, lat) {
   const scores = section ? await readCellScores(db, 'section', section.section_id) : null;
   // The open ones are mostly Status Records, dozens to a section: counted, with the first few named.
   const closing = withdrawals.rows.filter((w) => w.effect !== 'open');
-  const open = withdrawals.rows.filter((w) => w.effect === 'open');
+  const open = withdrawals.rows.filter((w) => w.effect === 'open' && !w.plat_note);
   return {
     point: { lon, lat },
     state,
@@ -399,6 +399,7 @@ async function readPlace(db, lon, lat) {
     surface: surface.rows,
     designations: designations.rows,
     withdrawals: closing,
+    platChecks: withdrawals.rows.filter((w) => w.effect === 'open' && w.plat_note),
     shapelessWithdrawals: shapeless,
     openWithdrawals: {
       count: open.length,

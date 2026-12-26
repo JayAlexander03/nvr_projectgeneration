@@ -15,7 +15,7 @@ the surface estate and is not used.
 ## How a withdrawal is rated
 
 0. A decision on the single case comes before everything (`land.withdrawal_case_rule`).
-1. BLM's own segregation field on the case decides, when it is filled in and clear. For seven types the word NONE there does not open the land (last part of this page).
+1. BLM's own segregation field on the case decides, when it is filled in and clear. NONE there opens the land, with a warning where land of that type is normally closed (last part of this page).
 2. Otherwise the rule for the withdrawal's type decides.
 3. A pending application always closes the land (agreed earlier).
 
@@ -36,7 +36,7 @@ the surface estate and is not used.
 | 231108 Stock driveway | Open | Reserves surface use, not minerals |
 | 232106 Forest elimination | Open | Land removed from a forest |
 
-The other 84 types close land unless the case's own field says otherwise (NONE does not count for seven of them, see the last part):
+The other 84 types close land unless the case's own field says otherwise (NONE opens it, with a warning):
 parks, refuges, military, reclamation, Indian lands, wilderness and so on.
 
 ## Wordings of the segregation field
@@ -45,7 +45,7 @@ parks, refuges, military, reclamation, Indian lands, wilderness and so on.
 | --- | --- |
 | LOCATABLE MINERALS; ALL MINERALS; ALL; LOCATABLE/LSBL MINERALS; NOT OPEN TO MINING; NOT OPEN TO ENTRY; OPN MIN LSE, CLSD MINING; ALL MIN WITH EXCEPTION | Closed |
 | CLSD-EXCP METALIFRUS MNG | Closed except to metals |
-| NONE (except for seven types, see the last part); LEASEABLE MINERALS; GEOTHERMAL; SALEABLE MINERALS | Open |
+| NONE (with a warning on types that normally close land, see the last part); LEASEABLE MINERALS; GEOTHERMAL; SALEABLE MINERALS | Open |
 | SUBJECT TO SEC.24 OF FPA; OTHER OR COMBINATIONS; UNKNOWN | Not settled: the type decides |
 
 ## Decisions, 24 December 2026
@@ -62,21 +62,24 @@ Facts worth remembering when these come up again: about 23% of the land the firs
 draft left open lies under a Status Record whose type would normally close it, and
 5,749 claims have been made in Areas of Critical Environmental Concern since 2024.
 
-## Checked against law and orders, 26 December 2026 (migration 048, drafts)
+## Checked against law and orders, 26 December 2026 (migrations 048 to 050)
 
-None of this is reviewed by the geologist yet. It only closes land; nothing opens.
+**The owner decided on 26 December 2026: ground stays open unless a map service shows it closed.** The
+cases marked "warning" count as open and are drawn on the map as "check the Master Title Plat".
 
-| Change | Why |
+| Case | Why |
 | --- | --- |
-| NONE does not open 234400 (federal power projects) | A permit or licence closes the land (16 U.S.C. 818). 358 cases; some may have lapsed |
-| NONE does not open 231201, 231202, 231270 (reclamation) | Closed until the Secretary opens it (43 CFR 3816.1). 25 cases |
-| NONE does not open 231111, 231307 (Indian power sites) | Land inside a reservation is closed (43 CFR 3811.2-3). 4 cases |
-| NONE does not open 231126 (reservoir site reserves) | The orders were not read. 2 cases |
+| Warning: NONE on 234400 (federal power projects) | A permit or licence closes the land (16 U.S.C. 818). 358 cases; some may have lapsed |
+| Warning: NONE on 231201, 231202, 231270 (reclamation) | Closed until the Secretary opens it (43 CFR 3816.1). 25 cases |
+| Warning: NONE on 231111, 231307 (Indian power sites) | Land inside a reservation is closed (43 CFR 3811.2-3). 4 cases |
+| Warning: NONE on 231126 (reservoir site reserves) | The orders were not read. 2 cases |
+| Warning: NONE on any other type that closes land | 509 cases in all, with those above |
+| Warning: Colorado oil shale COC 001269, parts 02, 04, 05, 08 | Public Land Order 4522; Order 7516 released only named townships |
 | Piedra COCO106279155, Roubideau COCO106278685 closed | Pub. L. 103-77, section 9 |
 | El Mirage CACA105843824 closed | 16 U.S.C. 410aaa-91 |
 | Placitas NMNM106239540 closed | Public Land Order 7940 |
-| Potash Reserve 7, NMNM106092934, closed except to metals | Reserves of this kind leave metals open |
-| Oil shale WYWY105904564 drawn from its order's list | BLM publishes no outline; Public Land Orders 4522 and 7726 |
+| Warning, not for metals: Potash Reserve 7, NMNM106092934 | Reserves of this kind leave metals open |
+| Warning: oil shale WYWY105904564, drawn from its order's list | BLM publishes no outline; Public Land Orders 4522 and 7726 |
 
 Confirmed as they stand: power sites open (not under a licence or permit; a placer claim waits
 60 days), stock driveways open, water reserves open to metals only.

@@ -60,7 +60,10 @@ test.beforeEach(async () => {
     ('BLM', 'W2', 'Spring', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), ${box(-117, 39, 0.01)}),
     ('BLM', 'W3', NULL, '231201', 'Status Record', NULL, now(), now(), ${box(-117, 39, 0.01)}),
     ('BLM', 'W4', 'No shape', '231201', 'Authorized', NULL, now(), now(), NULL),
-    ('BLM', 'W5', 'In force, open', '231125', 'Authorized', 'NONE', now(), now(), ${box(-117, 39, 0.01)})`);
+    ('BLM', 'W5', 'In force, open', '231125', 'Authorized', 'NONE', now(), now(), ${box(-117, 39, 0.01)}),
+    ('BLM', 'W6', 'Open by its field', '231125', 'Authorized', 'GEOTHERMAL', now(), now(), ${box(-117, 39, 0.01)}),
+    ('BLM', 'W7', 'May close, no shape', '234400', 'Authorized', 'NONE', now(), now(), NULL)`);
+  await pool.query("UPDATE land.withdrawal SET acres = 50, land_description = 'NV 21 0260N 0480E 001 1 ALL' WHERE case_number = 'W7'");
   await pool.query("UPDATE land.withdrawal SET acres = 900, land_description = 'NV 21 0250N 0480E 001 1 ALL|NV 21 0260N 0480E 036 1 ALL | NV 21 0260N 0480E 002 A NE' WHERE case_number = 'W4'");
   await pool.query("UPDATE land.withdrawal SET outline_from = 'Order 1' WHERE case_number = 'W2'");
   await pool.query('SELECT land.apply_withdrawal_rules()');
@@ -127,7 +130,9 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   assert.ok(withdrawals.includes(Buffer.from('W1')) && withdrawals.includes(Buffer.from('W2')));
   assert.ok(!withdrawals.includes(Buffer.from('W3')), 'a Status Record does not close land');
   const open = Buffer.from(await (await fetch(`${base}/tiles/open-withdrawals/${z}/${x}/${y}.pbf`)).arrayBuffer());
-  assert.ok(open.includes(Buffer.from('W5')) && !open.includes(Buffer.from('W3')) && !open.includes(Buffer.from('W1')));
+  assert.ok(open.includes(Buffer.from('W6')) && !['W1', 'W3', 'W5'].some((name) => open.includes(Buffer.from(name))));
+  const doubted = Buffer.from(await (await fetch(`${base}/tiles/plat-check/${z}/${x}/${y}.pbf`)).arrayBuffer());
+  assert.ok(doubted.includes(Buffer.from('W5')) && !['W1', 'W2', 'W3', 'W6'].some((name) => doubted.includes(Buffer.from(name))));
 });
 
 test('answers with nothing where a layer has nothing, and refuses what is not a tile', async () => {
@@ -187,10 +192,12 @@ test('reports what lies on the section clicked', async () => {
   ]);
   assert.equal(place.withdrawals[0].type_name, 'Reclamation');
   assert.deepEqual(place.withdrawals.map((w) => w.outline_from), [null, 'Order 1']);
+  assert.deepEqual(place.platChecks.map((w) => [w.case_number, w.plat_note.slice(0, 22)]), [['W5', 'BLM records no closure']]);
   assert.deepEqual([place.openWithdrawals.count, place.openWithdrawals.statusRecords], [2, 1]);
   assert.equal(place.openWithdrawals.first.find((w) => w.case_number === 'W3').reviewed, true);
   // Named for this township by its land description, with no outline to draw.
-  assert.deepEqual(place.shapelessWithdrawals.map((w) => [w.case_number, w.effect, w.acres, w.sections, w.type_name]), [['W4', 'closes', 900, ['002', '036'], 'Reclamation']]);
+  assert.deepEqual(place.shapelessWithdrawals.map((w) => [w.case_number, w.effect, w.acres, w.sections, w.type_name]), [['W4', 'closes', 900, ['002', '036'], 'Reclamation'], ['W7', 'open', 50, ['001'], place.shapelessWithdrawals[1].type_name]]);
+  assert.deepEqual(place.shapelessWithdrawals.map((w) => w.plat_effect), [null, 'closes'], 'open, but listed with its warning');
   assert.deepEqual(place.claims.map((c) => [c.serial_number, c.at_point, Math.round(c.share * 100)]), [['NV1', true, 25], ['NV2', false, 25]]);
   assert.deepEqual(place.claims[0].holders, [
     { name: 'BAR MINING LLC', masked: false, inferred: false },
