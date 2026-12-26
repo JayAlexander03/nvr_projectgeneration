@@ -875,6 +875,21 @@ The draft rules, ownership codes and mineral notes were compared with laws, orde
 - **No service gives Master Title Plats as data** for any of the 11 states (searched 26 December 2026). Idaho and Colorado publish georeferenced scans, which a person can read and the app cannot; California and Nevada ask for a token. No layer holds opening orders.
 - Scandium counts as a metal (owner, 26 December 2026), as it already did. Wyoming's mines wait for the survey's website; the 2019 copy is not used (owner).
 
+### Closed land the app still misses, found 26 December 2026 (not built)
+
+The owner's list of land that is never open: ACEC, national monuments, wilderness and national parks. Asked whether something is missing:
+
+- **Forest Service monuments and recreation areas are not loaded** (source `usfs_designated` is retired, 0 rows). Checked in the app: sections in Mount St. Helens (WA), the Smith River area (CA) and Ashley Karst (UT) read 100% open, although laws close them (Public Law 97-243; 16 U.S.C. 460bbb-6; 16 U.S.C. 460bbbb). BLM's Ashley Karst case UTUT106238620 has no outline. Others with open parts by sample points: Camp Hale, Hells Canyon, Jemez, San Gabriel, Newberry. **Read each area's law before closing it**; not every recreation area is closed. Boundaries: the Forest Service layer "Other National Designated Areas".
+- **Wild rivers**: only segments classed "wild" are closed, a quarter mile each side (16 U.S.C. 1280). Not loaded.
+- Already closed: refuges, military, reservations, Reclamation, Corps of Engineers and Energy land, BLM conservation areas, state and private land, and withdrawals that BLM or the Forest Service show closed.
+
+**Acquired land.** Minerals under land the government bought back are usually leased, not claimed. Two open layers show it, for a warning like "Check before staking", never a closure:
+
+- Forest Service: `services1.arcgis.com/gGHDlz6USftL5Pau/arcgis/rest/services/StaticSnapshotForMobile_LandsAreaStatistics_EDW/FeatureServer/0`, field `STATUS` ("Acquired" or "Reserved Public Domain"). Yearly.
+- BLM: `BLM_Natl_MLRS_Acquisitions` layer 1 beside the withdrawals service (45,393 cases in the 11 states; useful types Bankhead Jones, Submarginal Lands, Weeks Law). Some 40% are mapped to a whole section only, and a missing case proves nothing.
+- The national grasslands are managed by the Forest Service (36 CFR 213.1). In Thunder Basin, Comanche, Pawnee and Kiowa about 823,500 acres that read as claimable are "Acquired" and 208,100 are public domain.
+- No open map of federal minerals was found for AZ, CA, ID and NV. The Forest Service "Mineral Rights" layer covers forest parcels only.
+
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
@@ -898,6 +913,8 @@ The draft rules, ownership codes and mineral notes were compared with laws, orde
 - [x] The geologist answered the five questions on the draft rules ([docs/withdrawal-rules-review.md](docs/withdrawal-rules-review.md)).
 - [ ] The geologist's review of the rules those answers do not cover, due before Phase 1 ends (section 5): 92 of the 94 type rules and all 16 segregation wordings are still `reviewed = false`. They were compared with law and orders on 26 December 2026 (section 10); the Master Title Plats were not read.
 - [x] Doubts that only the Master Title Plat can settle: open, with a warning on the map (owner, 26 December 2026; section 10, "Doubtful ground stays open").
+- [ ] Load the Forest Service monuments and recreation areas that a law closes, and the wild rivers (section 10, last part).
+- [ ] Overlay acquired land as a warning, which also answers the national grasslands (section 10, last part).
 - [ ] Which possible openings to look up on the Master Title Plat (section 10, "Rules checked against the law").
 - [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).
 - [x] The 20 sample sections (`docs/sample-sections.csv`), the hand check of Phases 1 and 3: the owner confirmed on 25 December 2026 that the data is correct. The hand-check columns were left empty.
