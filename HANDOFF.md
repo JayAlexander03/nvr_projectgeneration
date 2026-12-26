@@ -101,7 +101,8 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/deposits.js` | Step `deposits`: the USGS list of known deposits. No score reads it |
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
 | `src/sync/geochem.js` | Steps `geochem` and `township-geochem`: USGS samples, their ranks, and a figure per township |
-| `src/sync/steps.js` | The 59 sync steps in running order; add new ones here |
+| `db/migrations/044_shown_beside_the_scores.sql`, `src/sync/assays.js`, `src/sync/reports.js`, `src/sync/potential.js`, `src/sync/oregon-text.js` | Six sources shown beside the scores, never in them: tables `geo.assay`, `geo.assay_value`, `geo.report`, `geo.potential`, `app.assay_level`, the column `geo.mrds.geology`; steps `assays-emri`, `assays-nm`, `assays-or`, `reports-nv`, `potential-ut` |
+| `src/sync/steps.js` | The 64 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -110,7 +111,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 295 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 309 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -809,6 +810,28 @@ Built on the owner's word ("Build the mine lists") from [docs/state-sources-surv
 - **Colorado's areas** join a mine of the same metal within 500 m whatever the name, because the survey names a gulch or a ridge. A metal that a mine beside the area already counts for is not counted again (`beside`).
 - The tests now fail when a loader reads a field it did not ask the service for. A fix for Wyoming passed its test and yet did nothing, because two fields were not requested.
 
+### Six sources beside the scores, 26 December 2026
+
+Built on the owner's word ("Build the other six sources, shown beside the scores"). Migration 044. No score, ranking or alert reads them; a test guards that. Three map layers, off at first: More analyses (squares), Technical reports, Industrial mineral potential. The report of a section has a block for each, for the commodity picked.
+
+| Step | Stored | Read again |
+| --- | --- | --- |
+| `assays-emri` (USGS Earth MRI, version 12) | 4,896 analyses | weekly, only if the file changed |
+| `assays-nm` (New Mexico critical minerals) | 2,939, of which 213 repeat one of Earth MRI and are hidden | finished file, loaded once |
+| `assays-or` (Oregon, 1937 to 1985) | 10,995 of 15,405; the rest have no usable place or no usable result | finished list, loaded once |
+| `reports-nv` (technical reports) | 861 | weekly |
+| `potential-ut` (bentonite, dolomite, gypsum, limestone, phosphate, potash, silica) | 4,899 areas ranked high or moderate | weekly, only if changed |
+| `mines-ut` (already there) | geology of each mine: deposit model, host rock, alteration, structure | weekly |
+
+- **Oregon, people**: names, addresses and directions in the file are never asked for, and the scans are not linked, because they show names and home addresses. The free text named people too, once with a street address: `src/sync/oregon-text.js` drops every phrase that could name a person, and with it now and then a harmless word. A mine or claim called after somebody keeps its name unless the text says that the ground is theirs.
+- **Oregon, figures**: impossible ones are left out: silver of the AQG sheets, gold and silver "in %" below one, nickel above 20%, and the higher of two columns that disagree threefold. A scan of an AQG sheet would settle the first. A place is known only to the section or its quarter. Its codes were read off the laboratory's own sheets: N is nil, L a trace, R1 to R6 ranges of a power of ten.
+- **New Mexico** mixes units. Gold is in ppb under five project names (Gallinas and its variants, Cornudas Mountains), proven against Earth MRI and USGS samples; for 462 samples the unit is uncertain and the gold was left out. Fluorine comes in percent and ppm, told apart by size.
+- **High and highest** on the map are the top quarter and twentieth of these analyses themselves. People took them where they hoped for ore, so ordinary rock is not in the comparison.
+- Concentrates, black sand, slag, amalgam and bullion are marked "concentrated", listed last and never coloured as high; gold above 1% counts as such.
+- Reviewed twice by independent reviewers against the raw files; 24 faults found and fixed before anything was loaded.
+- **Utah's areas** do not say what is poor: unranked ground is left out. Alunite, four points, was not taken. Most of these minerals are leased or sold, not claimed; the report says which.
+- **Nevada's reports**: the links on the state's own server did not open from here on 26 December 2026.
+
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
@@ -849,7 +872,7 @@ Built on the owner's word ("Build the mine lists") from [docs/state-sources-surv
 - [x] BLM's coarse wilderness outlines keep closing the land outside the wilderness itself (owner, 26 December 2026).
 - [x] The state mine lists, which are not in `docs/Services.docx`, stay (owner, 26 December 2026). The owner also asked for further state survey data.
 - [x] Four of the ten further sources in [docs/state-sources-survey.md](docs/state-sources-survey.md) are built: the mine lists (section 10, "Four more mine lists").
-- [ ] The other six: Oregon assays, New Mexico analyses, Earth MRI samples, Nevada reports, Utah's extra columns and Utah's potential areas. They would be shown beside the scores. The owner chooses.
+- [x] The other six are built too, shown beside the scores (section 10, "Six sources beside the scores").
 - [ ] For the geologist: is 500 ppm uranium the right floor for an analysis to count, and should vanadium marked only as a by-product stay uncounted?
 - [x] MRDS (Phase 3): loaded from the ArcGIS service, after migration 022.
 - [x] The side sessions `claimants` and `mrds`: folders, branches and databases deleted (owner, 26 December 2026).

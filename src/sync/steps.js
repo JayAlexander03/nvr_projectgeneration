@@ -25,6 +25,9 @@ const { syncGeochem, syncTownshipGeochem } = require('./geochem');
 const { createScienceBase } = require('../sciencebase');
 const { syncPrices } = require('./prices');
 const { syncDeposits } = require('./deposits');
+const { syncEmri, syncNewMexico, syncOregon } = require('./assays');
+const { syncReports } = require('./reports');
+const { syncPotential } = require('./potential');
 const { syncMarketPrices } = require('./market-prices');
 const { syncMonthlyPrices } = require('./monthly-prices');
 const { createWorldBank } = require('../worldbank');
@@ -79,6 +82,14 @@ const STEPS = {
   'monthly-prices': { source: 'wb_prices', days: 1, run: syncMonthlyPrices(createWorldBank({ timeoutMs: 20000, retries: 1 })) },
   // Known deposits, shown beside the scores. After the grid, whose sections it marks.
   deposits: { source: 'usgs_deposits', run: (db) => syncDeposits(createScienceBase())(db) },
+  // More that is shown beside the scores; no step of a score follows them. Earth MRI and Utah are read again only when
+  // they changed; the tables of New Mexico and Oregon are finished. After the grid, which places Oregon's, and after the
+  // samples, to tell which are there already.
+  'assays-emri': { source: 'assays_emri', run: (db) => syncEmri(createScienceBase({ timeoutMs: 300000 }))(db) },
+  'assays-nm': { source: 'assays_nm', once: true, run: syncNewMexico() },
+  'assays-or': { source: 'assays_or', once: true, run: syncOregon },
+  'reports-nv': { source: 'reports_nv', run: syncReports },
+  'potential-ut': { source: 'potential_ut', run: syncPotential },
   // Reads only what the claims, names and grid steps stored, so it follows them.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the open claims and the grid: it measures each closed claim against both.

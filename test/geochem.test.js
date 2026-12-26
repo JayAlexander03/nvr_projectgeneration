@@ -289,6 +289,18 @@ test('more minerals give a township figure, from sediment and soil only, and no 
   assert.deepEqual(await rows("SELECT count(other_rank)::int AS n FROM geo.sample WHERE medium = 'rock'"), [{ n: 0 }]);
 });
 
+test('replacing the samples marks anew which analyses beside the scores are among them', async () => {
+  await db.query('DELETE FROM geo.assay');
+  await db.query(`INSERT INTO geo.assay (source_code, number, medium, place, figures, geom) VALUES ('assays_or', 'same', 'rock', 'point', '{"cu": 30, "au": 0.5, "ag": 7}', ST_SetSRID(ST_MakePoint(-116.95, 39.05), 4326))`);
+  const known = async () => (await rows('SELECT in_samples FROM geo.assay'))[0].in_samples;
+  const sample = (copper) => [cu(copper, { Au_ppm: 0.5, Au_AM: 'MS', Ag_ppm: 7, Ag_AM: 'MS' })];
+  await load(sample(30));
+  assert.equal(await known(), true);
+  await db.query('DELETE FROM geo.sample_layer');
+  await load(sample(50));
+  assert.equal(await known(), false);
+});
+
 test('townships wait for the grid and the samples', async () => {
   await assert.rejects(syncTownshipGeochem(db), /load the USGS samples first/);
   await db.query('DELETE FROM land.township');

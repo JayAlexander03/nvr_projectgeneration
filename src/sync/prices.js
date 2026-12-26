@@ -100,4 +100,4 @@ const syncPrices = (client) => (db) => recordSync(db, 'usgs_prices', async (sour
   }
 });
 
-module.exports = { syncPrices, readPrices, readValue };
+module.exports = { syncPrices, readPrices, readValue, parseCsv };

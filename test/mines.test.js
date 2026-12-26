@@ -257,6 +257,13 @@ test("Wyoming's uranium: mines and prospects count, low samples and phosphate ro
   assert.deepEqual(await kinds('mines_wy_u'), {});
 });
 
+test('what Utah says of the geology is kept for the reader, apart from the note', async () => {
+  await load('mines_ut', [row(at(0), { SITE_NAME: 'APEX', COMMODITY: 'CU', MAJOR: 'CU', UTM_E_NAD83: '1', UTM_N_NAD83: '2', SYNONYM: 'DIXIE', DEP_MODEL: '22C POLYMETALLIC VEINS', HR_FORMATION: 'CALLVILLE LIMESTONE', HR_TYPE: 'LIMESTONE',
+    ALTERATION: 'ARGILLIC; SILICIC', STRIKE: 'N 10 E', DIP: 'VERTICAL', IGNEOUS_NAME: 'UNKNOWN', PRODUCTION: 'None', WORKINGS: 'NONE', PRODUCT_COM: 'NONE', WORK_DEPTH_FT: '1400', GEOLOGY_COM: 'ORE IN A FAULT.' })]);
+  const [mine] = await rows("SELECT note, geology FROM geo.mrds WHERE source_code = 'mines_ut'");
+  assert.deepEqual(mine, { note: 'Also called: DIXIE.', geology: 'Deposit model: Polymetallic veins. Host rock: Callville limestone, Limestone. Alteration: Argillic; silicic. Strike and dip: N 10 E, VERTICAL. Production: None. Workings: None. Depth of workings: 1400 feet. Remarks: Ore in a fault.' });
+});
+
 const NM_TITLES = ['Mine_id', 'Mine_name', 'Lat_DD', 'Long_DD', 'Coor_system', 'Location_assurrance', 'Commodities_produced', 'Commodities_present_not_produced', 'Operating_status', 'Development', 'Host_formation', 'Type_of_deposit', 'References', 'USGS_Deposit_Id_number'];
 const sheetOf = (sheet, lines, titles = NM_TITLES) => {
   const cells = (list, r) => '<row r="' + r + '">' + list.map((v, i) => (v === null ? '' : '<c r="' + String.fromCharCode(65 + i) + r + '" t="inlineStr"><is><t>' + v + '</t></is></c>')).join('') + '</row>';

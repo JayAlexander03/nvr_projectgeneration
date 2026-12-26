@@ -7,6 +7,7 @@
 const { inTransaction } = require('../db');
 const { recordSync, getSetting } = require('./run');
 const { stopIfShrunk, coveredStates, sqlList } = require('./stage');
+const { markInSamples } = require('./assays');
 
 const SOURCE = 'usgs_geochem';
 const PAGE = 2000;
@@ -382,6 +383,7 @@ async function store(db, { read, noShape, apart, layers, basis, finish }) {
     for (const l of layers) {
       await db.query('INSERT INTO geo.sample_layer (medium, edited_at, rows_read, basis) VALUES ($1, $2, $3, $4)', [l.medium, l.editedAt, l.count, basis]);
     }
+    await markInSamples(db); // which analyses beside the scores are among these samples
     const tally = (
       await db.query(
         `SELECT count(*)::int AS samples, count(*) FILTER (WHERE geom IS NULL)::int AS nowhere,

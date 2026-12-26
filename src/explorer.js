@@ -73,6 +73,8 @@ async function readSetup(db) {
     sampled: (await db.query('SELECT EXISTS (SELECT 1 FROM app.township_geochem) AS yes')).rows[0].yes,
     claims: { ...claims, asOf },
     withdrawalsWithoutShape: hidden,
+    // What is high among the analyses shown beside the scores, per mineral with enough of them.
+    assayLevels: Object.fromEntries((await db.query('SELECT mineral_code, high::text::float8 AS high, top::text::float8 AS top FROM app.assay_level' /* the decimals a tile holds */)).rows.map((r) => [r.mineral_code, { high: r.high, top: r.top }])),
   };
 }
 
@@ -154,10 +156,14 @@ async function nearbyMinerals(db, sectionId, km) {
        UNION ALL
        SELECT c.code, ${whyNotFor('m', 'c')}, m.* FROM found m JOIN app.commodity_shown c ON ${showsUncounted('m', 'c')}
      )
-     SELECT commodity, "whyNot", dep_id AS id, site_name AS name, dev_status AS status, url, note, coalesce(deposit_kind, repeat_kind) AS deposit, km::float8 AS km,
+     SELECT commodity, "whyNot", dep_id AS id, site_name AS name, dev_status AS status, url, note, g.geology, g.source AS "geologySource", coalesce(deposit_kind, repeat_kind) AS deposit, km::float8 AS km,
             (SELECT s.title FROM meta.source s WHERE s.code = r.source_code) AS source,
             coalesce(all_commodities, (SELECT string_agg(x.name, ', ' ORDER BY x.line, x.name) FROM geo.mrds_commodity x WHERE x.dep_id = r.dep_id)) AS commodities
        FROM (SELECT *, row_number() OVER (PARTITION BY commodity, "whyNot" IS NULL ORDER BY km, dep_id) AS place FROM rated) r
+       LEFT JOIN LATERAL (
+         -- The geology stands on Utah's own record, and another list's record of the same mine may be the one shown.
+         SELECT o.geology, (SELECT s.title FROM meta.source s WHERE s.code = o.source_code) AS source FROM geo.mrds o
+          WHERE o.geology IS NOT NULL AND (o.dep_id = coalesce(r.duplicate_of, r.dep_id) OR o.duplicate_of = coalesce(r.duplicate_of, r.dep_id)) ORDER BY o.dep_id <> r.dep_id, o.dep_id LIMIT 1) g ON true
       WHERE place <= CASE WHEN "whyNot" IS NULL THEN 10 ELSE 5 END ORDER BY commodity, "whyNot" IS NOT NULL, place`,
     [sectionId, km]
   );
@@ -188,6 +194,57 @@ async function readGeochem(db, section, km) {
     };
   }
   return { figures, samples, minSites: Number(await getSetting(db, 'geochem_min_sites')) };
+}
+
+// Analyses near a section, per commodity shown: the richest first, as they were taken of what looked best. What was worked up
+// before it was analysed comes last, whatever its grade.
+const ASSAYS = 10;
+async function nearbyAssays(db, sectionId, km) {
+  const { rows } = await db.query(
+    `WITH near AS MATERIALIZED (
+       SELECT a.*, ST_Distance(a.geom::geography, s.geom::geography) / 1000 AS km
+         FROM land.section s JOIN geo.assay a ON a.geom && ${around('s.geom', '$2::float8')} AND ${near('a.geom', 's.geom', '$2::float8')}
+        WHERE s.section_id = $1 AND NOT a.repeats
+     ), rated AS (
+       SELECT v.mineral_code AS commodity, v.kind, v.ppm, v.ppm_to, v.parts, a.*,
+              count(*) OVER w AS total, count(*) FILTER (WHERE v.kind IN ('value', 'more', 'range')) OVER w AS hits,
+              row_number() OVER (PARTITION BY v.mineral_code ORDER BY v.kind NOT IN ('value', 'more', 'range'), a.medium = 'concentrate', v.ppm DESC NULLS LAST, a.km, a.id) AS rank
+         FROM near a JOIN geo.assay_value v ON v.assay_id = a.id JOIN app.commodity_shown c ON c.code = v.mineral_code
+       WINDOW w AS (PARTITION BY v.mineral_code)
+     )
+     SELECT commodity, total::int, hits::int, kind, ppm::float8, ppm_to::float8 AS "ppmTo", parts, id::int, number, medium, place, site, details, collected, in_samples AS "inSamples", km::float8 AS km,
+            (SELECT title FROM meta.source WHERE code = source_code) AS source
+       FROM rated WHERE rank <= $3 ORDER BY commodity, rank`,
+    [sectionId, km, ASSAYS]
+  );
+  const found = {};
+  for (const { commodity, total, hits, ...r } of rows) {
+    found[commodity] ??= { total, found: hits, richest: [] };
+    if (['value', 'more', 'range'].includes(r.kind)) found[commodity].richest.push(r);
+  }
+  return found;
+}
+
+async function nearbyReports(db, sectionId, km) {
+  return (await db.query(
+    `SELECT r.id, r.title, r.company, r.commodities, r.minerals AS codes, r.year, r.kind, r.url, (ST_Distance(r.geom::geography, s.geom::geography) / 1000)::float8 AS km
+       FROM land.section s JOIN geo.report r ON r.geom && ${around('s.geom', '$2::float8')} AND ${near('r.geom', 's.geom', '$2::float8')}
+      WHERE s.section_id = $1 AND EXISTS (SELECT 1 FROM app.commodity_shown c WHERE c.code = ANY (r.minerals)) ORDER BY r.year DESC NULLS LAST, km, r.id`,
+    [sectionId, km]
+  )).rows;
+}
+
+// Industrial minerals on the section itself, whatever commodity is picked.
+async function potentialOf(db, sectionId) {
+  return (await db.query(
+    `SELECT * FROM (
+       SELECT p.what, p.rank, m.holding, string_agg(DISTINCT p.unit, ', ' ORDER BY p.unit) AS units, string_agg(DISTINCT p.reference, '; ' ORDER BY p.reference) AS "references",
+              (ST_Area(ST_Intersection(ST_Union(p.geom), s.geom)::geography) / nullif(ST_Area(s.geom::geography), 0))::float8 AS share
+         FROM land.section s JOIN geo.potential p ON ST_Intersects(p.geom, s.geom) JOIN app.mineral m ON m.code = p.mineral_code
+        WHERE s.section_id = $1 GROUP BY p.what, p.rank, m.holding, s.geom) x
+      WHERE share >= ${MIN_SHARE} ORDER BY rank, share DESC, what`,
+    [sectionId]
+  )).rows;
 }
 
 // Withdrawals that close land and have no shape, by the township their land description names. BLM often
@@ -332,6 +389,9 @@ async function readPlace(db, lon, lat) {
     geochem: section ? await readGeochem(db, section, scores.nearbyKm) : null,
     minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
     deposits: section ? await nearbyDeposits(db, section.section_id, scores.nearbyKm) : [],
+    assays: section ? await nearbyAssays(db, section.section_id, scores.nearbyKm) : {},
+    reports: section ? await nearbyReports(db, section.section_id, scores.nearbyKm) : [],
+    potential: section ? await potentialOf(db, section.section_id) : [],
   };
 }
 

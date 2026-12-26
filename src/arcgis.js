@@ -130,8 +130,14 @@ function createArcgisClient({
 
   // Features as GeoJSON in EPSG:4326. `partial` means the server cut the reply.
   async function features(layerUrl, {
-    where, fields = ['*'], returnGeometry = true, geometryPrecision, maxAllowableOffset,
+    where, fields = ['*'], returnGeometry = true, geometryPrecision, maxAllowableOffset, plainTable = false,
   }) {
+    // Some servers refuse GeoJSON for a table without shapes.
+    if (plainTable) {
+      const body = await query(layerUrl, { f: 'json', where, outFields: fields.join(','), returnGeometry: 'false' });
+      if (!Array.isArray(body.features)) throw new ArcgisError(layerUrl + ': no rows in the reply');
+      return { features: body.features.map((row) => ({ properties: row.attributes, geometry: null })), partial: Boolean(body.exceededTransferLimit) };
+    }
     const body = await query(layerUrl, {
       f: 'geojson',
       where,
@@ -166,6 +172,7 @@ function createArcgisClient({
     where = '1=1',
     fields = ['*'],
     returnGeometry = true,
+    plainTable = false,
     geometryPrecision,
     fallbackOffset,
     pageSize = 2000,
@@ -192,6 +199,7 @@ function createArcgisClient({
         where: '(' + where + ') AND ' + range,
         fields: wanted,
         returnGeometry,
+        plainTable,
         geometryPrecision,
         maxAllowableOffset: offset,
       });

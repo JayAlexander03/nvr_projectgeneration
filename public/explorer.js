@@ -113,6 +113,9 @@ const GROUPS = {
   minerals: ['minerals-uncounted', 'minerals', 'minerals-placer'],
   deposits: ['deposits'],
   samples: ['samples'],
+  assays: ['assays'],
+  reports: ['reports'],
+  potential: ['potential-fill', 'potential-line'],
   staked: ['township-staked', 'section-staked', 'section-near-staked', 'cell-staked'],
   estate: ['estate-fill'],
   candidates: ['candidates-casing', 'candidates-line', 'candidates-rejected', 'candidate-labels'],
@@ -179,6 +182,9 @@ function buildStyle() {
     { id: 'estate-fill', type: 'fill', ...from('mineral-estate'), paint: {
       'fill-color': ['match', ['get', 'class'], 'hardrock', COLOR.mineral, ['not_hardrock', 'acquired'], '#7a5230', '#787878'], 'fill-opacity': 0.35, 'fill-antialias': false } },
 
+    { id: 'potential-fill', type: 'fill', ...from('potential'), paint: { 'fill-color': '#8a4b08', 'fill-opacity': ['match', ['get', 'rank'], 'high', 0.45, 0.18], 'fill-antialias': false } },
+    { id: 'potential-line', type: 'line', ...from('potential'), paint: { 'line-color': '#8a4b08', 'line-width': ['match', ['get', 'rank'], 'high', 1.6, 0.7], 'line-opacity': 0.9 } },
+
     { id: 'designations-fill', type: 'fill', ...from('designations'), filter: closing,
       paint: { 'fill-color': COLOR.closed, 'fill-opacity': 0.3, 'fill-antialias': false } },
     { id: 'wsa-fill', type: 'fill', ...from('designations'), filter: ['!', closing],
@@ -235,6 +241,8 @@ function buildStyle() {
     { id: 'candidates-rejected', type: 'line', source: 'candidates', filter: ['==', ['get', 'status'], 'Rejected'],
       paint: { 'line-color': COLOR.candidate, 'line-width': 1.5, 'line-dasharray': [2, 2] } },
 
+    { id: 'assays', type: 'symbol', ...from('assays'), minzoom: 8, layout: {
+      'icon-image': 'assay-low', 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.35, 11, 0.6, 14, 1], 'icon-allow-overlap': true } },
     { id: 'samples', type: 'circle', ...from('samples'), minzoom: 10, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2, 14, 5],
       'circle-stroke-color': ['match', ['get', 'medium'], 'rock', COLOR.ink, '#ffffff'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 13, 1.2] } },
@@ -247,6 +255,8 @@ function buildStyle() {
     { id: 'minerals-placer', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 11, 4, 14, 6], 'circle-color': COLOR.placer,
       'circle-stroke-color': ['match', ['get', 'deposit_kind'], 'both', COLOR.mineral, '#ffffff'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.5] } },
+    { id: 'reports', type: 'symbol', ...from('reports'), minzoom: 5, layout: {
+      'icon-image': 'report', 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.4, 9, 0.75, 13, 1], 'icon-allow-overlap': true } },
     { id: 'deposits', type: 'symbol', ...from('deposits'), minzoom: 4, layout: {
       'icon-image': ['case', ['!', ['get', 'has_resource']], 'deposit-past', ['get', 'is_placer'], 'deposit-placer', 'deposit'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.35, 8, 0.65, 13, 1], 'icon-allow-overlap': true,
       'symbol-sort-key': ['case', ['get', 'has_resource'], 1, 0] } },
@@ -283,10 +293,10 @@ function addLabels() {
   }
 }
 
-const OFF_AT_FIRST = ['samples', 'estate', 'open-withdrawals'];
+const OFF_AT_FIRST = ['samples', 'assays', 'reports', 'potential', 'estate', 'open-withdrawals'];
 const isOn = (group) => state.layers[group] ?? !OFF_AT_FIRST.includes(group);
 // Fills that would hide or be mistaken for the colours of the scores.
-const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill', 'estate-fill'];
+const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill', 'estate-fill', 'potential-fill'];
 const UNDER_CELLS = [...UNDER_SCORES, 'designations-fill', 'wsa-fill', 'withdrawals-fill'];
 const inGround = () => state.colour === 'ground' && Boolean(scoredFor('ground')) && !outlining();
 const isUnder = (id) => (outlining() || inGround() ? UNDER_CELLS.includes(id) : Boolean(state.colour && scoredFor(state.colour)) && UNDER_SCORES.includes(id));
@@ -383,8 +393,8 @@ function applyScores() {
     if (c.metals_doubt && ['availability', 'split'].includes(state.colour)) $('score-note').textContent += ' Ground closed except to metals is counted in. ' + c.metals_doubt;
     if (c.holding_note && (state.colour === 'availability' ? isStaked(c) : ['prospectivity', 'split'].includes(state.colour))) $('score-note').textContent += ' ' + c.holding_note;
     if (!scoredFor(state.colour)) $('score-note').textContent = 'Not scored yet: run a sync from Data health.';
-    else $('score-note').textContent += state.colour === 'ground' ? ' Claims and withdrawals are drawn as outlines; surface managers, designations and mineral ownership are left out. Who owns the minerals is not checked here: see the report. In California land can look more open than it is: the Forest Service publishes few of its withdrawals there.'
-      : ' Claims are drawn as outlines and surface managers are left out while the grid is coloured.';
+    else $('score-note').textContent += state.colour === 'ground' ? ' Claims, withdrawals and industrial mineral potential are drawn as outlines; surface managers, designations and mineral ownership are left out. Who owns the minerals is not checked here: see the report. In California land can look more open than it is: the Forest Service publishes few of its withdrawals there.'
+      : ' Claims and industrial mineral potential are drawn as outlines and surface managers are left out while the grid is coloured.';
   }
   // Geochemistry has no figure per section, so its townships stay when zoomed in.
   const byTownship = state.colour === 'geochem';
@@ -405,7 +415,7 @@ function applyScores() {
   $('score-title').textContent = { township: 'Good sections in each township', section: 'Evidence of ' + c.name.toLowerCase() + ' in each section, 0 to 100', cell: 'Evidence of ' + c.name.toLowerCase() + ' in each 40-acre cell, 0 to 100' }[groundLevel()];
   $('score-key').hidden = !steps || !scoredFor(state.colour) || (byTownship && !hasFigure(c)) || (ground && !isStaked(c)) || outlining();
   if (steps && outlining()) $('score-note').textContent = 'The grid is not coloured while a candidate is outlined.';
-  for (const group of ['claims', 'placed', 'surface', 'estate', 'designations', 'withdrawals', 'staked']) applyVisibility(group);
+  for (const group of ['claims', 'placed', 'surface', 'estate', 'potential', 'designations', 'withdrawals', 'staked']) applyVisibility(group);
   groundCells?.refresh();
 }
 
@@ -439,6 +449,8 @@ function applyCommodity() {
   for (const li of document.querySelectorAll('.deposit-kinds')) li.hidden = !listed;
   $('minerals-key').textContent = c.name + ' mines and occurrences, from zoom 8: USGS MRDS up to 2011, and newer USGS and state lists';
   drawSamples(c);
+  drawAssays(c);
+  map.setFilter('reports', ['has', 'c_' + c.code]);
   $('outline-start').disabled = Boolean(refusal());
   $('outline-start').title = refusal();
   applyScores();
@@ -454,6 +466,46 @@ function drawSamples(c) {
   const texts = !isSampled(c) ? ['Single samples are only kept for gold, silver, copper, rare earth elements and fluorite'] : c.code === 'f' ? ['Fluorine under 1,000 ppm', '1,000 to 4,999 ppm', '5,000 ppm and more']
     : [c.name + ': like most samples of its kind and method', 'Higher than 80% of them', 'Higher than 95% of them'];
   ['low', 'high', 'top'].forEach((id, i) => { $('sample-' + id).textContent = texts[i] ?? ''; $('sample-' + id).closest('li').hidden = texts[i] === undefined; });
+}
+
+// What the laboratory measured is the element: fluorite is about half fluorine. Rare earths are all of them here, not three.
+const analysed = (c) => (c.code === 'ree' ? c.name : measured(c)[0].toUpperCase() + measured(c).slice(1));
+
+// Analyses of the commodity picked: high and top as found among these analyses themselves. The richest lies on top.
+function drawAssays(c) {
+  const field = 'v_' + c.code;
+  const level = setup.assayLevels[c.code];
+  const amount = ['coalesce', ['get', field], 0];
+  map.setFilter('assays', ['has', field]);
+  map.setLayoutProperty('assays', 'icon-image', level ? ['step', amount, 'assay-low', level.high, 'assay-high', Math.max(level.top, level.high * 1.000001), 'assay-top'] : 'assay-low');
+  map.setLayoutProperty('assays', 'symbol-sort-key', amount);
+  $('assay-low').textContent = level ? analysed(c) + ' analysed: less than ' + grade(level.high, c.code) + ', not found, or concentrated before it was analysed (see the report)' : 'Too few analyses of ' + analysed(c).toLowerCase() + ' to say what is high';
+  $('assay-high').textContent = level ? 'From ' + grade(level.high, c.code) + ': the highest quarter' : '';
+  $('assay-top').textContent = level ? 'From ' + grade(level.top, c.code) + ': the highest twentieth' : '';
+  for (const id of ['assay-high', 'assay-top']) $(id).closest('li').hidden = !level;
+}
+
+// A square, to stand apart from the round samples of the USGS.
+function square(fill) {
+  const size = 22;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) {
+    const edge = Math.min(x, y, size - 1 - x, size - 1 - y);
+    data.set(edge < 2 ? [255, 255, 255, 255] : edge < 5 ? [28, 32, 24, 255] : [...fill, 255], (y * size + x) * 4);
+  }
+  return { width: size, height: size, data };
+}
+
+// A sheet of paper with lines of writing.
+function sheet() {
+  const [width, height] = [24, 30];
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+    const edge = Math.min(x, y, width - 1 - x, height - 1 - y);
+    const line = x > 6 && x < width - 7 && y > 6 && y < height - 6 && y % 5 < 2;
+    data.set(edge < 2 ? [255, 255, 255, 255] : edge < 5 || line ? [91, 63, 140, 255] : [255, 255, 255, 255], (y * width + x) * 4);
+  }
+  return { width, height, data };
 }
 
 // Blue stripes on nothing, to lie over any colour.
@@ -616,7 +668,8 @@ function mineralBlock(place) {
     table(['Site', 'Source', 'Status', 'Commodities', { text: 'Distance', n: true }], here.map((m) => row(
       el('td', {}, /^https?:/.test(m.url || '') ? el('a', { href: m.url, target: '_blank', rel: 'noopener noreferrer' }, m.name || m.id) : m.name || m.id,
         m.deposit && DEPOSITS[m.deposit] ? tag(...DEPOSITS[m.deposit]) : null,
-        m.whyNot ? tag('not counted', 'Shown, but not part of the score: ' + WHY_NOT[m.whyNot] + '.') : null, m.note ? el('span', { className: 'note' }, ' ' + m.note) : null),
+        m.whyNot ? tag('not counted', 'Shown, but not part of the score: ' + WHY_NOT[m.whyNot] + '.') : null, m.note ? el('span', { className: 'note' }, ' ' + m.note) : null,
+        m.geology ? el('details', {}, el('summary', {}, 'Geology, from ' + m.geologySource), el('span', { className: 'note' }, m.geology)) : null),
       m.source, m.status || '', m.commodities || '', num(m.km < 0.05 ? 'here' : m.km.toFixed(1) + ' km')))));
 }
 
@@ -635,6 +688,49 @@ function depositBlock(place) {
         d.sources ? el('span', { className: 'note' }, ' Sources: ' + d.sources + '.') : null,
         ...links(d.links).flatMap((u, i) => [' ', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, 'Link ' + (i + 1))])),
       num(d.km < 0.05 ? 'here' : d.km.toFixed(1) + ' km')))));
+}
+
+// Rich ore in percent, the rest in ppm; gold and silver in ounces per ton too, as miners write them.
+const short = (n) => (n >= 100 ? count(Math.round(n)) : String(Number(n.toPrecision(3))));
+const grade = (n, code) => (n >= 10000 ? short(n / 10000) + '%' : short(n) + ' ppm') + (['au', 'ag'].includes(code) && n >= 0.1 ? ' (' + short(n / 34.2857) + ' oz per ton)' : '');
+const gradeOf = (a, code) => (a.kind === 'range' ? 'between ' + grade(a.ppm, code) + ' and ' + grade(a.ppmTo, code) : (a.kind === 'more' ? 'more than ' : '') + grade(a.ppm, code));
+const ASSAY_PLACES = { section: 'somewhere in the section', quarter: 'somewhere in the quarter section' };
+
+// What other sources found nearby. Beside the score, never part of it: people took these samples where they hoped for ore.
+function assayBlock(place) {
+  const c = commodity();
+  const here = place.assays[c.code];
+  if (!here) return null;
+  return block('Analyses for ' + analysed(c).toLowerCase(),
+    el('p', {}, plural(here.total, 'analysis', 'analyses') + ' here or within ' + place.scores.nearbyKm + ' km; ' + analysed(c).toLowerCase() + ' was measured in ' + (here.found === here.total ? 'all of them' : count(here.found)) + '.'
+      + (here.total > here.found ? ' In the others there was none, a trace, or less than the method can see.' : '')),
+    here.richest.length === 0 ? null : table(['Sample', 'Value', 'Source', { text: 'Distance', n: true }], here.richest.map((a) => row(
+      el('td', {}, a.site || a.number, a.medium === 'concentrate' ? tag('concentrated', 'A concentrate, black sand, amalgam, slag or bullion: its grade is not that of the ground.') : null,
+        a.inSamples ? tag('also USGS sample', 'The same analysis is among the USGS samples under Geochemistry.') : null,
+        el('span', { className: 'note' }, ' ' + [a.site ? 'No. ' + a.number : null, a.medium === 'rock' || a.medium === 'concentrate' ? null : a.medium, a.details].filter(Boolean).join('; '))),
+      gradeOf(a, c.code) + (a.parts ? ', sum of ' + a.parts : ''), a.source + (a.collected ? ', ' + a.collected : ''),
+      num((a.km < 0.05 ? 'here' : a.km.toFixed(1) + ' km') + (ASSAY_PLACES[a.place] ? ', ' + ASSAY_PLACES[a.place] : ''))))),
+    el('p', { className: 'note' }, (here.found > here.richest.length ? 'The ' + here.richest.length + ' richest are shown. ' : '') + 'They were mostly taken where somebody hoped for ore, and of the best-looking rock, so they do not tell the grade of the ground. ' + (c.code === 'f' ? 'Pure fluorite holds 48.7% fluorine. ' : '') + 'Not part of any score.'));
+}
+
+function reportBlock(place) {
+  const c = commodity();
+  const here = place.reports.filter((r) => r.codes.includes(c.code));
+  if (here.length === 0) return null;
+  return block('Technical reports on ' + c.name.toLowerCase(),
+    el('p', { className: 'note' }, 'Reports that companies filed, collected by the Nevada survey and nearly all on projects in Nevada, with their point here or within ' + place.scores.nearbyKm + ' km. A project covers more ground than its point. Not part of any score.'),
+    table(['Project', 'Company', 'Commodities', { text: 'Year', n: true }, { text: 'Distance', n: true }], here.map((r) => row(
+      el('td', {}, /^https:/.test(r.url || '') ? el('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer' }, r.title) : r.title, el('span', { className: 'note' }, r.kind ? ' ' + r.kind : '')),
+      r.company || '', r.commodities || '', num(String(r.year ?? '')), num(r.km < 0.05 ? 'here' : r.km.toFixed(1) + ' km')))));
+}
+
+const HELD = { claim: 'Held by a mining claim', depends: 'Claimed only if of an uncommon kind; else sold', lease: 'Leased from the government, not claimed', sale: 'Sold by the government, not claimed' };
+function potentialBlock(place) {
+  if (place.potential.length === 0) return null;
+  return block('Industrial mineral potential',
+    el('p', { className: 'note' }, 'What the Utah Geological Survey ranks high or moderate on this section, from geological maps. Whatever commodity is picked. Not part of any score.'),
+    table(['Mineral', 'Rank', 'Rock', { text: 'Share', n: true }], place.potential.map((p) => row(
+      el('td', {}, p.what, el('span', { className: 'note' }, ' ' + HELD[p.holding] + '.')), p.rank, el('td', {}, p.units || '', p.references ? el('span', { className: 'note' }, ' ' + p.references) : null), num(share(p.share))))));
 }
 
 const ppm = (v) => {
@@ -804,7 +900,7 @@ function drawReport(place) {
   }
 
   body.push(estateBlock(place));
-  if (section) body.push(...[depositBlock(place), mineralBlock(place), geochemBlock(place)].filter(Boolean));
+  if (section) body.push(...[depositBlock(place), mineralBlock(place), reportBlock(place), assayBlock(place), geochemBlock(place), potentialBlock(place)].filter(Boolean));
 
   body.push(el('p', { className: 'note foot' },
     (setup.claims.asOf ? 'Claims copied from BLM on ' + date(setup.claims.asOf) + '. ' : '') +
@@ -1026,6 +1122,10 @@ async function start() {
     map.addImage('deposit', diamond([63, 184, 165]), { pixelRatio: 2 });
     map.addImage('deposit-placer', diamond([154, 106, 0]), { pixelRatio: 2 });
     map.addImage('deposit-past', diamond([255, 255, 255]), { pixelRatio: 2 });
+    map.addImage('assay-low', square([185, 179, 165]), { pixelRatio: 2 });
+    map.addImage('assay-high', square([208, 138, 30]), { pixelRatio: 2 });
+    map.addImage('assay-top', square([140, 28, 19]), { pixelRatio: 2 });
+    map.addImage('report', sheet(), { pixelRatio: 2 });
     addLabels();
     for (const group of Object.keys(GROUPS)) applyVisibility(group);
     applyCommodity();

@@ -164,6 +164,29 @@ const LAYERS = {
     sql: (shape) => `SELECT ${shape('e.geom')} AS geom, e.class
                        FROM land.mineral_estate e, tile WHERE e.class <> 'none' AND e.geom && tile.box`,
   },
+  // Analyses shown beside the scores: v_au ... in ppm for each commodity shown, 0 where it was looked for and not found.
+  // Of something worked up before it was analysed, the grade says nothing of the ground, so that counts as 0 too.
+  assays: {
+    minzoom: 8, detailFrom: 8,
+    sql: (shape) => `SELECT ${shape('a.geom')} AS geom, a.medium, x.found
+                       FROM geo.assay a CROSS JOIN tile CROSS JOIN LATERAL (
+                         SELECT jsonb_object_agg('v_' || c.code, CASE WHEN v.kind IN ('value', 'more', 'range') AND a.medium <> 'concentrate' THEN v.ppm ELSE 0 END) AS found
+                           FROM geo.assay_value v JOIN app.commodity_shown c ON c.code = v.mineral_code WHERE v.assay_id = a.id) x
+                      WHERE NOT a.repeats AND a.geom && tile.box AND x.found IS NOT NULL`,
+  },
+  // Technical reports, with c_au ... for each commodity they are about.
+  reports: {
+    minzoom: 5, detailFrom: 5,
+    sql: (shape) => `SELECT ${shape('r.geom')} AS geom, r.title, x.shown
+                       FROM geo.report r CROSS JOIN tile CROSS JOIN LATERAL (
+                         SELECT jsonb_object_agg('c_' || c.code, true) AS shown FROM app.commodity_shown c WHERE c.code = ANY (r.minerals)) x
+                      WHERE r.geom && tile.box AND x.shown IS NOT NULL`,
+  },
+  // Utah's industrial mineral potential, whatever commodity is picked.
+  potential: {
+    minzoom: 7, detailFrom: 13,
+    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.what, p.rank FROM geo.potential p, tile WHERE p.geom && tile.box`,
+  },
   // Samples with their place among those of the same kind and method: r_au, r_ag ... And v_f, the fluorine in ppm.
   samples: {
     minzoom: 10, detailFrom: 10,

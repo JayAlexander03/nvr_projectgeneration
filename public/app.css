@@ -298,6 +298,15 @@ textarea { padding: 8px 10px; resize: vertical; }
 .dot.top { background: #8c1c13; }
 .swatch.hardrock { background: rgb(0 121 140 / .4); }
 .swatch.leased { background: rgb(122 82 48 / .4); }
+.swatch.potential-high { background: rgb(138 75 8 / .45); border: 1.6px solid #8a4b08; }
+.swatch.potential-moderate { background: rgb(138 75 8 / .18); border: 1px solid #8a4b08; }
+.square { flex: none; display: inline-block; width: 10px; height: 10px; border: 1.5px solid #1c2018; }
+.square.low { background: #b9b3a5; }
+.square.high { background: #d08a1e; }
+.square.top { background: #8c1c13; }
+.sheet { flex: none; display: inline-block; width: 9px; height: 12px; border: 1.5px solid #5b3f8c; background: linear-gradient(#5b3f8c, #5b3f8c) center / 5px 1.5px no-repeat #fff; }
+#report td details { margin: 0; }
+#report td summary { padding: 2px 0; }
 .swatch.unknown { background: rgb(120 120 120 / .4); }
 #ops-box { margin-top: 18px; }
 .cases { list-style: none; margin: 6px 0 0; padding: 0; }

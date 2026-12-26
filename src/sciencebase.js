@@ -11,6 +11,9 @@ const FILE = /^MCS(\d{4})_Commodities_Data\.csv$/;
 // Critical Mineral Deposits of the United States: later versions replace the files of the same item.
 const DEPOSITS = '6464de5bd34ec179a83d9e6c';
 const DEPOSITS_FILE = /^critical_mineral_deposits_v(\d+(?:\.\d+)?)\.zip$/;
+// Geochemistry of the Earth Mapping Resources Initiative: a new version replaces the files of the same item.
+const EARTH_MRI = '601963c6d34edf5c66f0d0e5';
+const EARTH_MRI_FILE = 'EMRI_Data.csv';
 const ITEM_ID = /^[0-9a-f]{24}$/;
 const RETRY_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
@@ -74,13 +77,20 @@ function createScienceBase({ fetch: fetchFn = globalThis.fetch, sleep = wait, re
     return { version: found.version, ...checked(DEPOSITS, found.file, 'the list of deposits') };
   }
 
+  async function earthMri() {
+    const item = await json(HOME + 'item/' + EARTH_MRI + '?format=json');
+    const file = (item.files ?? []).find((f) => f.name === EARTH_MRI_FILE);
+    if (!file) throw fail('Earth MRI has no file ' + EARTH_MRI_FILE + '. The USGS may have changed its layout');
+    return { version: /ver(?:sion|\.)? ?(\d+(?:\.\d+)?)/i.exec(item.title + ' ' + (item.citation ?? ''))?.[1] ?? null, ...checked(EARTH_MRI, file, 'the Earth MRI table') };
+  }
+
   async function download(release) {
     const bytes = await read(release.fileUrl);
     if (crypto.createHash('md5').update(bytes).digest('hex') !== release.md5) throw fail('the file did not arrive whole');
     return bytes;
   }
 
-  return { latest, deposits, download };
+  return { latest, deposits, earthMri, download };
 }
 
 module.exports = { createScienceBase };

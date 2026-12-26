@@ -61,6 +61,9 @@ Likely open ground within 5 km of a known deposit with a documented resource, wh
 **Geochemistry**
 A 0 to 100 figure for a township: where its sediment and soil samples stand among all samples of the same kind and method. About 50 is ordinary. Shown beside prospectivity, never part of it.
 
+**Analysis**
+A laboratory result of one sample from Earth MRI, New Mexico or Oregon, shown beside the scores and never in them. Unlike a geochemical sample of the USGS it feeds no township figure.
+
 **Grid**
 Township, section, and quarter-quarter section (40 acres). The map shows larger cells when zoomed out and smaller cells when zoomed in.
 

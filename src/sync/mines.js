@@ -110,8 +110,24 @@ function utah(rows) {
         importance: has('MAJOR', mineral) ? 'Primary' : has('MINOR', mineral) ? 'Secondary' : has('OCCURRENCE', mineral) ? 'Tertiary' : 'Unknown',
       })),
       note: joined(sentence('Also called', p.SYNONYM), sentence('Ore minerals', p.ORE_MINERALS)),
+      geology: utahGeology(p),
     };
   });
+}
+
+// What Utah says of the geology of a mine, for the reader only. It writes in capitals, with semicolons for commas.
+const UTAH_MODEL = /^\d+[A-Z]*(?:\.\d+)? +/; // the number of a deposit model of the USGS before its name
+function utahGeology(p) {
+  // No production is worth telling; no alteration on record is not.
+  const told = (value, none = false) => { const t = text(value); return t === null || /^(unknown|undetermined|und|unf|n\/?a)\.?$/i.test(t) || (!none && /^none\.?$/i.test(t)) ? null : t.charAt(0).toUpperCase() + t.slice(1).toLowerCase(); };
+  const both = (...values) => [...new Set(values.map((v) => told(v)).filter(Boolean))].join(', ') || null;
+  return joined(
+    sentence('Deposit model', told(text(p.DEP_MODEL)?.replace(UTAH_MODEL, ''))), sentence('Form', told(p.DEP_FORM)), sentence('Host rock', both(p.HR_FORMATION, p.HR_TYPE)),
+    sentence('Alteration', told(p.ALTERATION)), sentence('Structure', told(p.LOCAL_STRUCTURE)), sentence('Ore controlled by', told(p.ORE_CONTROL)),
+    sentence('Strike and dip', [p.STRIKE, p.DIP].map(text).filter(Boolean).join(', ')), sentence('Intrusion or volcanic rock', both(p.IGNEOUS_NAME, p.IGNEOUS_TYPE)), sentence('Other minerals', told(p.NON_ORE_MINERALS)),
+    sentence('Size of the deposit', told(p.DEP_SIZE)), sentence('Production', [...new Set([told(p.PRODUCTION, true), told(p.PRODUCT_COM)].filter(Boolean))].join(', ') || null), sentence('Workings', told(p.WORKINGS, true)),
+    sentence('Depth of workings', Number(p.WORK_DEPTH_FT) > 0 ? text(p.WORK_DEPTH_FT) + ' feet' : null), sentence('Remarks', told(p.GEOLOGY_COM))
+  );
 }
 
 // Wyoming marks each commodity with a code it does not explain. T stands on ordinary amounts in analyses
@@ -398,7 +414,9 @@ const PLANS = {
   mines_id: { short: 'id', records: idaho, layers: [{ name: /^Mines$/, fields: ['IGSID', 'NameList', 'CommodityList', 'Placer', 'Producer'] }] },
   mines_ut: {
     short: 'ut', records: utah, numberFromPlace: true,
-    layers: [{ fields: ['SITE_NAME', 'SYNONYM', 'COMMODITY', 'MAJOR', 'MINOR', 'OCCURRENCE', 'STATUS', 'DEP_TYPE', 'HR_TYPE', 'ORE_MINERALS', 'UTM_E_NAD83', 'UTM_N_NAD83'] }],
+    layers: [{ fields: ['SITE_NAME', 'SYNONYM', 'COMMODITY', 'MAJOR', 'MINOR', 'OCCURRENCE', 'STATUS', 'DEP_TYPE', 'HR_TYPE', 'ORE_MINERALS', 'UTM_E_NAD83', 'UTM_N_NAD83',
+      'DEP_MODEL', 'DEP_FORM', 'HR_FORMATION', 'ALTERATION', 'LOCAL_STRUCTURE', 'ORE_CONTROL', 'STRIKE', 'DIP', 'IGNEOUS_NAME', 'IGNEOUS_TYPE', 'NON_ORE_MINERALS', 'DEP_SIZE', 'PRODUCTION', 'PRODUCT_COM',
+      'WORKINGS', 'WORK_DEPTH_FT', 'GEOLOGY_COM'] }],
   },
   mines_wy: {
     short: 'wy', records: wyoming,
@@ -750,16 +768,16 @@ function syncMines(code, { read = createDownloader('New Mexico Bureau of Geology
 
     await db.query('DROP TABLE IF EXISTS pg_temp.stage_mine');
     await db.query(
-      `CREATE TEMP TABLE stage_mine (dep_id text, site_name text, dev_status text, url text, all_commodities text, note text,
+      `CREATE TEMP TABLE stage_mine (dep_id text, site_name text, dev_status text, url text, all_commodities text, note text, geology text,
               mrds_number text, deposit_kind text, state text, other_names text[], same_as text[], commodities jsonb, geom geometry(Point, 4326))`
     );
     await db.query(
-      `INSERT INTO stage_mine (dep_id, site_name, dev_status, url, all_commodities, note, mrds_number, deposit_kind, other_names, same_as, commodities, geom)
-       SELECT dep_id, name, status, url, all_commodities, note, mrds_number, deposit_kind, other_names, same_as, commodities, ST_Transform(ST_SetSRID(ST_MakePoint(x, y), srid), 4326)
-         FROM jsonb_to_recordset($1::jsonb) AS t (dep_id text, name text, status text, url text, all_commodities text, note text,
+      `INSERT INTO stage_mine (dep_id, site_name, dev_status, url, all_commodities, note, geology, mrds_number, deposit_kind, other_names, same_as, commodities, geom)
+       SELECT dep_id, name, status, url, all_commodities, note, geology, mrds_number, deposit_kind, other_names, same_as, commodities, ST_Transform(ST_SetSRID(ST_MakePoint(x, y), srid), 4326)
+         FROM jsonb_to_recordset($1::jsonb) AS t (dep_id text, name text, status text, url text, all_commodities text, note text, geology text,
               mrds_number text, deposit_kind text, other_names text[], same_as text[], commodities jsonb, x float8, y float8, srid integer)`,
       [JSON.stringify(usable.map((r) => ({
-        dep_id: r.dep_id, name: text(r.name), status: text(r.status), url: text(r.url), all_commodities: text(r.all), note: text(r.note), mrds_number: r.mrdsNumber ?? null, deposit_kind: r.kind ?? (plan.kindFromName === false ? null : kindByName(r.name)),
+        dep_id: r.dep_id, name: text(r.name), status: text(r.status), url: text(r.url), all_commodities: text(r.all), note: text(r.note), geology: text(r.geology), mrds_number: r.mrdsNumber ?? null, deposit_kind: r.kind ?? (plan.kindFromName === false ? null : kindByName(r.name)),
         other_names: listOf(r.otherNames, r.name), same_as: listOf(r.sameAs),
         commodities: r.commodities.map((c, i) => ({ line: i + 1, name: NAME[c.mineral], code: c.mineral.toUpperCase(), importance: c.importance ?? 'Unknown', why_not: c.whyNot ?? null })),
         x: r.at[0], y: r.at[1], srid: r.srid ?? 4326,
@@ -776,8 +794,8 @@ function syncMines(code, { read = createDownloader('New Mexico Bureau of Geology
       // Deleted, not truncated, so that the map can go on reading.
       await db.query('DELETE FROM geo.mrds WHERE source_code = $1', [code]);
       await db.query(
-        `INSERT INTO geo.mrds (dep_id, site_name, dev_status, state, url, source_code, all_commodities, note, mrds_number, deposit_kind, other_names, same_as, geom)
-         SELECT dep_id, site_name, dev_status, state, url, $1, all_commodities, note, mrds_number, deposit_kind, other_names, same_as, geom FROM stage_mine`,
+        `INSERT INTO geo.mrds (dep_id, site_name, dev_status, state, url, source_code, all_commodities, note, geology, mrds_number, deposit_kind, other_names, same_as, geom)
+         SELECT dep_id, site_name, dev_status, state, url, $1, all_commodities, note, geology, mrds_number, deposit_kind, other_names, same_as, geom FROM stage_mine`,
         [code]
       );
       await db.query(
