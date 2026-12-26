@@ -97,10 +97,11 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
 | `db/migrations/036_mines_all_minerals.sql`, `037_known_deposits.sql`, `038_more_sample_figures.sql`, `039_kind_from_repeats.sql` | Step 5 of the vision: `geo.mrds.deposit_kind` (lode, placer, both); `geo.deposit`, `app.section_deposit`, the view `app.section_deposit_ground` and its township counts; ranks of 27 more minerals in `geo.sample` |
 | `src/sync/mines.js`, `src/sync/mine-minerals.js` | Steps `mines-*`: mine records of the USGS and nine states, and `markMineRepeats`, so that a mine counts once; the words and codes for each of the 76 minerals |
+| `db/migrations/042_four_more_mine_lists.sql`, `043_names_and_numbers_of_mines.sql`, `src/download.js`, `src/xlsx.js` | Four more mine lists: their sources, further names and stated numbers (`geo.mrds.other_names`, `same_as`); the file downloader and the Excel reading, both also used by `monthly-prices` |
 | `src/sync/deposits.js` | Step `deposits`: the USGS list of known deposits. No score reads it |
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
 | `src/sync/geochem.js` | Steps `geochem` and `township-geochem`: USGS samples, their ranks, and a figure per township |
-| `src/sync/steps.js` | The 53 sync steps in running order; add new ones here |
+| `src/sync/steps.js` | The 59 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -109,7 +110,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 268 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 295 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -790,6 +791,24 @@ The proposal, in steps, stopping after each for the owner to look:
 - **BLM's wilderness cases (232107)** in force cover 10.93 million acres; 1.95 million of them lie outside every wilderness, monument and other closed area, 1.78 million on Forest Service land. BLM draws them by whole sections, so they reach past the true boundary. They close that ground all the same. At most 421 sections with good evidence of gold, 394 of silver and 362 of copper are under half open partly for this reason. The largest, Lake Tahoe Basin (CACA106281351, 106,231 acres outside), is no wilderness, so its code may be wrong but its closure may be real.
 - **The owner's list of services** ([docs/Services.docx](docs/Services.docx)) compared with the app's sources: BLM's layers, MRDS, USMIN and the samples come from it. Added since: claim listings per state (claimant names), mines per state (after 2011) and mineral ownership per state. Not used yet: geologic maps, faults, gravity, magnetics, radiometrics, acquisitions, sales, leases and rights-of-way.
 
+### Four more mine lists, 26 December 2026
+
+Built on the owner's word ("Build the mine lists") from [docs/state-sources-survey.md](docs/state-sources-survey.md): the first four of its ten sources. Migrations 042 and 043; readers in `src/sync/mines.js`; reviewed twice, by independent reviewers, against the raw data.
+
+| Step | Records | Repeat a mine already there | Read again |
+| --- | --- | --- | --- |
+| `mines-nv-gold` (Nevada gold and silver deposits, to 2005) | 1,062 | 638 | finished list, loaded once |
+| `mines-wy-u` (Wyoming uranium) | 1,252 | 397 | weekly |
+| `mines-nm-lists` (New Mexico rare earth, tungsten and lithium mines, three Excel files) | 486 | 403 | finished files, loaded once |
+| `mines-co-aml` (Colorado's field inventory of abandoned workings) | 1,320 | 665 | finished list, loaded once |
+
+- **Effect**, sections that are likely open and have evidence of 60 or more: gold in Nevada 10,898 to 11,510 and Colorado 4,592 to 5,123; silver Nevada 9,669 to 10,099, Colorado 4,742 to 5,231; copper Colorado 3,771 to 4,037; fluorite New Mexico 1,429 to 1,498, Colorado 484 to 521; rare earths New Mexico 518 to 635. A few fell because records of one mine are now recognised as such: 16 for rare earths in New Mexico, 9 each for gold and silver in Washington, 2 copper in New Mexico, 1 silver in Idaho. Known districts 24 of 25 (was 23); Northgate, fluorite, is at 58.
+- **Shown, not counted**: Wyoming analyses under 500 ppm uranium and radiation-only readings (`URANIUM_PPM`), uranium in phosphate rock, vanadium marked as a by-product without an amount, a Nevada point for a group whose deposits are listed one by one, and five records whose own township lies kilometres from their point (`MISPLACED`). Left out: Wyoming's unverified places, openings Colorado searched for and did not find, and quarried stone.
+- **Uncertain places**: Wyoming plots a place it is unsure of once in every section it may lie in; that is one record at the middle point, and the note says so. "Two locations" stay two.
+- **When two records are one mine**, changed for all lists: a second name the source gives counts like the name; "Jack No. 2" is "Jack #2"; "Long Park 1" is not "Long Park 15"; a mine whose name differs only in a word such as Mine goes before a neighbour without a name; New Mexico's stated MRDS numbers are followed up to 3 km (`mines_same_number_m`), unless a record of the mine's own name lies on the spot. Mines that Wyoming and New Mexico list one by one are never joined through one nameless record. 343 joins of the older lists changed; they were read one by one against what they were.
+- **Colorado's areas** join a mine of the same metal within 500 m whatever the name, because the survey names a gulch or a ridge. A metal that a mine beside the area already counts for is not counted again (`beside`).
+- The tests now fail when a loader reads a field it did not ask the service for. A fix for Wyoming passed its test and yet did nothing, because two fields were not requested.
+
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
@@ -829,7 +848,9 @@ The proposal, in steps, stopping after each for the owner to look:
 - [x] BLM's 232107 wilderness outlines checked against the wilderness areas (section 10, "Open items worked through").
 - [x] BLM's coarse wilderness outlines keep closing the land outside the wilderness itself (owner, 26 December 2026).
 - [x] The state mine lists, which are not in `docs/Services.docx`, stay (owner, 26 December 2026). The owner also asked for further state survey data.
-- [ ] Ten further sources are worth adding, tested and measured in [docs/state-sources-survey.md](docs/state-sources-survey.md), which also says how often each state list changes. The owner chooses which to build.
+- [x] Four of the ten further sources in [docs/state-sources-survey.md](docs/state-sources-survey.md) are built: the mine lists (section 10, "Four more mine lists").
+- [ ] The other six: Oregon assays, New Mexico analyses, Earth MRI samples, Nevada reports, Utah's extra columns and Utah's potential areas. They would be shown beside the scores. The owner chooses.
+- [ ] For the geologist: is 500 ppm uranium the right floor for an analysis to count, and should vanadium marked only as a by-product stay uncounted?
 - [x] MRDS (Phase 3): loaded from the ArcGIS service, after migration 022.
 - [x] The side sessions `claimants` and `mrds`: folders, branches and databases deleted (owner, 26 December 2026).
 - [x] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) had only the last quarter in `claims.claim_section.quarters`: corrected (section 10, "Open items worked through").

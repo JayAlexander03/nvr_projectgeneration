@@ -18,7 +18,7 @@ const { syncCandidates } = require('./candidates');
 const { syncAvailability, syncProspectivity } = require('./scores');
 const { createHubClient } = require('../hub');
 const { syncUsfsWithdrawals } = require('./usfs-withdrawals');
-const { SOURCES: MINE_SOURCES, syncMines } = require('./mines');
+const { SOURCES: MINE_SOURCES, ONCE: MINES_ONCE, syncMines } = require('./mines');
 const { SOURCES: ESTATE_SOURCES, syncMineralEstate } = require('./mineral-estate');
 const { syncCellMinerals } = require('./cell-minerals');
 const { syncGeochem, syncTownshipGeochem } = require('./geochem');
@@ -65,7 +65,7 @@ const STEPS = {
   // The USGS stopped updating it in 2011. After the grid, to say how many records lie outside it.
   mrds: { source: 'usgs_mrds', once: true, run: syncMrds },
   // The minerals that can be followed, from newer sources; after MRDS, whose record of a mine is the one that counts.
-  ...Object.fromEntries(MINE_SOURCES.map((source) => [stepName(source), { source, run: syncMines(source) }])),
+  ...Object.fromEntries(MINE_SOURCES.map((source) => [stepName(source), { source, once: MINES_ONCE.includes(source), run: syncMines(source) }])),
   // Who owns the minerals, a step per BLM state office. A layer not edited since is not read again.
   ...Object.fromEntries(Object.keys(ESTATE_SOURCES).map((source) => [stepName(source), { source, run: syncMineralEstate(source) }])),
   // The USGS samples are read again only when the USGS changed them.

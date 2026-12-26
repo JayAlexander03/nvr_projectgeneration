@@ -3,41 +3,15 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const zlib = require('node:zlib');
 const { connect } = require('../src/db');
 const { createWorldBank } = require('../src/worldbank');
 const { syncMonthlyPrices, readPriceFile } = require('../src/sync/monthly-prices');
 const { readPrices, MARKET, MONTHLY } = require('../src/prices');
 const { createScratchDatabase } = require('./helpers/scratch-database');
+const { zipOf } = require('./helpers/zip');
 
 const NOW = '2026-12-26';
 const LINK = 'https://thedocs.worldbank.org/en/doc/74e8be41ceb2-0050012026/related/CMO-Historical-Data-Monthly.xlsx';
-
-function zipOf(files) {
-  const parts = [];
-  const list = [];
-  let at = 0;
-  for (const [name, text] of Object.entries(files)) {
-    const packed = zlib.deflateRawSync(Buffer.from(text));
-    const head = Buffer.alloc(30);
-    head.writeUInt32LE(0x04034b50, 0);
-    head.writeUInt16LE(name.length, 26);
-    const entry = Buffer.alloc(46);
-    entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(8, 10);
-    entry.writeUInt32LE(packed.length, 20);
-    entry.writeUInt16LE(name.length, 28);
-    entry.writeUInt32LE(at, 42);
-    parts.push(head, Buffer.from(name), packed);
-    list.push(entry, Buffer.from(name));
-    at += 30 + name.length + packed.length;
-  }
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(Object.keys(files).length, 10);
-  end.writeUInt32LE(at, 16);
-  return Buffer.concat([...parts, ...list, end]);
-}
 
 const COLUMNS = Object.values(MONTHLY).map((m) => [m.column, m.from]);
 const monthsTo = (last, count) => Array.from({ length: count }, (_, i) => new Date(Date.UTC(+last.slice(0, 4), +last.slice(5) - count + i, 1)).toISOString().slice(0, 7));

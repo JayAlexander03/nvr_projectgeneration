@@ -106,6 +106,21 @@ const spellOut = (value) => (text(value) ?? '').split(/([,;.&]|\s+and\s+|\?)/).m
   return code ? part.replace(part.trim(), code === 'pge' ? 'platinum' : code === 'f' ? 'fluorite' : code === 's' ? 'sulfur' : NAME[code].split(/[\s-]/)[0]) : part;
 }).join('');
 
+// The survey of old workings in Colorado mixes words, signs and words cut off at 20 letters.
+const WORKINGS = {
+  AU: 'gold', AG: 'silver', SILVR: 'silver', SILV: 'silver', SIL: 'silver', CU: 'copper', CU2: 'copper', COP: 'copper', CHALCOPRITE: 'copper', PB: 'lead', GALENA: 'lead', ZN: 'zinc', ZNC: 'zinc', FE: 'iron',
+  MN: 'manganese', RHODOCHR: 'manganese', MO: 'molybdenum', MOLY: 'molybdenum', MOLYBDENITE: 'molybdenum', W: 'tungsten', U: 'uranium', HG: 'mercury', TE: 'tellurium', PT: 'platinum', PD: 'palladium', BE: 'beryllium',
+  BERY: 'beryl', BI: 'bismuth', BISMITH: 'bismuth', CO: 'cobalt', AS: 'arsenic', SB: 'antimony', BARI: 'barite', F: 'fluorite', MUSC: 'mica', MUSCOVITE: 'mica', ANTHRACITE: 'coal', ANTHRACITIC: 'coal', FELDSP: 'feldspar', QTZ: 'quartz', AGATE: 'gemstone', AMETHYST: 'gemstone',
+};
+// In plain words, each doubt behind the mineral it is about: "GOLD(?)" and "COPPER OR IRON" are doubts, and one that comes first is about them all.
+function workingsMinerals(value) {
+  const all = (text(value) ?? '').toUpperCase();
+  // Words that only repeat the category of the opening.
+  if (/^\W*(\?|INDUSTRIAL MATERIAL$|METALS$|UNK|POSS|PROB|ASSUMED)/.test(all)) return '';
+  return all.replace(/\bRUBY ANT\w*/g, '').replace(/\(\?\)/g, '?').replace(/([A-Z0-9]+) (?:AND\/)?OR ([A-Z0-9]+)/g, '$1?,$2?').replace(/\bPOSS?I?BLE?Y?\b/g, 'POSSIBLY')
+    .replace(/\s*(?:[/&;.+-]|\bAND\b)\s*/g, ',').replace(/[A-Z0-9]+/g, (word) => WORKINGS[word] ?? word).toLowerCase();
+}
+
 // Wyoming has a column per commodity. Its aggregate is sand and gravel or crushed stone: see wyoming in mines.js.
 const WYOMING = {
   au: ['CS_Au'], ag: ['CS_Ag'], cu: ['CS_Cu'], ni: ['CS_Ni'], pb: ['CS_Pb'], zn: ['CS_Zn'], pge: ['CS_PtGrp'], fe: ['CS_Fe'], al: ['CS_Al'], ti: ['CS_Ti'], mn: ['CS_Mn'], mo: ['CS_Mo'], ree: ['CS_REE'],
@@ -134,4 +149,4 @@ function fromText(value, among = Object.keys(WORDS)) {
   return among.filter((code) => names(value, code)).map((code) => held(code, code === 'f' && isPhosphate(value) ? { whyNot: 'phosphate' } : {}));
 }
 
-module.exports = { NAME, UTAH, WYOMING, fromText, names, spellOut, held, isPhosphate };
+module.exports = { NAME, UTAH, WYOMING, fromText, names, spellOut, workingsMinerals, held, isPhosphate };

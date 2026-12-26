@@ -68,7 +68,8 @@ const ESTATE = {
   tribal: ['Tribal', 'No federal claim can be made'],
   undetermined: ['Undetermined', 'The map does not settle it'],
 };
-const WHY_NOT = { placer: 'black sand or placer', phosphate: 'fluorine in phosphate rock', trace: 'probably only a trace', sample: 'a sample without a known resource' };
+const WHY_NOT = { placer: 'black sand or placer', phosphate: 'part of phosphate rock', trace: 'probably only a trace', sample: 'a sample without a known resource',
+  group: 'a point for deposits that are listed one by one', place: 'the source gives two places for it', beside: 'a mine next to it counts already' };
 const DEPOSITS = { lode: ['lode', 'In solid rock: held by a lode claim'], placer: ['placer', 'In loose sand or gravel: held by a placer claim'], both: ['lode and placer', 'The source names both'] };
 const ELEMENTS = { au: 'Au', ag: 'Ag', cu: 'Cu', la: 'La', ce: 'Ce', y: 'Y', f: 'F' };
 

@@ -2,10 +2,10 @@
 
 Searched and tested on 26 December 2026, after the owner decided to keep the state
 mine lists and asked for more. Every address was called, then checked a second time
-by an independent reviewer who also measured the overlap with the app. Nothing here
-is built. Dates are the publisher's; "not given" means the server states none.
+by an independent reviewer who also measured the overlap with the app. The
+first four of the ten under "Worth adding" were built the same day. Dates are the publisher's; "not given" means the server states none.
 
-The app asks each source again every week, so a change is picked up within a week.
+The app asks each source again every week, except finished lists, so a change is picked up within a week.
 What differs is how often the publisher changes anything.
 
 ## The state lists already in the app
@@ -35,10 +35,10 @@ beside the scores, not in them: samples were chosen by people looking for ore, o
 
 | Source | What it adds | Licence |
 | --- | --- | --- |
-| Nevada, precious metal deposits (NBMG Map 149) | 1,062 gold and silver deposits with host rock, deposit type and age; 215 of the gold ones have no gold record within 1 km. Estimated 126 to 208 more sections with good gold evidence that are likely open. Nothing after 2005 | CC BY 4.0 |
-| Wyoming Uranium Resources Database | 277 mines, 33 in-situ sites, 1,358 occurrences, with grades and host rock; changed 18 August 2026 | none named; not for use at finer scale |
-| New Mexico Mines Database extracts | 379 rare earth, 109 tungsten and 14 lithium mines; 76 rare earth places are over 5 km from any rare earth record in the app | none stated |
-| Colorado abandoned mine inventory | Workings visited in the field in 1991 to 1999: 935 gold areas, 300 of them over 1 km from a gold record, 40 over 5 km | none stated |
+| Nevada, precious metal deposits (NBMG Map 149). **Built** | 1,062 gold and silver deposits with host rock, deposit type and age; 215 of the gold ones have no gold record within 1 km. Estimated 126 to 208 more sections with good gold evidence that are likely open. Nothing after 2005 | CC BY 4.0 |
+| Wyoming Uranium Resources Database. **Built** | 277 mines, 33 in-situ sites, 1,358 occurrences, with grades and host rock; changed 18 August 2026 | none named; not for use at finer scale |
+| New Mexico Mines Database extracts. **Built** | 379 rare earth, 109 tungsten and 14 lithium mines; 76 rare earth places are over 5 km from any rare earth record in the app | none stated |
+| Colorado abandoned mine inventory. **Built** | Workings visited in the field in 1991 to 1999: 935 gold areas, 300 of them over 1 km from a gold record, 40 over 5 km | none stated |
 | Oregon assays (MILO-4) | 15,405 assays at 4,996 places. 601 places with gold of 0.03 oz/ton or more are over 1 km from a gold record. Leave out the names and addresses in the file | access constraints "None"; information only |
 | New Mexico critical mineral analyses | 3,135 rock samples with a position, strongest for rare earths; 1,350 are over 1 km from a sample in the app | none stated |
 | USGS Earth MRI samples, version 12 (federal, all states) | 6,023 recent samples in the 11 states, about 2,690 at new places; revised about twice a year, last on 15 December 2025 | no constraints |

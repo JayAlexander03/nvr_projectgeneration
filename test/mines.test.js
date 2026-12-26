@@ -8,6 +8,7 @@ const { SOURCES, syncMines, markMineRepeats } = require('../src/sync/mines');
 const { syncMrds } = require('../src/sync/mrds');
 const { countsFor, showsUncounted } = require('../src/scores');
 const { createScratchDatabase } = require('./helpers/scratch-database');
+const { zipOf } = require('./helpers/zip');
 
 const LON = -116.95;
 const LAT = 39.05;
@@ -32,9 +33,18 @@ const rows = async (sql, args) => (await db.query(sql, args)).rows;
 const at = (metres = 0, lat = LAT) => [LON + (metres / 100) * EAST_100, lat];
 const row = (place, fields) => ({ geometry: place && { type: 'Point', coordinates: place }, properties: fields });
 
+// A real service leaves out every field it was not asked for, so a reader that looks at one no layer was asked for is wrong.
+const onlyAsked = (properties, fields, asked) => new Proxy(properties, {
+  get(of, field) {
+    if (typeof field === 'string' && !asked.has(field)) throw new Error('the loader reads the field ' + field + ' without asking for it');
+    return typeof field === 'string' && !fields.includes(field) ? undefined : of[field];
+  },
+});
+
 // Stands in for the ArcGIS client: every layer of a source, in the order the loader asks for them.
 const serves = (layers, { lost = 0, unlisted = 0 } = {}) => {
   const addresses = [];
+  const asked = new Set();
   const of = (url) => {
     if (!addresses.includes(url)) addresses.push(url);
     return layers[addresses.indexOf(url)];
@@ -42,8 +52,9 @@ const serves = (layers, { lost = 0, unlisted = 0 } = {}) => {
   return {
     findLayer: async (url, pattern) => url + '/' + pattern,
     count: async (url) => of(url).length,
-    async readLayer(url, { onPage }) {
-      const listed = of(url).slice(0, of(url).length - unlisted);
+    async readLayer(url, { onPage, fields }) {
+      fields.forEach((field) => asked.add(field));
+      const listed = of(url).slice(0, of(url).length - unlisted).map((f) => ({ ...f, properties: onlyAsked(f.properties, fields, asked) }));
       const read = listed.slice(0, listed.length - lost);
       await onPage(read);
       return { expected: listed.length, read: read.length, vanished: listed.slice(read.length).map((x, i) => i) };
@@ -218,6 +229,157 @@ test('New Mexico and Oregon are read, and records just over the border are kept'
   assert.deepEqual(Object.values(all).map((r) => [r.dep_id, r.state]).sort(), [['nm:N1', 'NV'], ['nm:N2', 'UT'], ['nm:N4', 'NV']]);
   await load('mines_or', [row(at(0), { MILO_ID: 'ID_1', SiteName: 'Rome', Commodity: 'fluorspare and cryolite' }), row(at(0), { MILO_ID: 'ID_2', SiteName: 'S', Commodity: 'borrow/fill/topsoil' })]);
   assert.deepEqual(await holds('mines_or'), { 'or:ID_1': 'F' });
+});
+
+test("Nevada's gold list: the main metal first, a last Z is zinc, and its remark is no part of the name", async () => {
+  const gold = (DEPOSIT, MINE, COM_MAJOR, COM_OTHERS, n, more = {}) => row(at(n * 3000), { DEPOSIT, MINE, COM_MAJOR, COM_OTHERS, HOST_ROCK: 'Volcanic::Rhyolitic tuff', STATUS: '1996: Exploration', ...more });
+  await load('mines_nv_gold', [gold('Carlin (See individual deposits)', ' ', 'Au', 'Ag, Cu, Pb, Z', 0, { DEPOSIT_TY: 'Vein' }), gold('Black', 'Black Pit', 'Ag', 'Au?, Hg', 1, { DEPOSIT_TY: 'Placer' }), gold('Same', 'Same', 'Au', ' ', 2), gold('Same', 'Same', 'Au', ' ', 2)]);
+  assert.deepEqual(Object.values(await holds('mines_nv_gold')), ['AG, AU, CU, PB, ZN', 'AG, HG', 'AU', 'AU']);
+  const [carlin, black, , twin] = Object.values(await stored('mines_nv_gold'));
+  assert.deepEqual([carlin.name, carlin.status, carlin.note], ['Carlin', '1996: Exploration', 'Deposit type: Vein. Host rock: Volcanic, Rhyolitic tuff.']);
+  assert.match(black.note, /^Deposit: Black\. /);
+  assert.match(twin.dep_id, /#2$/);
+  assert.deepEqual(Object.values(await kinds('mines_nv_gold')), ['lode', 'placer']);
+  assert.deepEqual((await rows("SELECT code, importance FROM geo.mrds_commodity WHERE dep_id = $1 AND code IN ('AU', 'ZN') ORDER BY 1", [carlin.dep_id])).map((r) => r.importance), ['Primary', 'Secondary']);
+});
+
+test("Wyoming's uranium: mines and prospects count, low samples and phosphate rock are shown, plants and rumours are left out", async () => {
+  let n = 0;
+  const place = (globalid, fields) => row(at((n += 1) * 2000), { globalid, name: 'P ' + globalid, ...fields });
+  const found = (id, occurrencetype, chemicalanalysis_cuppm, more = {}) => place(id, { occurrencetype, chemicalanalysis_cuppm, radiometricanalysis_euppm: null, ...more });
+  await load('mines_wy_u', [place('{a}', { facilitytype: 'ISR production area', status: 'Producer' }), place('b', { facilitytype: 'ISR plant' })],
+    [place('c', { status: 'Past Producer', totaloreproduced_tons: 5272.4, avgproducedoregrade_percentu3o8: 0.12000000000000001, hasbyproductv2o5: 'Y', locationconfidence: 'D - Site is located to Section', alternativename: 'X | Y' }), place('d', { oreminerals: 'Carnotite | Autunite', hasbyproductv2o5: 'Y' })],
+    [found('e', 'Chemical analysis', 500), found('f', 'Chemical analysis', 499), found('g', 'Prospect', 76), found('h', 'Prospect', null), found('i', 'Unverified occurrence', 900), found('j', 'Radioactive anomaly', null),
+      found('k', 'Radiometric analysis', null, { radiometricanalysis_euppm: 2120 }), found('l', 'Chemical analysis', 900, { oredeposittype: 'Marine phosphorite' }), found('m', 'Prospect', 900, { hostformations: 'Phosphoria Formation' }),
+      found('n', 'Chemical analysis', 900, { oredeposittype: 'Beach placer' })]);
+  assert.deepEqual(await holds('mines_wy_u'), { 'wyu:ia': 'U', 'wyu:mc': 'U, V trace', 'wyu:md': 'U, V', 'wyu:oe': 'U', 'wyu:of': 'U sample', 'wyu:og': 'U', 'wyu:oh': 'U', 'wyu:ok': 'U sample', 'wyu:ol': 'U phosphate', 'wyu:om': 'U phosphate', 'wyu:on': 'U' });
+  assert.equal((await stored('mines_wy_u'))['wyu:mc'].note, 'Produced 5,272 tons of ore at 0.12% U3O8. The survey marks vanadium as a by-product, without an amount. The position is known to the section only. Also called: X, Y.');
+  assert.deepEqual(await kinds('mines_wy_u'), {});
+});
+
+const NM_TITLES = ['Mine_id', 'Mine_name', 'Lat_DD', 'Long_DD', 'Coor_system', 'Location_assurrance', 'Commodities_produced', 'Commodities_present_not_produced', 'Operating_status', 'Development', 'Host_formation', 'Type_of_deposit', 'References', 'USGS_Deposit_Id_number'];
+const sheetOf = (sheet, lines, titles = NM_TITLES) => {
+  const cells = (list, r) => '<row r="' + r + '">' + list.map((v, i) => (v === null ? '' : '<c r="' + String.fromCharCode(65 + i) + r + '" t="inlineStr"><is><t>' + v + '</t></is></c>')).join('') + '</row>';
+  return zipOf({
+    'xl/workbook.xml': '<workbook><sheets><sheet name="' + sheet + '" sheetId="1" r:id="rId1"/></sheets></workbook>', 'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>',
+    'xl/sharedStrings.xml': '<sst></sst>', 'xl/worksheets/sheet1.xml': '<worksheet><sheetData>' + [titles, ...lines].map((l, i) => cells(l, i + 1)).join('') + '</sheetData></worksheet>',
+  });
+};
+const mine = (id, present, { deposit = 'pegmatite', produced = 'none', system = 'NAD27', name = 'Mine ' + id, lon = -115, usgs = null } = {}) => [id, name, '39.05', String(lon), system, 'est topo', produced, present, 'inactive', 'pits', null, deposit, null, usgs];
+const loadFiles = (ree, w, li) => syncMines('mines_nm_lists', { read: async (url) => (/REE_mines/.test(url) ? ree : /Tugnsten/.test(url) ? w : /Lithium/.test(url) ? li : assert.fail(url)) })(db, null);
+
+test("New Mexico's three files are one list, moved from NAD27, and join the mine of the same number", async () => {
+  await load('mines_nm', [row([-115.02, LAT], { Mine_Id: 'A', Mine_Name: 'Other name', Commodities_Present_not_Produced: 'U' })], [], [], [], []);
+  const li = sheetOf('Mines', [mine('C', 'Li'), mine('B', 'Li, Be')]);
+  await loadFiles(sheetOf('MinesData', [mine('A', 'U, ? Cr, REE'), mine('B', 'REE?, Co,? ? Ni?, F', { produced: 'Li' }), mine('D', 'REE, Au', { deposit: 'placer REE', name: 'unknown' })]), sheetOf('Mines', [mine('M', 'W', { deposit: 'mill' }), mine('E', 'W\nMo', { lon: -115.2 })]), li);
+  assert.deepEqual(await holds('mines_nm_lists'), { 'nml:A': 'REE, U', 'nml:B': 'BE, F, LI', 'nml:C': 'LI', 'nml:D': 'AU, REE placer', 'nml:E': 'MO, W' });
+  const all = await stored('mines_nm_lists');
+  assert.equal(all['nml:A'].twin, 'nm:A'); // 1.7 km apart and named otherwise, but one number
+  assert.deepEqual([all['nml:D'].name, all['nml:E'].twin], [null, null]);
+  assert.match(all['nml:A'].note, /an estimate\. Deposit type: pegmatite\. Workings: pits/);
+  const [{ moved }] = await rows("SELECT ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(-115, 39.05), 4326)::geography) AS moved FROM geo.mrds WHERE dep_id = 'nml:C'");
+  assert.ok(moved > 50 && moved < 120, 'moved ' + moved + ' m');
+
+  const five = ['A', 'B', 'C', 'D', 'E'].map((id) => mine(id, 'REE'));
+  await assert.rejects(loadFiles(sheetOf('MinesData', five.map((l) => l.with(4, 'NAD83'))), sheetOf('Mines', []), li), /unknown system, NAD83/);
+  await assert.rejects(loadFiles(sheetOf('MinesData', five, NM_TITLES.with(2, 'Latitude')), sheetOf('Mines', []), li), /no column Lat_DD/);
+  await assert.rejects(loadFiles(sheetOf('Renamed', five), sheetOf('Mines', []), li), /no sheet called MinesData/);
+  assert.equal(Object.keys(await stored('mines_nm_lists')).length, 5);
+});
+
+test("Colorado's old workings: one record per area, doubts and quarries left out", async () => {
+  let id = 0;
+  const opening = (UniqueID, COMMOD_T, metres, more = {}) => row(at(metres), { FID: (id += 1), UniqueID, SITENAME_1: 'AREA ' + UniqueID, SITENAME_2: ' ', HTYPE: 'adit', COMMOD: 'metals', COMMOD_T, ...more });
+  await load('mines_co_aml', [opening('1', 'GOLD,SILVR,ZNC', 0), opening('1', 'AU/AG', 100), opening('1', ' ', 90000), opening('1', 'COPPER(?)', 1300, { HTYPE: 'prospect hole' }), opening('1', 'CU', 1200, { HTYPE: 'not available' }),
+    opening('2', '? GOLD/BASE METALS', 5000), opening('3', 'GRAVEL,YTTRIUM', 10000), opening('4', 'BUILDING STONE', 15000), opening('5', ' ', 20000, { COMMOD: 'uranium' }), opening('11', 'industrial material', 50000, { COMMOD: 'uranium' }), opening('12', ' ', 55000, { COMMOD: 'uranium', COMMENTS: '100- No radioactivity above background.' }),
+    opening('13', 'GOLD', 60000, { CONDITION: 'feature is said to exist but was searched for and not found' }), opening('14', 'GOLD', 65000, { SITENAME_1: 'ABOVE BLACK PLACER' }), opening('6', 'COPPER OR IRON, PB', 25000),
+    opening('7', 'GOLD PLACER', 30000), opening('8', 'POSSIBLE GOLD,SILVER', 35000), opening('9', 'COPPER,LEAD,RUBY ANT', 40000), opening('10', 'AG,AU,CU, POSSBLY FE', 45000)]);
+  assert.deepEqual(await holds('mines_co_aml'), { 'aml:1': 'AG, AU, CU, ZN', 'aml:3': 'REE', 'aml:5': 'U', 'aml:6': 'PB', 'aml:7': 'AU', 'aml:9': 'CU, PB', 'aml:10': 'AG, AU, CU', 'aml:11': 'U', 'aml:14': 'AU' });
+  assert.equal((await stored('mines_co_aml'))['aml:1'].note, 'Old workings found by the survey of the 1990s: 3 adits, 1 opening of another kind, 1 prospect hole. They lie apart, the farthest 1.1 km away.');
+  assert.deepEqual(await kinds('mines_co_aml'), { 'aml:7': 'placer' });
+});
+
+test('an area of old workings joins the mine of its metal nearby whatever its name, and stays apart from another metal', async () => {
+  await mrds('M1', 'Smith Mine', at(0), ['Gold']);
+  const area = (UniqueID, COMMOD_T, metres) => row(at(metres), { FID: Number(UniqueID), UniqueID, SITENAME_1: 'BEAR GULCH ' + UniqueID, HTYPE: 'adit', COMMOD: 'metals', COMMOD_T });
+  await load('mines_co_aml', [area('1', 'GOLD', 400), area('2', 'COPPER', -400), area('3', 'GOLD', 700)]);
+  const all = await stored('mines_co_aml');
+  assert.deepEqual(['1', '2', '3'].map((n) => all['aml:' + n].twin), ['M1', null, null]);
+});
+
+test('a metal of an area counts only where no mine beside it counts for it, and again when that mine is gone', async () => {
+  await mrds('M1', 'Elkhorn', at(0), ['Silver']);
+  await mrds('M2', 'Smith', at(300), ['Lead', 'Zinc']);
+  await load('mines_co_aml', [row(at(100), { FID: 1, UniqueID: '1', SITENAME_1: 'ELKHORN MINE', HTYPE: 'adit', COMMOD: 'metals', COMMOD_T: 'AG,PB,CU' })]);
+  assert.deepEqual([(await stored('mines_co_aml'))['aml:1'].twin, await holds('mines_co_aml')], ['M1', { 'aml:1': 'AG, CU, PB beside' }]);
+  await db.query("DELETE FROM geo.mrds WHERE dep_id = 'M2'");
+  await markMineRepeats(db);
+  assert.deepEqual(await holds('mines_co_aml'), { 'aml:1': 'AG, CU, PB' });
+});
+
+test('a mine is found again by its second name, by a number written otherwise, and by the number its source states', async () => {
+  await mrds('10000001', 'South Mouth Deposit', at(0), ['Gold']);
+  await mrds('10000002', 'Jack #2', at(5000), ['Uranium']);
+  await mrds('10000003', 'Whitetop Hill Prospect', at(20000), ['REE']);
+  await mrds('10000004', 'No. 1 Claim', at(30000), ['Uranium']);
+  await load('mines_nv_gold', [row(at(200), { DEPOSIT: 'South Mouth', MINE: 'Fondaway Canyon Mine', COM_MAJOR: 'Au' })]);
+  const place = (globalid, name, metres, more = {}) => row(at(metres), { globalid, name, status: 'Past Producer', ...more });
+  await load('mines_wy_u', [], [place('a', 'Jack no. 2', 5300), place('b', 'Number 1', 30300)], []);
+  await load('mines_nm', [row(at(21200), { Mine_Id: 'W', Mine_Name: 'White Top Hill', Commodities_Present_not_Produced: 'REE' })], [], [], [], []);
+  const lonOf = (metres) => at(metres)[0];
+  await loadFiles(sheetOf('MinesData', [mine('W', 'REE', { name: 'White Top Hill', lon: lonOf(21200), usgs: '10000003, 10099999' }), mine('F', 'REE', { name: 'Far', lon: lonOf(40000), usgs: '10000003' }),
+    mine('T', 'REE', { name: 'Rare Metals North Trench', lon: lonOf(50000) }), mine('S', 'REE', { name: 'Rare Metals Pits', lon: lonOf(50100) })]), sheetOf('Mines', []), sheetOf('Mines', []));
+  const twin = Object.fromEntries((await rows("SELECT dep_id, duplicate_of FROM geo.mrds WHERE source_code <> 'usgs_mrds'")).map((r) => [r.dep_id, r.duplicate_of]));
+  assert.deepEqual(twin, { 'nvau:south-mouth-fondaway-canyon-mine:-116.948,39.050': '10000001', 'wyu:ma': '10000002', 'wyu:mb': null, 'nm:W': '10000003', 'nml:W': '10000003', 'nml:F': null, 'nml:S': null, 'nml:T': 'nml:S' });
+});
+
+test('two producing mines are never one nameless record, a place plotted many times is one, and a group adds nothing to its deposits', async () => {
+  await mrds('M1', 'Unknown', at(0), ['Uranium']);
+  const ore = (globalid, metres) => row(at(metres), { globalid, name: 'Mine ' + globalid + globalid + globalid, status: 'Past Producer', totaloreproduced_tons: 100 });
+  const copy = (globalid, metres, n) => row(at(metres), { globalid, name: 'Trend', plss: 'secs. 1-3', occurrencetype: 'Chemical analysis', chemicalanalysis_cuppm: 848, locationnotes: 'Plotted in multiple sections due to uncertain location.', occurrencenotes: n === 1 ? 'Drilled once.' : '(' + n + ' of 3) Drilled.' });
+  const two = (globalid, metres, n) => row(at(metres), { globalid, name: 'Uplift', plss: 'secs. 5-6', occurrencetype: 'Chemical analysis', chemicalanalysis_cuppm: 900, locationnotes: 'Two locations.', occurrencenotes: '(' + n + ' of 2) Seen.' });
+  await load('mines_wy_u', [], [ore('x', 400), ore('y', -180)], [copy('c', 10000, 1), copy('d', 11600, 2), copy('e', 13200, 3), two('g', 30000, 1), two('h', 31500, 2), row(at(20000), { globalid: 'f', name: 'B', occurrencetype: 'Chemical analysis', chemicalanalysis_cuppm: 9000, occurrencenotes: 'Analyses-unverified. Rich.' })]);
+  const all = await stored('mines_wy_u');
+  assert.deepEqual(Object.entries(all).map(([id, r]) => [id, r.twin]).sort(), [['wyu:mx', null], ['wyu:my', 'M1'], ['wyu:od', null], ['wyu:og', null], ['wyu:oh', null]]);
+  assert.match(all['wyu:od'].note, /plots it at 3 points, the farthest 1\.6 km away/);
+
+  const gold = (DEPOSIT, metres, more = {}) => row(at(metres), { DEPOSIT, MINE: ' ', COM_MAJOR: 'Au', ...more });
+  await load('mines_nv_gold', [gold('Bunce (See individual deposits)', 0), gold('North Zone', 600, { RESERVES_R: 'x'.repeat(200) + '; 12,000 tons, 0.05 opt Au; 9,2' }), gold('Alone (See individual deposits)', 50000)]);
+  assert.deepEqual(Object.values(await holds('mines_nv_gold')).sort(), ['AU', 'AU', 'AU group']);
+  assert.match(Object.values(await stored('mines_nv_gold')).find((r) => r.name === 'North Zone').note, /0\.05 opt Au \.\.\. \(cut off in the source\)\.$/);
+});
+
+test('a mine of the name on the spot goes before a number that leads farther off, and before a nameless record nearer by', async () => {
+  await mrds('10000001', 'Columbite Placer', at(0), ['Niobium', 'Tantalum']);
+  await mrds('10000002', 'Ranch Deposits', at(2500), ['Niobium']);
+  await mrds('10000003', 'Unknown', at(20000), ['Uranium']);
+  await mrds('10000004', 'Sundog Mine', at(20500), ['Uranium']);
+  await mrds('10000005', 'Hoosier Girl Prospects', at(60000), ['REE']);
+  await mrds('10000006', 'Hoosier Girl', at(60200), ['REE']);
+  await mrds('10000007', 'Old Hickory', at(60500), ['REE', 'Copper']);
+  const file = (...list) => loadFiles(sheetOf('MinesData', list), sheetOf('Mines', []), sheetOf('Mines', []));
+  await file(mine('A', 'Nb, Ta', { name: 'Columbite Placer', lon: at(200)[0], usgs: '10000002' }), mine('H', 'REE, Cu', { name: 'Hoosier Girl South', lon: at(60600)[0], usgs: '10000005' }));
+  assert.equal((await stored('mines_nm_lists'))['nml:H'].twin, '10000005');
+  await load('mines_wy_u', [], [['a', 'Sundog', 20150], ['b', 'Sun Heald', 20250]].map(([globalid, name, metres]) => row(at(metres), { globalid, name, status: 'Past Producer', totaloreproduced_tons: 5 })), []);
+  assert.deepEqual([(await stored('mines_nm_lists'))['nml:A'].twin, ...Object.values(await stored('mines_wy_u')).map((r) => r.name + ' ' + r.twin).sort()], ['10000001', 'Sun Heald 10000003', 'Sundog 10000004']);
+});
+
+test('mines that a list gives one by one stay apart: one nameless record, a record of another mine of the list, a group point, and numbers that begin alike', async () => {
+  await mrds('10000001', 'Unknown', at(0), ['Tungsten']);
+  await mrds('10000002', 'Big Ben', at(20000), ['REE']);
+  await mrds('10000003', 'Long Park 15', at(40000), ['Uranium']);
+  await mrds('10000004', 'Caywood #1, #2', at(50000), ['Uranium']);
+  const m = (id, all, name, metres, usgs) => mine(id, all, { name, lon: at(metres)[0], usgs });
+  await loadFiles(sheetOf('MinesData', [m('A', 'W', 'Irish Rose', 300), m('B', 'W', 'Victorio', 450), m('C', 'REE', 'Big Ben', 21500, '10000002'), m('D', 'REE', 'Anaconda', 20300)]), sheetOf('Mines', []), sheetOf('Mines', []));
+  const twins = Object.fromEntries(Object.entries(await stored('mines_nm_lists')).map(([id, r]) => [id, r.twin]));
+  assert.deepEqual(twins, { 'nml:A': '10000001', 'nml:B': null, 'nml:C': '10000002', 'nml:D': null });
+
+  const gold = (DEPOSIT, MINE, metres) => row(at(metres), { DEPOSIT, MINE, COM_MAJOR: 'Au' });
+  await load('mines_nv_gold', [gold('Genesis-Bluestar (See individual deposits)', 'Genesis Mine', 60430), gold('Genesis', 'Genesis Mine', 60000), gold('Blue Star', 'Genesis Mine', 60860)]);
+  assert.equal((await rows("SELECT 1 FROM geo.mrds WHERE source_code = 'mines_nv_gold' AND duplicate_of IS NULL")).length, 2);
+
+  await load('mines_wy_u', [], [['a', 'Long Park 1', 40300], ['b', 'Midnight (Caywood No. 1, No Name)', 50300]].map(([globalid, name, metres]) => row(at(metres), { globalid, name, status: 'Past Producer', totaloreproduced_tons: 5 })), []);
+  assert.deepEqual(Object.fromEntries(Object.values(await stored('mines_wy_u')).map((r) => [r.name, r.twin])), { 'Long Park 1': null, 'Midnight (Caywood No. 1, No Name)': '10000004' });
 });
 
 test('an incomplete source changes nothing', async () => {
