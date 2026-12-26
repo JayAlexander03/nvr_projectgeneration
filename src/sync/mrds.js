@@ -154,6 +154,13 @@ async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
         [SOURCE]
       );
       if (kept.rowCount === 0) throw new Error('stopped: no record lies in the covered states. Nothing was changed.');
+      // The source says lode or placer only in names.
+      await db.query(
+        `UPDATE geo.mrds SET deposit_kind = CASE WHEN p AND l THEN 'both' WHEN p THEN 'placer' ELSE 'lode' END
+           FROM (SELECT dep_id AS id, site_name ~* '\\m(placers?|dredg\\w*)\\M' AS p, site_name ~* '\\mlodes?\\M' AS l FROM geo.mrds WHERE source_code = $1) AS n
+          WHERE n.id = dep_id AND (p OR l) AND NOT is_district`,
+        [SOURCE]
+      );
       await db.query(
         `INSERT INTO geo.mrds_commodity (dep_id, line, name, code, importance)
          SELECT DISTINCT ON (c.dep_id, c.name) c.dep_id, c.line, c.name, c.code, c.importance

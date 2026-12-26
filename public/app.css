@@ -107,6 +107,11 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .key li { display: flex; gap: 8px; align-items: baseline; margin: 3px 0; }
 .swatch, .ramp { flex: none; width: 18px; height: 12px; border: 1px solid rgb(0 0 0 / .25); position: relative; top: 1px; }
 .swatch.claim { background: rgb(11 79 158 / .35); border-color: #0b4f9e; }
+.swatch.claim-placer { background: rgb(154 106 0 / .35); border-color: #9a6a00; }
+.swatch.claim-site { background: rgb(95 99 104 / .35); border-color: #5f6368; }
+.claim-kind { white-space: nowrap; border-left: 4px solid #5f6368; padding-left: 6px; }
+.claim-kind.lode { border-color: #0b4f9e; }
+.claim-kind.placer { border-color: #9a6a00; }
 .swatch.placed { background: rgb(11 79 158 / .15); border: 1px dashed #0b4f9e; }
 .swatch.blm { background: #f2d76b; }
 .swatch.usfs { background: #8fc47f; }
@@ -254,6 +259,7 @@ textarea { padding: 8px 10px; resize: vertical; }
 #prices polyline { fill: none; stroke: var(--contour); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 #prices circle { fill: var(--contour); stroke: var(--paper); stroke-width: 2; }
 .key.scores { margin-left: 0; margin-top: 8px; }
+.dot.placer { background: #9a6a00; }
 .dot.mineral { background: #00798c; }
 #rank-note:empty { display: none; }
 

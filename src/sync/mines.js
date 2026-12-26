@@ -1,19 +1,17 @@
-// Copies records of rare earths and fluorite from the USGS (USMIN) and the
-// state surveys into geo.mrds, beside the MRDS records.
+// Copies the mine records of the USGS (USMIN) and the state surveys into
+// geo.mrds, beside the MRDS records.
 //
 // Each source is read whole and picked over here, not at the source: the
 // commodities are free text there, and a search for "fluor" or "RE" on a server
-// also finds fluorescent and rhenium.
+// also finds fluorescent and rhenium. The words are in mine-minerals.js.
 'use strict';
 
 const { inTransaction } = require('../db');
 const { recordSync, getSetting } = require('./run');
 const { stopIfShrunk, coveredStates } = require('./stage');
 const { usableNames, cutToStates, nearStates, GENERIC, ADDED } = require('./mrds');
+const { NAME, UTAH, WYOMING, fromText, names, spellOut, held, isPhosphate } = require('./mine-minerals');
 
-const REE = 'REE';
-const FLUORITE = 'Fluorine-Fluorite';
-const CODES = { [REE]: 'REE', [FLUORITE]: 'F' }; // the names app.commodity counts
 const PAGE = 1000; // the most every one of these servers sends at once
 const NEVADA_MAP_M = 10000;
 
@@ -22,40 +20,23 @@ const joined = (...parts) => parts.map(text).filter(Boolean).join(' ') || null;
 const sentence = (label, value) => (text(value) ? label + ': ' + text(value).replace(/\.+$/, '') + '.' : null);
 const say = (n) => Number(n).toLocaleString('en-US');
 
-// --------------------------------------------------- reading the commodities
-
-// Rare earths, the elements that are rare earths and the minerals mined for them. Not thorium, scandium or uranium alone.
-const RARE_EARTHS = new RegExp('\\b(rare[\\s-]*ear?ths?|[HL]?REEs?|cerium|lanthanum|yttrium|neodymium|praseodymium|samarium|europium|gadolinium|terbium|dysprosium|'
-  + 'holmium|erbium|thulium|ytterbium|lutetium|monazite|xenotime|bastn(?:ae|\u00e4|a)site|allanite|euxenite|samarskite|fergusonite|gadolinite|cerite|cerianite|'
-  + 'synch[iy]site|parisite|ancylite)\\b', 'gi');
-const FLUORITES = /\b(fluorite|flourite|fluorspare?|flourspar|fluorine)\b/gi;
-const PHOSPHATE = /\bphosph(ates?|orus|orites?)\b/i;
-
-// Whether the text names one of the words and neither doubts it ("euxenite?") nor denies it ("no rare earths").
-// A question mark, a "no" or a "probably" reaches as far as the next comma or stop: "Thorium, cerium, uranium?" doubts only the uranium.
-function names(value, words) {
-  const all = text(value) ?? '';
-  return [...all.matchAll(words)].some((m) => {
-    const after = all.slice(m.index + m[0].length);
-    const before = all.slice(0, m.index);
-    return !/^[^,;.()]*\?/.test(after) && !/^\s*((is|are|was|were)\s+)?(not|absent|lacking)\b/i.test(after)
-      && !/\b(no|not|nor|without|lacks?|probably|possibly|appear(s|ed)? to be)\b[^,;.]*$/i.test(before);
-  });
-}
-
-// The commodities of a record from its own list of them. Fluorine in phosphate rock is not fluorite.
-function fromText(value) {
-  const found = [];
-  if (names(value, RARE_EARTHS)) found.push({ name: REE });
-  if (names(value, FLUORITES)) found.push({ name: FLUORITE, whyNot: PHOSPHATE.test(value) ? 'phosphate' : null });
-  return found;
-}
+// Whether a record is a lode or a placer, from texts that say so. Null when none does.
+const VEIN = /\b(lodes?|veins?|veinlets?|shear zones?)\b/i;
+const kindOf = (...texts) => {
+  const all = texts.map(text).filter(Boolean).join(' ; ');
+  const placer = /\b(placers?|plcr|dredg\w*)\b/i.test(all);
+  return placer && VEIN.test(all) ? 'both' : placer ? 'placer' : VEIN.test(all) ? 'lode' : null;
+};
+// A name such as Vein Mountain says nothing; one with Lode or Placer in it does.
+const kindByName = (name) => { const kind = kindOf(name); return kind === 'placer' || /\blodes?\b/i.test(name ?? '') ? kind : null; };
+// The heavy minerals of black sand. The geologist does not count such rare earths of Idaho's list, and the others lie in the same sand.
+const BLACK_SAND = ['ree', 'th', 'ti', 'zr', 'hf', 'nb', 'ta', 'garnet'];
 
 // ---------------------------------------------------------------- the sources
 //
 // `layers`: the layers read, found by name or, without one, the address itself.
 // `records(rows, ...)`: gets the rows of each layer as { p: fields, at: [lon, lat] or null }
-// and gives { number, name, status, commodities, all, note, at, srid, mrdsNumber, url }.
+// and gives { number, name, status, commodities, all, kind, note, at, srid, mrdsNumber, url }.
 
 const byKey = (rows, key) => {
   const groups = new Map();
@@ -84,7 +65,7 @@ function usmin(rows) {
     const farthest = lead.at ? Math.max(...kept.map((r) => metresApart(lead.at, r.at))) : 0;
     return {
       number, all, at: lead.at, commodities: fromText(all),
-      name: text((lead.p.Ftr_Name ?? '').split(',')[0]), status: lead.p.Ftr_Type,
+      name: text((lead.p.Ftr_Name ?? '').split(',')[0]), status: lead.p.Ftr_Type, kind: kindOf(...points.flatMap((r) => [r.p.Ftr_Type, r.p.Ftr_Name].filter((t) => /placer/i.test(t ?? '')))),
       note: joined(
         points.length > 1 ? `One of ${points.length} points the USGS gives for this deposit` + (farthest >= 1000 ? `, the farthest ${(farthest / 1000).toFixed(1)} km away.` : '.') : null,
         sentence('Position', lead.p.Pt_Def), sentence('Reference', lead.p.Ref_ID)
@@ -99,26 +80,25 @@ function idaho(rows) {
     // The survey's own flag misses some that it calls placers or black sand.
     const placer = p.Placer === 1 || /\bblack sands?\b/i.test(p.CommodityList ?? '') || /\bplacers?\b/i.test(p.NameList ?? '');
     return {
-      number: p.IGSID, name, status: p.Producer === 1 ? 'Producer' : null, all: p.CommodityList, at,
-      commodities: fromText(p.CommodityList).map((c) => (c.name === REE && placer ? { ...c, whyNot: 'placer' } : c)),
-      note: joined(placer ? 'A placer.' : null, sentence('Also called', others.join(', '))),
+      number: p.IGSID, name, status: p.Producer === 1 ? 'Producer' : null, all: p.CommodityList, at, kind: placer ? 'placer' : null,
+      commodities: fromText(p.CommodityList).map((c) => (placer && BLACK_SAND.includes(c.mineral) ? { ...c, whyNot: 'placer' } : c)),
+      note: sentence('Also called', others.join(', ')),
     };
   });
 }
 
 // Utah gives codes with spaces between them: REE is rare earths, RE is rhenium. It has no number of its own, so the place stands for it.
-const UTAH = { REE: ['REE', 'RAE', 'MON', 'Y', 'LA', 'CE', 'YB', 'ND'], [FLUORITE]: ['F'] };
 function utah(rows) {
   const codes = (value) => (value ?? '').split(/[\s,;]+/);
   return rows.map(({ p, at }) => {
-    const has = (field, name) => codes(p[field]).some((c) => UTAH[name].includes(c));
+    const has = (field, mineral) => codes(p[field]).some((c) => UTAH[mineral].includes(c));
     const phosphate = codes(p.COMMODITY).includes('P');
     return {
       number: p.UTM_E_NAD83 && p.UTM_N_NAD83 ? p.UTM_E_NAD83 + '-' + p.UTM_N_NAD83 : slug(p.SITE_NAME),
-      name: p.SITE_NAME, status: p.STATUS, all: p.COMMODITY, at,
-      commodities: [REE, FLUORITE].filter((name) => has('COMMODITY', name)).map((name) => ({
-        name, whyNot: name === FLUORITE && phosphate ? 'phosphate' : null,
-        importance: has('MAJOR', name) ? 'Primary' : has('MINOR', name) ? 'Secondary' : has('OCCURRENCE', name) ? 'Tertiary' : 'Unknown',
+      name: p.SITE_NAME, status: p.STATUS, all: p.COMMODITY, at, kind: kindOf(p.DEP_TYPE),
+      commodities: Object.keys(UTAH).filter((mineral) => has('COMMODITY', mineral)).map((mineral) => held(mineral, {
+        whyNot: mineral === 'f' && phosphate ? 'phosphate' : null,
+        importance: has('MAJOR', mineral) ? 'Primary' : has('MINOR', mineral) ? 'Secondary' : has('OCCURRENCE', mineral) ? 'Tertiary' : 'Unknown',
       })),
       note: joined(sentence('Also called', p.SYNONYM), sentence('Ore minerals', p.ORE_MINERALS)),
     };
@@ -127,6 +107,7 @@ function utah(rows) {
 
 // Wyoming marks each commodity with a code it does not explain. T stands on ordinary amounts in analyses
 // of a gold mine, iron prospects and shale, so it is taken for a trace and does not count.
+const WYOMING_CODES = Object.values(WYOMING).flat();
 function wyoming(rows) {
   // Samples of one prospect are listed one by one, under the same second name at the same point: they are one record.
   const groups = byKey(rows.map((r, i) => ({ ...r, i })), ({ Site_ID, Site_Name_Secondary: name }) => (text(name) ? text(name).toLowerCase() : 'only ' + Site_ID));
@@ -141,21 +122,25 @@ function wyoming(rows) {
   return rows.filter(({ p }) => samples.has(p)).map(({ p: first, at }) => {
     const list = samples.get(first);
     const p = list.length === 1 ? first : { ...first, ...Object.fromEntries(['Com_Group', 'Com_Group__Add', 'Com_Desc', 'CS_Phos', 'CS_OtherIndusMin', 'Other_Commodities',
-      'Major_Minerals', 'Minor_Minerals_Elements'].map((field) => [field, lines(list, field)])), CS_REE: list.map((o) => text(o.CS_REE)).filter(Boolean).sort((a, b) => (a === 'T') - (b === 'T'))[0] };
-    const code = text(p.CS_REE);
-    const listed = fromText(joined(p.Other_Commodities, p.Com_Desc));
+      'Major_Minerals', 'Minor_Minerals_Elements', 'Claim_Info', 'Mine_Type'].map((field) => [field, lines(list, field)])),
+      ...Object.fromEntries(WYOMING_CODES.map((field) => [field, list.map((o) => text(o[field])).filter(Boolean).sort((a, b) => (a === 'T') - (b === 'T'))[0]])) };
+    const listed = new Set(fromText(spellOut(p.Other_Commodities)).map((c) => c.mineral));
+    // The description names what surrounds the ore too, so only rare earths, which it names seldom, are read from it.
+    if (names(p.Com_Desc, 'ree')) listed.add('ree');
     const minerals = [p.Major_Minerals, p.Minor_Minerals_Elements].map(text).filter(Boolean).join('; ');
-    const commodities = [];
-    if (code || listed.some((c) => c.name === REE)) commodities.push({ name: REE, whyNot: code === 'T' ? 'trace' : null });
+    const coded = (mineral) => (WYOMING[mineral] ?? []).map((field) => text(p[field])).filter(Boolean);
+    const commodities = Object.keys(NAME).filter((mineral) => mineral !== 'f' && (listed.has(mineral) || coded(mineral).length > 0))
+      .map((mineral) => held(mineral, coded(mineral).length > 0 && coded(mineral).every((c) => c === 'T') ? { whyNot: 'trace' } : {}));
+    const traces = commodities.filter((c) => c.whyNot === 'trace').map((c) => NAME[c.mineral]);
     // Fluorite is often only what surrounds the ore: it counts where the survey codes an industrial mineral, or names the place after it.
-    if ((text(p.CS_OtherIndusMin) && names(minerals, FLUORITES)) || names(p.Site_Name_Primary, FLUORITES)) {
-      commodities.push({ name: FLUORITE, whyNot: text(p.CS_Phos) ? 'phosphate' : null });
+    if ((text(p.CS_OtherIndusMin) && names(minerals, 'f')) || names(p.Site_Name_Primary, 'f')) {
+      commodities.push(held('f', { whyNot: text(p.CS_Phos) ? 'phosphate' : null }));
     }
     return {
-      number: p.Site_ID, name: p.Site_Name_Primary, status: p.Site_Designation, at, commodities,
-      all: [p.Com_Group, p.Com_Group__Add, p.Other_Commodities].map(text).filter(Boolean).join('; '),
+      number: p.Site_ID, name: p.Site_Name_Primary, status: p.Site_Designation, at, commodities, kind: kindOf(p.Claim_Info, p.Mine_Type),
+      all: commodities.length > 0 ? commodities.map((c) => NAME[c.mineral]).join(', ') : null,
       note: joined(
-        code ? `Rare earths are coded ${code}` + (code === 'T' ? ', probably a trace.' : ' (not explained by the source).') : null,
+        traces.length > 0 ? traces.join(', ') + (traces.length > 1 ? ' are' : ' is') + ' coded T, probably a trace.' : null,
         list.length > 1 ? 'Samples of one place: ' + lines(list, 'Site_Name_Primary') + '.' : null,
         /\bapprox/i.test(p.Site_Desc ?? '') ? 'The position is approximate.' : null,
         sentence('Also called', p.Site_Name_Secondary), sentence('Minerals', minerals)
@@ -167,8 +152,8 @@ function wyoming(rows) {
 // The nonmetallic list numbers its records apart from the two metallic ones.
 function washington(nonmetallic, gold, metallic) {
   const metal = ({ p, at }) => ({
-    number: p.SITE_ID, name: p.SITE_NAME, all: p.COMMODITIES, at, commodities: fromText(p.COMMODITIES).map((c) => (
-      { ...c, importance: names(p.PRIMARY_COMMODITY, c.name === REE ? RARE_EARTHS : FLUORITES) ? 'Primary' : 'Unknown' })),
+    number: p.SITE_ID, name: p.SITE_NAME, all: p.COMMODITIES, at, kind: kindOf(p.ALTERNATE_NAMES),
+    commodities: fromText(p.COMMODITIES).map((c) => ({ ...c, importance: names(p.PRIMARY_COMMODITY, c.mineral) ? 'Primary' : 'Unknown' })),
     note: joined(sentence('Position', p.LOCATION_ACCURACY), sentence('Also called', p.ALTERNATE_NAMES), sentence('Ore minerals', p.ORE_MINERALS)),
   });
   return [
@@ -186,11 +171,16 @@ function montana(rows) {
     const { p, at } = lines[0];
     const all = [...new Set(lines.map((r) => text(r.p.commodity)).filter(Boolean))].join(', ');
     return {
-      number, name: p.Name, all, at, commodities: fromText(all), mrdsNumber: text(p.MRDS),
-      note: joined(/PLACER/i.test(p.PropType ?? '') ? 'A placer.' : null, sentence('Also called', p.AltName), sentence('The source names the MRDS record', p.MRDS)),
+      number, name: p.Name, all, at, commodities: fromText(all), mrdsNumber: text(p.MRDS), kind: kindOf(p.PropType),
+      note: joined(sentence('Also called', p.AltName), sentence('The source names the MRDS record', p.MRDS)),
     };
   });
 }
+
+// Nevada lists samples of ordinary ground beside its lithium and rubidium deposits: a few tens of parts per million.
+const isSample = (p) => /^sample site\b/i.test(p.Site_Name ?? '') || (/^lithium/i.test(p.Commodity ?? '') && /^no$/i.test(p.Production ?? '') && /^no$/i.test(p.Resource ?? ''));
+// Its older map writes barite as Ba. The other short codes are not explained and are left out.
+const NEVADA_OLD = { Ba: 'barite' };
 
 // The critical minerals list has no number, so name and place stand for it. The industrial minerals were read off a map of
 // 1:1,000,000, up to 6 km from the same mines on the newer list: those within NEVADA_MAP_M of one are left out.
@@ -202,25 +192,28 @@ function nevada(critical, industrial) {
     return {
       number: slug(p.Site_Name) + (place ? ':' + place[0].toFixed(3) + ',' + place[1].toFixed(3) : ''),
       name: p.Site_Name, status: /^(yes|combined)/i.test(p.Production ?? '') ? 'Producer' : null,
-      all: p.Commodity, at: place, commodities: fromText(p.Commodity), note: joined(sentence('Reference', p.Citation)),
+      all: p.Commodity, at: place, note: joined(sentence('Reference', p.Citation)),
+      commodities: fromText(spellOut(p.Commodity)).map((c) => (isSample(p) ? { ...c, whyNot: 'sample' } : c)),
     };
   });
-  const known = newer.filter((r) => r.at && r.commodities.some((c) => c.name === FLUORITE));
+  const known = (at, code) => newer.some((r) => r.at && r.commodities.some((c) => c.mineral === code) && metresApart(r.at, at) <= NEVADA_MAP_M);
   const older = industrial.map(({ p, at }) => ({
-    number: slug(p.Commodity) + '-' + p.Number, name: p.Name, all: p.Commodity, at, commodities: fromText(p.Commodity),
+    number: slug(p.Commodity) + '-' + p.Number, name: p.Name, all: p.Commodity, at, commodities: fromText(NEVADA_OLD[text(p.Commodity)] ?? p.Commodity).filter((c) => !(at && known(at, c.mineral))),
     note: joined('The position was read off a map of 1:1,000,000 and can be kilometres out.', sentence('Reference', p.References)),
-  })).filter((r) => !(r.at && known.some((k) => metresApart(k.at, r.at) <= NEVADA_MAP_M)));
+  }));
   return [...newer, ...older];
 }
 
-// Radioactive places; what else they hold is in the description. The server gives no shapes, only coordinates in UTM zone 13.
+// Radioactive places; what they hold is in the description, which names what surrounds the ore too: only these are read from it.
+const COLORADO = ['u', 'th', 'v', 'ree', 'f'];
+// The server gives no shapes, only coordinates in UTM zone 13.
 function colorado(rows) {
   return rows.map(({ p, at }) => {
     const minerals = joined(p.MNZ, p.MNZ2, p.MNZ3);
     const placed = !at && Number.isFinite(p.X) && Number.isFinite(p.Y);
     if (placed && !/UTM Zone 13N/i.test(p.CoordSys ?? '')) throw new Error('stopped: Colorado gives coordinates in an unknown system, ' + p.CoordSys + '. Nothing was changed.');
     return {
-      number: p.GenericPoi, name: p.Name, all: minerals, at: placed ? [p.X, p.Y] : at, srid: placed ? 26913 : 4326, commodities: fromText(minerals),
+      number: p.GenericPoi, name: p.Name, all: minerals, at: placed ? [p.X, p.Y] : at, srid: placed ? 26913 : 4326, commodities: fromText(minerals, COLORADO),
       note: joined(
         'The mineral is read from the description of a radioactive occurrence, not from a list of commodities.',
         /\b(uncertain|unlocatable|not included)\b/i.test(p.LCST ?? '') ? 'The position is uncertain.' : null, sentence('Development', joined(p.DVEL, p.DVEL2)?.slice(0, 200))
@@ -229,17 +222,33 @@ function colorado(rows) {
   });
 }
 
-function newMexico(rows) {
-  return rows.map(({ p, at }) => {
-    const produced = /^none$/i.test(text(p.Commodities_produced) ?? 'none') ? null : text(p.Commodities_produced);
-    const all = [produced, text(p.Commodities_Present_not_Produced)].filter(Boolean).join(', ');
-    return { number: p.Mine_Id, name: p.Mine_Name, all, at, commodities: fromText(all), note: joined(sentence('Deposit type', p.Deposit_Type), sentence('Reference', p.Reference)) };
-  });
+// The four uranium layers repeat some mines and have other columns than the rare earths one.
+function newMexico(rareEarths, ...uranium) {
+  const record = (number, name, at, produced, present, deposit, reference) => {
+    const all = [/^none$/i.test(text(produced) ?? 'none') ? null : text(produced), text(present)].filter(Boolean).join(', ');
+    return { number, name, all, at, kind: kindOf(deposit), commodities: fromText(spellOut(all)), note: joined(sentence('Deposit type', deposit), sentence('Reference', reference)) };
+  };
+  const mines = new Map(rareEarths.map(({ p, at }) => [text(p.Mine_Id), record(p.Mine_Id, p.Mine_Name, at, p.Commodities_produced, p.Commodities_Present_not_Produced, p.Deposit_Type, p.Reference)]));
+  for (const { p, at } of uranium.flat()) {
+    const id = text(p.Mine_id);
+    const named = [p.Commoditie, p.Commodit_1].map(text).filter(Boolean);
+    // Where the layer is one of uranium and the row names nothing, the layer says what it is.
+    const found = record(p.Mine_id, p.Mine_name, at, null, named.length > 0 ? named.join(', ') : p.Commodity_, p.Type_of_de, null);
+    if (!mines.has(id)) mines.set(id, found);
+    else {
+      const first = mines.get(id);
+      first.commodities.push(...found.commodities.filter((c) => !first.commodities.some((o) => o.mineral === c.mineral)));
+      if (found.all && !(first.all ?? '').includes(found.all)) first.all = [first.all, found.all].filter(Boolean).join(', ');
+    }
+  }
+  return [...mines.values()];
 }
 
+// Its "rhenium" stands beside platinum and chromium with the sign Rh: it is rhodium.
 function oregon(rows) {
   return rows.map(({ p, at }) => ({
-    number: p.MILO_ID, name: p.SiteName, all: p.Commodity, at, commodities: fromText(p.Commodity), mrdsNumber: text(p.USGSID),
+    number: p.MILO_ID, name: p.SiteName, all: p.Commodity, at, mrdsNumber: text(p.USGSID), kind: kindOf(p.DepositType),
+    commodities: fromText(/\bRh\b/.test(p.CommodityAbbreviation ?? '') ? p.Commodity?.replace(/rhenium/gi, 'rhodium') : p.Commodity),
     note: joined(sentence('The source names the MRDS record', p.USGSID)),
   }));
 }
@@ -252,13 +261,13 @@ const PLANS = {
   mines_id: { short: 'id', records: idaho, layers: [{ name: /^Mines$/, fields: ['IGSID', 'NameList', 'CommodityList', 'Placer', 'Producer'] }] },
   mines_ut: {
     short: 'ut', records: utah, numberFromPlace: true,
-    layers: [{ fields: ['SITE_NAME', 'SYNONYM', 'COMMODITY', 'MAJOR', 'MINOR', 'OCCURRENCE', 'STATUS', 'ORE_MINERALS', 'UTM_E_NAD83', 'UTM_N_NAD83'] }],
+    layers: [{ fields: ['SITE_NAME', 'SYNONYM', 'COMMODITY', 'MAJOR', 'MINOR', 'OCCURRENCE', 'STATUS', 'DEP_TYPE', 'ORE_MINERALS', 'UTM_E_NAD83', 'UTM_N_NAD83'] }],
   },
   mines_wy: {
     short: 'wy', records: wyoming,
     layers: [{
-      fields: ['Site_ID', 'Site_Name_Primary', 'Site_Name_Secondary', 'Site_Designation', 'Com_Group', 'Com_Group__Add', 'Com_Desc', 'CS_REE', 'CS_Phos',
-        'CS_OtherIndusMin', 'Other_Commodities', 'Major_Minerals', 'Minor_Minerals_Elements', 'Site_Desc'],
+      fields: ['Site_ID', 'Site_Name_Primary', 'Site_Name_Secondary', 'Site_Designation', 'Com_Desc', ...WYOMING_CODES, 'CS_OtherIndusMin', 'Claim_Info', 'Mine_Type',
+        'Other_Commodities', 'Major_Minerals', 'Minor_Minerals_Elements', 'Site_Desc'],
     }],
   },
   mines_wa: {
@@ -273,16 +282,17 @@ const PLANS = {
   mines_nv: {
     short: 'nv', records: nevada, numberFromPlace: true,
     layers: [
-      { path: '/CriticalMinerals/MapServer/0', fields: ['Commodity', 'Site_Name', 'Production', 'Citation', 'Latitude', 'Longitude', 'Latitude__WGS84_', 'Longitude__WGS84_'] },
+      { path: '/CriticalMinerals/MapServer/0', fields: ['Commodity', 'Site_Name', 'Production', 'Resource', 'Citation', 'Latitude', 'Longitude', 'Latitude__WGS84_', 'Longitude__WGS84_'] },
       { path: '/IndustrialMinerals/MapServer/0', fields: ['Commodity', 'Number', 'Name', 'References'] },
     ],
   },
   mines_co: { short: 'co', records: colorado, layers: [{ fields: ['GenericPoi', 'Name', 'LCST', 'DVEL', 'DVEL2', 'MNZ', 'MNZ2', 'MNZ3', 'X', 'Y', 'CoordSys'] }] },
   mines_nm: {
     short: 'nm', records: newMexico,
-    layers: [{ name: /^REE_Mine Events$/, fields: ['Mine_Id', 'Mine_Name', 'Commodities_produced', 'Commodities_Present_not_Produced', 'Deposit_Type', 'Reference'] }],
+    layers: [{ name: /^REE_Mine Events$/, fields: ['Mine_Id', 'Mine_Name', 'Commodities_produced', 'Commodities_Present_not_Produced', 'Deposit_Type', 'Reference'] },
+      ...[6, 7, 8, 9].map((layer) => ({ path: '/' + layer, fields: ['Mine_id', 'Mine_name', 'Commodity_', 'Commoditie', 'Commodit_1', 'Type_of_de'] }))],
   },
-  mines_or: { short: 'or', records: oregon, layers: [{ fields: ['MILO_ID', 'SiteName', 'Commodity', 'USGSID'] }] },
+  mines_or: { short: 'or', records: oregon, layers: [{ fields: ['MILO_ID', 'SiteName', 'Commodity', 'CommodityAbbreviation', 'DepositType', 'USGSID'] }] },
 };
 const SOURCES = Object.keys(PLANS);
 
@@ -301,7 +311,7 @@ async function markMineRepeats(db) {
   const setting = async (key) => Number(await getSetting(db, key));
   const [exact, similar, same, sameName] = [await setting('mrds_duplicate_m'), await setting('mrds_similar_m'), await setting('mines_same_m'), await setting('mines_same_name_m')];
   // Tables rather than one query, so that the names are read of these few records only.
-  await db.query('DROP TABLE IF EXISTS pg_temp.near_mine, pg_temp.near_site');
+  await db.query('DROP TABLE IF EXISTS pg_temp.near_mine, pg_temp.near_site, pg_temp.near_held');
   await db.query(
     `CREATE TEMP TABLE near_mine AS
      SELECT a.dep_id AS a, b.dep_id AS b, a.source_code <> b.source_code AS other, false AS numbered, ST_Distance(a.geom::geography, b.geom::geography) AS metres
@@ -315,6 +325,13 @@ async function markMineRepeats(db) {
     [Math.max(exact, similar, same, sameName)]
   );
   await db.query('CREATE TEMP TABLE near_site AS SELECT * FROM geo.mrds WHERE dep_id IN (SELECT a FROM near_mine UNION SELECT b FROM near_mine)');
+  // By mineral: one source can say Tungsten where another says Tungsten, Mill Concentrate.
+  await db.query(
+    `CREATE TEMP TABLE near_held AS SELECT DISTINCT c.dep_id, n.code
+       FROM geo.mrds_commodity c JOIN near_site USING (dep_id) JOIN app.mineral n ON c.name = ANY (n.record_names) WHERE c.counts`
+  );
+  await db.query('CREATE INDEX ON near_held (dep_id, code)');
+  await db.query('ANALYZE near_held');
   await db.query('ANALYZE near_mine');
   await db.query('ANALYZE near_site');
   const pairs = (await db.query(
@@ -324,28 +341,26 @@ async function markMineRepeats(db) {
                 WHEN n.numbered THEN 0
                 WHEN x.stem = y.stem AND x.name !~ $6 AND n.metres <= CASE WHEN x.name = y.name THEN $3::float8 ELSE $4 END THEN 1
                 WHEN n.other AND EXISTS (
-                     SELECT 1 FROM geo.mrds_commodity c JOIN geo.mrds_commodity d ON d.name = c.name AND d.counts
-                      WHERE c.dep_id = n.a AND d.dep_id = n.b AND c.counts)
+                     SELECT 1 FROM near_held c JOIN near_held d USING (code) WHERE c.dep_id = n.a AND d.dep_id = n.b)
                   THEN CASE WHEN n.metres <= $5 THEN 2 WHEN x.name = y.name AND x.name !~ $6 AND n.metres <= $7 THEN 3 END END AS reason
          FROM near_mine n LEFT JOIN usable x ON x.dep_id = n.a LEFT JOIN usable y ON y.dep_id = n.b) AS p
       WHERE reason IS NOT NULL ORDER BY a, b, reason`,
     [GENERIC, ADDED, exact, similar, same, ONLY_KIND, sameName]
   )).rows;
-  await db.query('DROP TABLE near_mine, near_site');
+  await db.query('DROP TABLE near_mine, near_site, near_held');
 
   const mines = (await db.query(
-    `SELECT m.dep_id, m.source_code AS source, coalesce(array_agg(c.name) FILTER (WHERE c.counts), '{}') AS counted
-       FROM geo.mrds m LEFT JOIN geo.mrds_commodity c USING (dep_id) WHERE m.source_code <> 'usgs_mrds'
+    `SELECT m.dep_id, m.source_code AS source, coalesce(array_agg(DISTINCT n.code) FILTER (WHERE c.counts AND n.code IS NOT NULL), '{}') AS counted
+       FROM geo.mrds m LEFT JOIN geo.mrds_commodity c USING (dep_id) LEFT JOIN app.mineral n ON c.name = ANY (n.record_names) WHERE m.source_code <> 'usgs_mrds'
       GROUP BY m.dep_id, m.source_code ORDER BY m.source_code <> 'mines_usmin', m.source_code, m.dep_id COLLATE "C"`
   )).rows;
   const roots = new Map(); // each record already settled, and the one that stands for its mine
   const counted = new Map(); // what already counts for that mine
   const add = (root, name) => counted.set(root, (counted.get(root) ?? new Set()).add(name));
   const mrds = (await db.query(
-    `SELECT m.dep_id, coalesce(m.duplicate_of, m.dep_id) AS root, coalesce(array_agg(c.name) FILTER (WHERE c.counts), '{}') AS counted
-       FROM geo.mrds m LEFT JOIN geo.mrds_commodity c ON c.dep_id = m.dep_id AND c.name = ANY ($1)
-      WHERE m.source_code = 'usgs_mrds' AND NOT m.is_district GROUP BY m.dep_id`,
-    [Object.keys(CODES)]
+    `SELECT m.dep_id, coalesce(m.duplicate_of, m.dep_id) AS root, coalesce(array_agg(DISTINCT n.code) FILTER (WHERE c.counts AND n.code IS NOT NULL), '{}') AS counted
+       FROM geo.mrds m LEFT JOIN geo.mrds_commodity c ON c.dep_id = m.dep_id LEFT JOIN app.mineral n ON c.name = ANY (n.record_names)
+      WHERE m.source_code = 'usgs_mrds' AND NOT m.is_district GROUP BY m.dep_id`
   )).rows;
   for (const m of mrds) {
     roots.set(m.dep_id, m.root);
@@ -451,16 +466,16 @@ function syncMines(code) {
     await db.query('DROP TABLE IF EXISTS pg_temp.stage_mine');
     await db.query(
       `CREATE TEMP TABLE stage_mine (dep_id text, site_name text, dev_status text, url text, all_commodities text, note text,
-              mrds_number text, state text, commodities jsonb, geom geometry(Point, 4326))`
+              mrds_number text, deposit_kind text, state text, commodities jsonb, geom geometry(Point, 4326))`
     );
     await db.query(
-      `INSERT INTO stage_mine (dep_id, site_name, dev_status, url, all_commodities, note, mrds_number, commodities, geom)
-       SELECT dep_id, name, status, url, all_commodities, note, mrds_number, commodities, ST_Transform(ST_SetSRID(ST_MakePoint(x, y), srid), 4326)
+      `INSERT INTO stage_mine (dep_id, site_name, dev_status, url, all_commodities, note, mrds_number, deposit_kind, commodities, geom)
+       SELECT dep_id, name, status, url, all_commodities, note, mrds_number, deposit_kind, commodities, ST_Transform(ST_SetSRID(ST_MakePoint(x, y), srid), 4326)
          FROM jsonb_to_recordset($1::jsonb) AS t (dep_id text, name text, status text, url text, all_commodities text, note text,
-              mrds_number text, commodities jsonb, x float8, y float8, srid integer)`,
+              mrds_number text, deposit_kind text, commodities jsonb, x float8, y float8, srid integer)`,
       [JSON.stringify(usable.map((r) => ({
-        dep_id: r.dep_id, name: text(r.name), status: text(r.status), url: text(r.url), all_commodities: text(r.all), note: text(r.note), mrds_number: r.mrdsNumber ?? null,
-        commodities: r.commodities.map((c, i) => ({ line: i + 1, name: c.name, code: CODES[c.name], importance: c.importance ?? 'Unknown', why_not: c.whyNot ?? null })),
+        dep_id: r.dep_id, name: text(r.name), status: text(r.status), url: text(r.url), all_commodities: text(r.all), note: text(r.note), mrds_number: r.mrdsNumber ?? null, deposit_kind: r.kind ?? kindByName(r.name),
+        commodities: r.commodities.map((c, i) => ({ line: i + 1, name: NAME[c.mineral], code: c.mineral.toUpperCase(), importance: c.importance ?? 'Unknown', why_not: c.whyNot ?? null })),
         x: r.at[0], y: r.at[1], srid: r.srid ?? 4326,
       }))).replaceAll('\\u0000', '')]
     );
@@ -469,14 +484,14 @@ function syncMines(code) {
     const result = await inTransaction(db, async () => {
       const before = (await db.query('SELECT count(*)::int AS n FROM geo.mrds WHERE source_code = $1', [code])).rows[0].n;
       const kept = (await db.query('SELECT count(*)::int AS n FROM stage_mine')).rows[0].n;
-      if (kept === 0) throw new Error('stopped: no record of rare earths or fluorite was found in the covered states. Nothing was changed.');
+      if (kept === 0) throw new Error('stopped: no record of a mineral that can be followed was found in the covered states. Nothing was changed.');
       // The source can be complete and still write its commodities in a new way.
-      if (kept < before / 2) throw new Error('stopped: only ' + say(kept) + ' records of rare earths or fluorite were found, against ' + say(before) + ' in the last sync. Nothing was changed.');
+      if (kept < before / 2) throw new Error('stopped: only ' + say(kept) + ' usable records were found, against ' + say(before) + ' in the last sync. Nothing was changed.');
       // Deleted, not truncated, so that the map can go on reading.
       await db.query('DELETE FROM geo.mrds WHERE source_code = $1', [code]);
       await db.query(
-        `INSERT INTO geo.mrds (dep_id, site_name, dev_status, state, url, source_code, all_commodities, note, mrds_number, geom)
-         SELECT dep_id, site_name, dev_status, state, url, $1, all_commodities, note, mrds_number, geom FROM stage_mine`,
+        `INSERT INTO geo.mrds (dep_id, site_name, dev_status, state, url, source_code, all_commodities, note, mrds_number, deposit_kind, geom)
+         SELECT dep_id, site_name, dev_status, state, url, $1, all_commodities, note, mrds_number, deposit_kind, geom FROM stage_mine`,
         [code]
       );
       await db.query(
@@ -486,16 +501,16 @@ function syncMines(code) {
       );
       await markMineRepeats(db);
       const t = (await db.query(
-        `SELECT count(*) FILTER (WHERE c.name = $2)::int AS ree, count(*) FILTER (WHERE c.name = $3)::int AS fluorite,
+        `SELECT count(DISTINCT c.name)::int AS minerals, count(DISTINCT m.dep_id) FILTER (WHERE m.deposit_kind IN ('placer', 'both'))::int AS placers,
                 count(DISTINCT m.dep_id) FILTER (WHERE m.duplicate_of IS NOT NULL)::int AS repeats, count(DISTINCT m.dep_id) FILTER (WHERE NOT c.counts)::int AS shown
            FROM geo.mrds m JOIN geo.mrds_commodity c USING (dep_id) WHERE m.source_code = $1`,
-        [code, REE, FLUORITE]
+        [code]
       )).rows[0];
       const lost = wanted.length - usable.length;
       const merged = {
         read: done, new: Math.max(kept - before, 0),
-        message: say(kept) + ' records kept: ' + say(t.ree) + ' of rare earths and ' + say(t.fluorite) + ' of fluorite or fluorine. ' +
-          say(t.repeats) + ' repeat a mine already recorded and ' + say(t.shown) + ' are shown but not counted.',
+        message: say(kept) + ' records kept, of ' + say(t.minerals) + ' minerals; ' + say(t.placers) + ' are placers. ' +
+          say(t.repeats) + ' repeat a mine already recorded and ' + say(t.shown) + ' are shown but not counted for one mineral or more.',
         warnings: lost > 0 ? [say(lost) + (lost === 1 ? ' record of them has' : ' records of them have') + ' no usable position and cannot be mapped.'] : [],
       };
       await finish(merged);

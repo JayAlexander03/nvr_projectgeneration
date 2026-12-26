@@ -127,7 +127,7 @@ const LAYERS = {
   // Mineral records, with an attribute c_au, c_ag ... for each commodity it counts for, and n_ree ... where it is only shown.
   mrds: {
     minzoom: 8, detailFrom: 8,
-    sql: (shape) => `SELECT ${shape('m.geom')} AS geom, m.dep_id, m.site_name, m.dev_status, x.shown
+    sql: (shape) => `SELECT ${shape('m.geom')} AS geom, m.dep_id, m.site_name, m.dev_status, m.deposit_kind, x.shown
                        FROM geo.mrds m CROSS JOIN tile CROSS JOIN LATERAL (
                          SELECT jsonb_object_agg(y.kind || y.code, true) AS shown FROM (
                            SELECT 'c_' AS kind, c.code FROM app.commodity_shown c WHERE ${countsFor('m', 'c')}

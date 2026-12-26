@@ -68,14 +68,17 @@ const ESTATE = {
   tribal: ['Tribal', 'No federal claim can be made'],
   undetermined: ['Undetermined', 'The map does not settle it'],
 };
-const WHY_NOT = { placer: 'black sand or placer', phosphate: 'fluorine in phosphate rock', trace: 'probably only a trace' };
+const WHY_NOT = { placer: 'black sand or placer', phosphate: 'fluorine in phosphate rock', trace: 'probably only a trace', sample: 'a sample without a known resource' };
+const DEPOSITS = { lode: ['lode', 'In solid rock: held by a lode claim'], placer: ['placer', 'In loose sand or gravel: held by a placer claim'], both: ['lode and placer', 'The source names both'] };
 const ELEMENTS = { au: 'Au', ag: 'Ag', cu: 'Cu', la: 'La', ce: 'Ce', y: 'Y', f: 'F' };
 
 // Map colours. The interface colours are in app.css.
 const COLOR = {
   blm: '#f2d76b', usfs: '#8fc47f', private: '#c4c4c4', excluded: '#8a7a99',
-  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c', candidate: '#c2007a',
+  closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', claim: '#0b4f9e', placer: '#9a6a00', site: '#5f6368', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c', candidate: '#c2007a',
 };
+// Lode claims cover minerals in solid rock, placer claims those in loose ground; mill and tunnel sites hold no minerals.
+const CLAIM_COLOR = ['match', ['get', 'claim_type'], 'placer', COLOR.placer, ['mill site', 'tunnel site'], COLOR.site, COLOR.claim];
 const DENSITY = ['step', ['get', 'open_claims'], '#c6dbef', 10, '#6baed6', 50, '#3182bd', 200, '#08519c', 500, '#08306b'];
 
 // The scores: where each step starts, its colour, and what the key says.
@@ -102,7 +105,7 @@ const GROUPS = {
   // without outlines: an outline would show every cut.
   designations: ['designations-fill', 'wsa-fill'],
   withdrawals: ['withdrawals-fill', 'withdrawals-line', 'withdrawals-part-line'],
-  minerals: ['minerals-uncounted', 'minerals'],
+  minerals: ['minerals-uncounted', 'minerals', 'minerals-placer'],
   samples: ['samples'],
   staked: ['township-staked', 'section-staked', 'section-near-staked', 'cell-staked'],
   estate: ['estate-fill'],
@@ -196,13 +199,13 @@ function buildStyle() {
 
     { id: 'density-fill', type: 'fill', ...from('claim-density'), maxzoom: 10,
       paint: { 'fill-color': DENSITY, 'fill-opacity': 0.7, 'fill-outline-color': 'rgba(255,255,255,0.5)' } },
-    { id: 'claims-fill', type: 'fill', ...from('claims'), minzoom: 10, paint: { 'fill-color': COLOR.claim, 'fill-opacity': 0.14 } },
+    { id: 'claims-fill', type: 'fill', ...from('claims'), minzoom: 10, paint: { 'fill-color': CLAIM_COLOR, 'fill-opacity': 0.14 } },
     ...cellLayers,
     { id: 'claims-line', type: 'line', ...from('claims'), minzoom: 10,
-      paint: { 'line-color': COLOR.claim, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 1.4] } },
-    { id: 'placed-fill', type: 'fill', ...from('placed-claims'), minzoom: 10, paint: { 'fill-color': COLOR.claim, 'fill-opacity': 0.1 } },
+      paint: { 'line-color': CLAIM_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 1.4] } },
+    { id: 'placed-fill', type: 'fill', ...from('placed-claims'), minzoom: 10, paint: { 'fill-color': CLAIM_COLOR, 'fill-opacity': 0.1 } },
     { id: 'placed-line', type: 'line', ...from('placed-claims'), minzoom: 10,
-      paint: { 'line-color': COLOR.claim, 'line-width': 1.4, 'line-dasharray': [2, 2] } },
+      paint: { 'line-color': CLAIM_COLOR, 'line-width': 1.4, 'line-dasharray': [2, 2] } },
 
     { id: 'sections-line', type: 'line', ...from('sections'), minzoom: 11,
       paint: { 'line-color': COLOR.grid, 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.3, 14, 0.9] } },
@@ -225,6 +228,9 @@ function buildStyle() {
     { id: 'minerals', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 11, 4, 14, 6], 'circle-color': COLOR.mineral,
       'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.5] } },
+    { id: 'minerals-placer', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 11, 4, 14, 6], 'circle-color': COLOR.placer,
+      'circle-stroke-color': ['match', ['get', 'deposit_kind'], 'both', COLOR.mineral, '#ffffff'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.5] } },
 
     { id: 'selected-casing', type: 'line', source: 'selected', paint: { 'line-color': '#ffffff', 'line-width': 5 } },
     { id: 'selected-line', type: 'line', source: 'selected', paint: { 'line-color': COLOR.ink, 'line-width': 2.5 } },
@@ -375,11 +381,11 @@ function applyCommodity() {
     ? 'Closed except to metals: open to ' + c.name.toLowerCase()
     : 'Closed except to metals: closed to ' + c.name.toLowerCase();
   document.querySelector('.swatch.metals').classList.toggle('open', c.is_metal);
-  map.setFilter('minerals', ['has', 'c_' + c.code]);
+  const isPlacer = ['in', ['coalesce', ['get', 'deposit_kind'], ''], ['literal', ['placer', 'both']]];
+  map.setFilter('minerals', ['all', ['has', 'c_' + c.code], ['!', isPlacer]]);
+  map.setFilter('minerals-placer', ['all', ['has', 'c_' + c.code], isPlacer]);
   map.setFilter('minerals-uncounted', ['has', 'n_' + c.code]);
-  const newer = ['ree', 'f'].includes(c.code);
-  $('minerals-key').textContent = c.name + ' mines and occurrences, USGS MRDS up to 2011' + (newer ? ' and newer USGS and state records' : '') + ', from zoom 8';
-  $('uncounted-key').hidden = !newer;
+  $('minerals-key').textContent = c.name + ' mines and occurrences, from zoom 8: USGS MRDS up to 2011, and newer USGS and state lists';
   drawSamples(c);
   $('outline-start').disabled = Boolean(refusal());
   $('outline-start').title = refusal();
@@ -449,11 +455,18 @@ function holderCell(claim) {
   return el('td', {}, names, claim.holders.some((h) => h.inferred) ? tag('inferred', 'Probable owner, from claims with the same name nearby. No listing names the holder yet.') : null);
 }
 
+// How many of each kind: '12 lode, 3 placer'.
+function claimKinds(claims) {
+  const n = new Map();
+  for (const c of claims) n.set(c.claim_type || 'of unknown kind', (n.get(c.claim_type || 'of unknown kind') ?? 0) + 1);
+  return ['lode', 'placer', ...n.keys()].filter((k, i, all) => n.has(k) && all.indexOf(k) === i).map((k) => count(n.get(k)) + ' ' + k).join(', ');
+}
+
 function claimRows(claims, extra = () => null) {
   return claims.map((c) => row(
     el('td', {}, c.claim_name || '(no name)', c.at_point ? tag('here', 'Covers the point you clicked') : null, extra(c)),
     c.serial_number,
-    c.claim_type || '',
+    el('td', {}, c.claim_type ? el('span', { className: 'claim-kind ' + c.claim_type.replace(' ', '-') }, c.claim_type) : ''),
     holderCell(c),
     el('td', { className: 'when' }, c.location_date ? date(c.location_date) : ''),
   ));
@@ -534,9 +547,10 @@ function mineralBlock(place) {
   const counted = here.filter((m) => !m.whyNot);
   const more = total > counted.length;
   return block('Mineral records of ' + c.name.toLowerCase(),
-    el('p', { className: 'note' }, (more ? 'The ' + counted.length + ' nearest of ' + count(total) + ' that count. ' : '') + 'USGS MRDS ended in 2011: a status is of that time. Positions are approximate.'),
+    el('p', { className: 'note' }, (more ? 'The ' + counted.length + ' nearest of ' + count(total) + ' that count. ' : '') + 'USGS MRDS ended in 2011: a status is of that time. Positions are approximate. Lode or placer is given where the source says so.'),
     table(['Site', 'Source', 'Status', 'Commodities', { text: 'Distance', n: true }], here.map((m) => row(
       el('td', {}, /^https?:/.test(m.url || '') ? el('a', { href: m.url, target: '_blank', rel: 'noopener noreferrer' }, m.name || m.id) : m.name || m.id,
+        m.deposit && DEPOSITS[m.deposit] ? tag(...DEPOSITS[m.deposit]) : null,
         m.whyNot ? tag('not counted', 'Shown, but not part of the score: ' + WHY_NOT[m.whyNot] + '.') : null, m.note ? el('span', { className: 'note' }, ' ' + m.note) : null),
       m.source, m.status || '', m.commodities || '', num(m.km < 0.05 ? 'here' : m.km.toFixed(1) + ' km')))));
 }
@@ -636,7 +650,7 @@ function drawReport(place) {
   if (place.state?.code === 'CA' && place.surface.some((s) => s.agency_code === 'USFS')) lines.push(el('li', {}, 'The Forest Service publishes few of its withdrawals in California: ask the ranger district.'));
   lines.push(claimCount === 0
     ? el('li', {}, 'No open claim is on record on ' + scope + '.')
-    : el('li', { className: 'bad' }, plural(claimCount, 'open claim covers', 'open claims cover') + ' part of ' + scope + '.'));
+    : el('li', { className: 'bad' }, plural(claimCount, 'open claim covers', 'open claims cover') + ' part of ' + scope + ': ' + claimKinds([...place.claims, ...place.placedClaims]) + '.'));
   for (const c of place.candidates) lines.push(el('li', {}, 'In candidate ', el('a', { href: '/candidates.html?id=' + c.id }, c.name), ' (' + c.commodity.toLowerCase() + ', ' + c.status.toLowerCase() + ').'));
   const cell = inGround() && section && groundLevel() === 'cell' ? groundCells?.find(place.point.lon, place.point.lat) : null;
   lastCell = cell;
@@ -679,7 +693,7 @@ function drawReport(place) {
   body.push(block('Open claims', place.claims.length === 0
     ? el('p', { className: 'note' }, 'No open claim with a shape touches ' + scope + '.')
     : el('div', {},
-      el('p', { className: 'note' }, plural(place.claims.length, 'claim') + '. BLM maps most claims to the quarter section, so a footprint is not the true outline of the claim.'),
+      el('p', { className: 'note' }, plural(place.claims.length, 'claim') + ': ' + claimKinds(place.claims) + '. BLM maps most claims to the quarter section, so a footprint is not the true outline of the claim.'),
       table(CLAIM_HEAD, claimRows(place.claims)))));
 
   if (place.placedClaims.length > 0) {

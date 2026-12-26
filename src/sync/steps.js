@@ -57,7 +57,7 @@ const STEPS = {
   grid: { source: 'blm_plss', once: true, run: syncGrid },
   // The USGS stopped updating it in 2011. After the grid, to say how many records lie outside it.
   mrds: { source: 'usgs_mrds', once: true, run: syncMrds },
-  // Rare earths and fluorite from newer sources; after MRDS, whose record of a mine is the one that counts.
+  // The minerals that can be followed, from newer sources; after MRDS, whose record of a mine is the one that counts.
   ...Object.fromEntries(MINE_SOURCES.map((source) => [stepName(source), { source, run: syncMines(source) }])),
   // Who owns the minerals, a step per BLM state office. A layer not edited since is not read again.
   ...Object.fromEntries(Object.keys(ESTATE_SOURCES).map((source) => [stepName(source), { source, run: syncMineralEstate(source) }])),

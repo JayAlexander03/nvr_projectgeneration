@@ -165,7 +165,7 @@ function addForm() {
       : !m ? 'These are the minerals named in the mineral records.'
       : [m.holdingNote, m.returns ? 'It was followed before and comes back with the settings it had.' : null,
         m.records < 100 ? 'Few records name it, so its map will be mostly blank.' : null,
-        'Its records are USGS MRDS, up to 2011.', priceLine(m.code)].filter(Boolean).join(' ');
+        priceLine(m.code)].filter(Boolean).join(' ');
   };
   pick.addEventListener('change', tell);
   tell();
@@ -268,8 +268,8 @@ function draw() {
     ' for private individuals; ' + d.stakingFull + ' or more nearby gives the full staking part. Claims name no commodity, so that part is the same for all. ' +
     'Ground to stake on the Explorer goes by the mineral records alone, so the shares set below do not change it.';
   $('how-available').textContent = 'Availability, 0 to 100, is the share of the ground that is BLM or Forest Service land and under no closing designation, withdrawal or open claim. ' +
-    'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and for rare earths and fluorite also the newer USGS and state records. The other minerals have MRDS alone. ' +
-    'Records that are shown but do not count, such as the placers of Idaho\'s own list and fluorine in phosphate rock, are left out of the numbers below.';
+    'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and the newer USGS and state lists; Arizona and California have no list of their own. ' +
+    'Records that are shown but do not count, such as the black sands of Idaho\'s own list, fluorine in phosphate rock and samples of ordinary ground, are left out of the numbers below.';
   $('mrds-names').replaceChildren(...d.names.map((n) => el('option', { value: n.name })));
   drawPrices();
   drawAdd();

@@ -96,19 +96,22 @@
 
       <label class="layer"><input type="checkbox" data-group="claims" checked> Open claims</label>
       <ul class="key" data-for="claims">
-        <li><span class="swatch claim"></span>Claim footprint, as BLM maps it</li>
+        <li><span class="swatch claim"></span>Lode claim, as BLM maps it</li>
+        <li><span class="swatch claim-placer"></span>Placer claim</li>
+        <li><span class="swatch claim-site"></span>Mill or tunnel site</li>
         <li id="density-key"><span class="ramp"></span>Zoomed out: claims per township, 1 to 500 and more</li>
       </ul>
 
       <label class="layer"><input type="checkbox" data-group="placed" checked> Claims without a shape</label>
       <ul class="key" data-for="placed">
-        <li><span class="swatch placed"></span>Placed on the section named for them, approximate</li>
+        <li><span class="swatch placed"></span>Placed on the section named for them, approximate; same colours</li>
       </ul>
 
       <label class="layer"><input type="checkbox" data-group="minerals" checked> Mineral records</label>
       <ul class="key" data-for="minerals">
         <li><span class="dot mineral"></span><span id="minerals-key">Mines and occurrences, from zoom 8</span></li>
-        <li id="uncounted-key"><span class="dot uncounted"></span>Shown, not counted in the score: placer, phosphate or trace</li>
+        <li><span class="dot placer"></span>The same, where the source says placer</li>
+        <li id="uncounted-key"><span class="dot uncounted"></span>Shown, not counted in the score: black sand, phosphate, trace or sample</li>
       </ul>
 
       <label class="layer"><input type="checkbox" data-group="samples"> Geochemical samples</label>

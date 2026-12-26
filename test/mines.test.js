@@ -1,4 +1,4 @@
-// Mine records of rare earths and fluorite, and which of them repeat a mine, against a scratch database.
+// Mine records of the USGS and the states, lode or placer, and which of them repeat a mine, against a scratch database.
 'use strict';
 
 const test = require('node:test');
@@ -56,7 +56,10 @@ const stored = async (code) => Object.fromEntries((await rows(
           (SELECT string_agg(c.code || CASE WHEN c.counts THEN '' ELSE ' ' || c.why_not END, ', ' ORDER BY c.code) FROM geo.mrds_commodity c WHERE c.dep_id = m.dep_id) AS holds
      FROM geo.mrds m WHERE source_code = $1`, [code]
 )).map((r) => [r.dep_id, r]));
-const holds = async (code) => Object.fromEntries(Object.entries(await stored(code)).map(([id, r]) => [id, r.holds]));
+// What each record holds; given minerals, only those, and only the records that hold one of them.
+const holds = async (code, ...only) => Object.fromEntries(Object.entries(await stored(code)).map(([id, r]) => [id, only.length === 0 ? r.holds
+  : (r.holds ?? '').split(', ').filter((h) => only.includes(h.split(' ')[0])).join(', ')]).filter(([, h]) => h));
+const kinds = async (code) => Object.fromEntries((await rows('SELECT dep_id, deposit_kind FROM geo.mrds WHERE source_code = $1 AND deposit_kind IS NOT NULL', [code])).map((r) => [r.dep_id, r.deposit_kind]));
 
 const mrds = async (id, name, place, names, { twin = null, district = false } = {}) => {
   await db.query('INSERT INTO geo.mrds (dep_id, site_name, state, is_district, duplicate_of, geom) VALUES ($1, $2, $3, $4, $5, ST_SetSRID(ST_MakePoint($6, $7), 4326))', [id, name, 'NV', district, twin, ...place]);
@@ -71,15 +74,45 @@ test('every source is in the database and has a loader', async () => {
   assert.throws(() => syncMines('mines_xx'), /no such source/);
 });
 
+test('the words cover every mineral of the database, under a name it knows', async () => {
+  const { NAME, fromText, spellOut } = require('../src/sync/mine-minerals');
+  const known = new Map((await rows('SELECT code, record_names FROM app.mineral')).map((r) => [r.code, r.record_names]));
+  assert.deepEqual(Object.keys(NAME).sort(), [...known.keys()].sort());
+  for (const [code, name] of Object.entries(NAME)) assert.ok(known.get(code).includes(name), name);
+  const read = (value) => fromText(value).map((c) => c.mineral).sort().join(' ');
+  for (const [value, expected] of [
+    ['gold, silver?, lead', 'au pb'], ['stone, crushed', 'stone'], ['stone, dimension', 'dimstone'], ['sand and gravel', 'sandgravel'], ['silica sand and pebbles', 'silica'],
+    ['quartz crystals and optical calcite', ''], ['Limestone and marble', 'limestone'], ['Special clays - bentonite', 'bentonite'], ['Magnesium sulfate', ''], ['tin, platinum group elements', 'pge sn'],
+    ['chromite', 'cr'], ['sulfuric acid', ''], ['ironstone, leadville, tinted', ''], [spellOut('U, Th. REE, Au? V'), 'ree th u v'], [spellOut('Cu Lake, S, F'), 'f s'],
+  ]) assert.equal(read(value), expected, value);
+});
+
+test('a record says lode or placer where its source or its name does', async () => {
+  await load('mines_mt', ['LODE', 'PLACER', 'LODE/MILL/PLCR', 'GRAVEL PIT'].map((PropType, i) => row(at(i * 1000), { AimId: String(i), Name: 'M' + i, commodity: 'GOLD', PropType })));
+  assert.deepEqual(await kinds('mines_mt'), { 'mt:0': 'lode', 'mt:1': 'placer', 'mt:2': 'both' });
+  await load('mines_or', ['placer', 'vein/shear zone', 'volcanic'].map((DepositType, i) => row(at(i * 1000), { MILO_ID: 'I' + i, SiteName: i === 2 ? 'Vein Mountain' : 'S', Commodity: 'gold', DepositType })));
+  assert.deepEqual(await kinds('mines_or'), { 'or:I0': 'placer', 'or:I1': 'lode' });
+  await load('mines_wa', [], [washington(1, 'Gold', at(0), { SITE_NAME: 'Swauk placers' }), washington(2, 'Gold', at(2000), { SITE_NAME: 'Blewett Lode' }), washington(3, 'Gold', at(4000))], []);
+  assert.deepEqual(await kinds('mines_wa'), { 'wa:1': 'placer', 'wa:2': 'lode' });
+});
+
+test('a sample of ordinary ground in Nevada, and rhodium called rhenium in Oregon', async () => {
+  const nevada = (name, Commodity, Production, Resource, n) => row(at(n * 1000), { Site_Name: name, Commodity, Production, Resource });
+  await load('mines_nv', [nevada('Marsh', 'Lithium', 'No', 'No', 0), nevada('Clayton', 'Lithium', 'No', 'Possible', 1), nevada('Sample Site GR-1', 'Rubidium', 'No', 'Possible', 2), nevada('Prospect', 'Tungsten', 'No', 'No', 3)], []);
+  assert.deepEqual(Object.values(await holds('mines_nv')).sort(), ['LI', 'LI sample', 'RB sample', 'W']);
+  await load('mines_or', [row(at(0), { MILO_ID: 'P', SiteName: 'P', Commodity: 'chromium, rhenium', CommodityAbbreviation: 'Cr Rh' })]);
+  assert.deepEqual(await holds('mines_or'), { 'or:P': 'CR, PGE' });
+});
+
 test('only whole words for rare earths and fluorite are read, and neither doubts nor denials', async () => {
   await load('mines_wa', [row(at(-900), { SITE_ID: 1, SITE_NAME: 'Spar', MINERAL: 'Fluorite', LOCATION_ACCURACY: 'multiple sections' })], [], [
     washington(1, 'Thorium, cerium, uranium?', undefined, { PRIMARY_COMMODITY: 'Cerium (Ce)' }), washington(2, 'Thorium, cerium?'), washington(3, 'Thorium'), washington(4, 'A fluorescent mineral'),
     washington(5, 'Uranium, no rare earths'), washington(6, 'Uranium reported, but one test failed to show any. The rare earth elements, scandium, yttrium are present.'),
     washington(7, 'Rhenium, molybdenum'), washington(8, 'Rare-eaths and fluorspar'), washington(9, 'Scandium, uranium'), washington(10, null), washington(11, 'Fluorite not seen'),
   ]);
-  assert.deepEqual(await holds('mines_wa'), { 'wa:N1': 'F', 'wa:1': 'REE', 'wa:6': 'REE', 'wa:8': 'F, REE' });
+  assert.deepEqual(await holds('mines_wa', 'F', 'REE'), { 'wa:N1': 'F', 'wa:1': 'REE', 'wa:6': 'REE', 'wa:8': 'F, REE' });
   assert.match((await stored('mines_wa'))['wa:N1'].note, /multiple sections/);
-  assert.deepEqual((await rows("SELECT dep_id, importance, name FROM geo.mrds_commodity WHERE dep_id IN ('wa:1', 'wa:6') ORDER BY 1")).map((r) => [r.importance, r.name]), [['Primary', 'REE'], ['Unknown', 'REE']]);
+  assert.deepEqual((await rows("SELECT dep_id, importance, name FROM geo.mrds_commodity WHERE dep_id IN ('wa:1', 'wa:6') AND code = 'REE' ORDER BY 1")).map((r) => [r.importance, r.name]), [['Primary', 'REE'], ['Unknown', 'REE']]);
 });
 
 test("Idaho's placers and fluorine in phosphate rock are shown, not counted", async () => {
@@ -88,15 +121,17 @@ test("Idaho's placers and fluorine in phosphate rock are shown, not counted", as
     idaho('A3', 'Lower Valley Placer Occurrence', 'rare-earths', at(4000)), idaho('A4', 'Monazite Queen', 'monazite, thorium, phosphate', at(6000)),
     idaho('A5', 'Conda Mine', 'phosphate, fluorite, rare-earths', at(8000)), idaho('A6', 'Spar', 'fluorite', at(10000), { Placer: 1 }), idaho('A7', 'Gold only', 'gold', at(12000)),
   ]);
-  assert.deepEqual(await holds('mines_id'), {
+  assert.deepEqual(await holds('mines_id', 'F', 'REE'), {
     'id:A1': 'REE placer', 'id:A2': 'REE placer', 'id:A3': 'REE placer', 'id:A4': 'REE', 'id:A5': 'F phosphate, REE', 'id:A6': 'F',
   });
+  assert.deepEqual(await holds('mines_id', 'AU', 'TH'), { 'id:A1': 'AU', 'id:A4': 'TH', 'id:A7': 'AU' }, 'gold of a placer counts');
+  assert.deepEqual(await kinds('mines_id'), { 'id:A1': 'placer', 'id:A2': 'placer', 'id:A3': 'placer', 'id:A6': 'placer' });
   const first = (await stored('mines_id'))['id:A1'];
   assert.deepEqual([first.name, first.status], ['Bear Creek', 'Producer']);
   assert.match(first.note, /Also called: Big Bear/);
   const { message } = (await rows('SELECT message FROM meta.sync_run ORDER BY id DESC LIMIT 1'))[0];
-  assert.match(message, /6 records kept: 5 of rare earths and 2 of fluorite/);
-  assert.match(message, /4 are shown but not counted/);
+  assert.match(message, /7 records kept, of 5 minerals; 4 are placers/);
+  assert.match(message, /4 are shown but not counted for one mineral or more/);
 });
 
 test('Utah: RE is rhenium, and the source says how important each is', async () => {
@@ -104,8 +139,8 @@ test('Utah: RE is rhenium, and the source says how important each is', async () 
   await load('mines_ut', [
     utah(1, 'CU MO RE', {}), utah(2, 'BE F REE', { MAJOR: 'BE', MINOR: 'REE', OCCURRENCE: 'F' }), utah(3, 'TH U', {}), utah(4, 'P F', {}), utah(5, 'U TH CE LA Y', {}), utah(6, 'FE', {}), utah(5, 'F', {}),
   ]);
-  assert.deepEqual(await holds('mines_ut'), { 'ut:300002-4300000': 'F, REE', 'ut:300004-4300000': 'F phosphate', 'ut:300005-4300000': 'REE', 'ut:300005-4300000#2': 'F' });
-  assert.deepEqual((await rows("SELECT code, importance FROM geo.mrds_commodity WHERE dep_id = 'ut:300002-4300000' ORDER BY code")).map((r) => r.importance), ['Tertiary', 'Secondary']);
+  assert.deepEqual(await holds('mines_ut', 'F', 'REE'), { 'ut:300002-4300000': 'F, REE', 'ut:300004-4300000': 'F phosphate', 'ut:300005-4300000': 'REE', 'ut:300005-4300000#2': 'F' });
+  assert.deepEqual((await rows("SELECT code, importance FROM geo.mrds_commodity WHERE dep_id = 'ut:300002-4300000' AND code <> 'BE' ORDER BY code")).map((r) => r.importance), ['Tertiary', 'Secondary']);
 });
 
 test('Wyoming: T is shown as a trace, and fluorite counts only as an industrial mineral or by name', async () => {
@@ -114,10 +149,10 @@ test('Wyoming: T is shown as a trace, and fluorite counts only as an industrial 
     wyoming(1, { CS_REE: 'T' }), wyoming(2, { CS_REE: 'OA', Site_Desc: 'approx. location after Mott' }), wyoming(3, { Other_Commodities: 'K2O; REE' }), wyoming(4, { Major_Minerals: 'chalcopyrite; fluorite' }),
     wyoming(5, { Major_Minerals: 'fluorite; jasper', CS_OtherIndusMin: 'RO' }), wyoming(6, { Major_Minerals: 'fluorapatite; quartz', CS_OtherIndusMin: 'RO' }), wyoming(7, { Site_Name_Primary: 'fluorite prospects' }), wyoming(8, { CS_REE: ' ' }),
   ]);
-  assert.deepEqual(await holds('mines_wy'), { 'wy:1': 'REE trace', 'wy:2': 'REE', 'wy:3': 'REE', 'wy:5': 'F', 'wy:7': 'F' });
+  assert.deepEqual(await holds('mines_wy', 'F', 'REE'), { 'wy:1': 'REE trace', 'wy:2': 'REE', 'wy:3': 'REE', 'wy:5': 'F', 'wy:7': 'F' });
   const all = await stored('mines_wy');
-  assert.match(all['wy:1'].note, /coded T, probably a trace/);
-  assert.match(all['wy:2'].note, /coded OA.*approximate/);
+  assert.match(all['wy:1'].note, /REE is coded T, probably a trace/);
+  assert.match(all['wy:2'].note, /approximate/);
 });
 
 test('Wyoming: samples of one prospect at one point are one record', async () => {
@@ -138,7 +173,7 @@ test('USMIN: one record per deposit, its middle point, without the districts', a
   ]);
   const all = await stored('mines_usmin');
   assert.deepEqual(Object.keys(all), ['usmin:NV1']);
-  assert.deepEqual([all['usmin:NV1'].name, all['usmin:NV1'].holds], ['Hall Group', 'REE']);
+  assert.deepEqual([all['usmin:NV1'].name, all['usmin:NV1'].holds], ['Hall Group', 'REE, TH']);
   assert.match(all['usmin:NV1'].note, /One of 4 points the USGS gives for this deposit, the farthest 1.5 km away\. Position: Center of pit\./);
   assert.match((await rows('SELECT message FROM meta.sync_run'))[0].message, /1 record of them has no usable position/);
 });
@@ -146,27 +181,29 @@ test('USMIN: one record per deposit, its middle point, without the districts', a
 test('Montana is put together by mine, Nevada leaves out its old map, Colorado is read from coordinates', async () => {
   const montana = (id, commodity) => row(at(0), { AimId: id, Name: 'M ' + id, commodity, MRDS: 'W006948', PropType: 'LODE' });
   await load('mines_mt', [montana('1', 'FLUORINE'), montana('1', 'PHOSPHATE'), montana('2', 'RARE-EARTH'), montana('2', 'FLUORINE'), montana('3', 'THORIUM')]);
-  assert.deepEqual(await holds('mines_mt'), { 'mt:1': 'F phosphate', 'mt:2': 'F, REE' });
+  assert.deepEqual(await holds('mines_mt'), { 'mt:1': 'F phosphate, P', 'mt:2': 'F, REE', 'mt:3': 'TH' });
 
   const critical = [row(null, { Commodity: 'Fluorspar (CaF2)', Site_Name: 'Daisy Mine', Production: 'Yes', Longitude__WGS84_: LON, Latitude__WGS84_: LAT }), row(at(50000), { Commodity: 'Lanthanum', Site_Name: 'Pit' }), row(null, { Commodity: 'Fluorspar (CaF2)', Site_Name: 'Nowhere' })];
   const industrial = [row(at(4000), { Commodity: 'Fluorspar', Number: 31, Name: 'Daisy' }), row(at(30000), { Commodity: 'Fluorspar', Number: 7, Name: 'Lone' }), row(at(31000), { Commodity: 'Ba', Number: 8, Name: 'Barite' })];
   await load('mines_nv', critical, industrial);
-  assert.deepEqual(Object.keys(await stored('mines_nv')).sort(), ['nv:daisy-mine:-116.950,39.050', 'nv:fluorspar-7', 'nv:pit:-116.371,39.050']);
+  assert.deepEqual(Object.keys(await stored('mines_nv')).sort(), ['nv:ba-8', 'nv:daisy-mine:-116.950,39.050', 'nv:fluorspar-7', 'nv:pit:-116.371,39.050']);
 
   const colorado = (id, text, system = 'NAD1983 UTM Zone 13N Meters') => row(null, { GenericPoi: id, Name: id, LCST: 'uncertain', MNZ: text, MNZ2: ' ', X: -400000, Y: 4340000, CoordSys: system });
   await load('mines_co', [colorado('X1', 'Quartz, fluorite.'), colorado('X2', 'A non-fluorescent mineral'), colorado('X3', 'Samarskite (euxenite?).'),
     colorado('X4', 'Not visible, but probably occurs in heavy minerals such as zircon and monazite.'), colorado('X5', 'It appeared to be thorium or rare-earth minerals.'), colorado('X6', 'Appears to be associated with limonite, but barite, fluorite are present.')]);
-  assert.deepEqual(await holds('mines_co'), { 'co:X1': 'F', 'co:X3': 'REE', 'co:X6': 'F' });
+  assert.deepEqual(await holds('mines_co', 'F', 'REE'), { 'co:X1': 'F', 'co:X3': 'REE', 'co:X6': 'F' });
   assert.match((await stored('mines_co'))['co:X1'].note, /read from the description.*uncertain/);
   await assert.rejects(load('mines_co', ['X1', 'X2', 'X3', 'X4', 'X5', 'X6'].map((id) => colorado(id, 'Fluorite', 'State Plane'))), /unknown system/);
 });
 
 test('New Mexico and Oregon are read, and records just over the border are kept', async () => {
   const newMexico = (id, present, lon) => row([lon, LAT], { Mine_Id: id, Mine_Name: id, Commodities_produced: 'none', Commodities_Present_not_Produced: present, Deposit_Type: 'carbonatite' });
-  await load('mines_nm', [newMexico('N1', 'U, Th, REE', -115), newMexico('N2', 'REE', -113.98), newMexico('N3', 'REE', -112), newMexico('N4', 'U, Th', -115)]);
+  const uranium = (id, present) => row([-115, LAT], { Mine_id: id, Mine_name: id, Commodity_: 'uranium', Commoditie: ' ', Commodit_1: present, Type_of_de: 'sandstone uranium' });
+  await load('mines_nm', [newMexico('N1', 'U, Th, REE', -115), newMexico('N2', 'REE', -113.98), newMexico('N3', 'REE', -112)], [uranium('N1', 'V')], [], [], [uranium('N4', ' '), uranium('N5', 'U?')]);
+  assert.deepEqual(await holds('mines_nm'), { 'nm:N1': 'REE, TH, U, V', 'nm:N2': 'REE', 'nm:N4': 'U' });
   const all = await stored('mines_nm');
-  assert.deepEqual(Object.values(all).map((r) => [r.dep_id, r.state]).sort(), [['nm:N1', 'NV'], ['nm:N2', 'UT']]);
-  await load('mines_or', [row(at(0), { MILO_ID: 'ID_1', SiteName: 'Rome', Commodity: 'fluorspare and cryolite' }), row(at(0), { MILO_ID: 'ID_2', SiteName: 'S', Commodity: 'sand' })]);
+  assert.deepEqual(Object.values(all).map((r) => [r.dep_id, r.state]).sort(), [['nm:N1', 'NV'], ['nm:N2', 'UT'], ['nm:N4', 'NV']]);
+  await load('mines_or', [row(at(0), { MILO_ID: 'ID_1', SiteName: 'Rome', Commodity: 'fluorspare and cryolite' }), row(at(0), { MILO_ID: 'ID_2', SiteName: 'S', Commodity: 'borrow/fill/topsoil' })]);
   assert.deepEqual(await holds('mines_or'), { 'or:ID_1': 'F' });
 });
 
@@ -183,15 +220,15 @@ test('an incomplete source changes nothing', async () => {
   await refused(serves([good], { unlisted: 1 }), /Nothing was changed/);
   await refused(serves([good.slice(0, 9)]), /more than 10% fewer/);
   await refused(serves([[]]), /no records/);
-  await refused(serves([good.map((r) => idaho(r.properties.IGSID, 'x', 'gold', at(0)))]), /no record of rare earths/);
-  await refused(serves([good.map((r, i) => (i < 5 ? r : idaho(r.properties.IGSID, 'x', 'gold', at(0))))]), /only 5 records/);
+  await refused(serves([good.map((r) => idaho(r.properties.IGSID, 'x', 'peat', at(0)))]), /no record of a mineral/);
+  await refused(serves([good.map((r, i) => (i < 5 ? r : idaho(r.properties.IGSID, 'x', 'peat', at(0))))]), /only 5 usable records/);
   await refused(serves([[...good, good[0]]]), /B0 is used by more than one record/);
   await refused(serves([[...good, idaho(null, 'x', 'rare-earths', at(0))]]), /no number of its own/);
 });
 
 test('a second load replaces the rows of its own source only', async () => {
   await mrds('10000001', 'Other', at(90000), ['Gold']);
-  await load('mines_nm', [row(at(50000), { Mine_Id: 'N1', Mine_Name: 'N1', Commodities_Present_not_Produced: 'REE' })]);
+  await load('mines_nm', [row(at(50000), { Mine_Id: 'N1', Mine_Name: 'N1', Commodities_Present_not_Produced: 'REE' })], [], [], [], []);
   await load('mines_id', [idaho('C1', 'One', 'rare-earths', at(0)), idaho('C2', 'Two', 'fluorite', at(5000))]);
   const seen = [];
   await syncMines('mines_id')(db, serves([[idaho('C1', 'One', 'rare-earths, fluorite', at(0)), idaho('C3', 'Three', 'fluorite', at(9000))]]), { onProgress: (n, of) => seen.push([n, of]) });
