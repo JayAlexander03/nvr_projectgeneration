@@ -81,7 +81,7 @@ function drawStatus() {
     ? 'Run a sync to copy the open claims from BLM. It takes a few minutes.'
     : claims(health.states.reduce((sum, s) => sum + s.open, 0)) + ', copied from BLM on ' +
       dateTime(lastGood.finished_at) + '. ' +
-      (isDue ? 'A sync is due and runs when the app starts.' : 'The next sync is due ' + date(due) + ' and runs when the app starts.');
+      (isDue ? 'A sync is due. ' : 'The next sync is due ' + date(due) + '. ') + 'It starts by itself, within half an hour, while the app is open.';
 }
 
 // Candidates, comments and companies exist only in the database: no sync brings them back.
@@ -90,8 +90,16 @@ function drawBackup(add) {
   $('backup').textContent = at
     ? 'Last backup ' + dateTime(at) + ', ' + count(Math.round(bytes / 1e6)) + ' MB, in ' + folder + '.'
     : 'No backup in ' + folder + (error ? ' (' + error + ').' : '.');
+  if (health.scheduledFailure) add('The sync that Windows started on ' + dateTime(health.scheduledFailure.at) + ' failed.', health.scheduledFailure.message);
   if (!at) add('There is no backup of the database.', 'Candidates, comments and companies cannot be synced again. Check that the drive is connected, then run: npm run backup');
   else if (Date.now() - new Date(at) > 3 * 24 * 3600 * 1000) add('The last backup is from ' + date(at) + '.', 'Check that the drive is connected, then run: npm run backup. The file backup.log in ' + folder + ' says what went wrong.');
+}
+
+// What the app found when it checked its own copy, after the last sync.
+function drawChecks() {
+  const run = health.checks;
+  $('checks').textContent = !run ? 'Not checked yet. The app checks the copy after each sync.'
+    : (run.status === 'ok' ? 'Passed ' : 'Checked, with warnings, ') + dateTime(run.finished_at) + '. ' + (run.message || '');
 }
 
 function drawAttention() {
@@ -180,6 +188,7 @@ function draw() {
   drawStatus();
   if (!health) return;
   drawAttention();
+  drawChecks();
   drawStates();
   drawSources();
   drawRuns();

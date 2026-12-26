@@ -116,6 +116,8 @@ const GROUPS = {
   assays: ['assays'],
   reports: ['reports'],
   potential: ['potential-fill', 'potential-line'],
+  'survey-places': ['survey-places'],
+  districts: ['districts-line'],
   staked: ['township-staked', 'section-staked', 'section-near-staked', 'cell-staked'],
   estate: ['estate-fill'],
   candidates: ['candidates-casing', 'candidates-line', 'candidates-rejected', 'candidate-labels'],
@@ -184,6 +186,9 @@ function buildStyle() {
 
     { id: 'potential-fill', type: 'fill', ...from('potential'), paint: { 'fill-color': '#8a4b08', 'fill-opacity': ['match', ['get', 'rank'], 'high', 0.45, 0.18], 'fill-antialias': false } },
     { id: 'potential-line', type: 'line', ...from('potential'), paint: { 'line-color': '#8a4b08', 'line-width': ['match', ['get', 'rank'], 'high', 1.6, 0.7], 'line-opacity': 0.9 } },
+
+    // Lines only: a coloured district would look like a judgement of the app.
+    { id: 'districts-line', type: 'line', ...from('districts'), minzoom: 6, paint: { 'line-color': '#4a5568', 'line-width': 1.4, 'line-dasharray': [4, 2] } },
 
     { id: 'designations-fill', type: 'fill', ...from('designations'), filter: closing,
       paint: { 'fill-color': COLOR.closed, 'fill-opacity': 0.3, 'fill-antialias': false } },
@@ -257,6 +262,9 @@ function buildStyle() {
       'circle-stroke-color': ['match', ['get', 'deposit_kind'], 'both', COLOR.mineral, '#ffffff'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 1.5] } },
     { id: 'reports', type: 'symbol', ...from('reports'), minzoom: 5, layout: {
       'icon-image': 'report', 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.4, 9, 0.75, 13, 1], 'icon-allow-overlap': true } },
+    { id: 'survey-places', type: 'circle', ...from('survey-places'), minzoom: 5, paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2, 9, 3.5, 13, 6], 'circle-color': ['match', ['get', 'kind'], 'mine', '#4a5568', '#ffffff'],
+      'circle-stroke-color': ['match', ['get', 'kind'], 'mine', '#ffffff', '#4a5568'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 2] } },
     { id: 'deposits', type: 'symbol', ...from('deposits'), minzoom: 4, layout: {
       'icon-image': ['case', ['!', ['get', 'has_resource']], 'deposit-past', ['get', 'is_placer'], 'deposit-placer', 'deposit'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.35, 8, 0.65, 13, 1], 'icon-allow-overlap': true,
       'symbol-sort-key': ['case', ['get', 'has_resource'], 1, 0] } },
@@ -293,7 +301,7 @@ function addLabels() {
   }
 }
 
-const OFF_AT_FIRST = ['samples', 'assays', 'reports', 'potential', 'estate', 'open-withdrawals'];
+const OFF_AT_FIRST = ['samples', 'assays', 'reports', 'potential', 'survey-places', 'districts', 'estate', 'open-withdrawals'];
 const isOn = (group) => state.layers[group] ?? !OFF_AT_FIRST.includes(group);
 // Fills that would hide or be mistaken for the colours of the scores.
 const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill', 'estate-fill', 'potential-fill'];
@@ -733,6 +741,22 @@ function potentialBlock(place) {
       el('td', {}, p.what, el('span', { className: 'note' }, ' ' + HELD[p.holding] + '.')), p.rank, el('td', {}, p.units || '', p.references ? el('span', { className: 'note' }, ' ' + p.references) : null), num(share(p.share))))));
 }
 
+function surveyBlock(place) {
+  const { surveyPlaces, districts } = place;
+  if (surveyPlaces.length + districts.length === 0) return null;
+  const far = (p) => num(p.km < 0.05 ? 'here' : p.km.toFixed(1) + ' km');
+  const [mines, cores] = ['mine', 'core'].map((kind) => surveyPlaces.filter((p) => p.kind === kind));
+  return block('From the Arizona survey',
+    el('p', { className: 'note' }, 'Whatever commodity is picked. Not part of any score.'),
+    mines.length === 0 ? null : table(['Mine at work, 2024', 'Company', { text: 'Distance', n: true }], mines.map((p) => row(el('td', {}, p.name, el('span', { className: 'note' }, ' ' + p.about)), p.company || '', far(p)))),
+    cores.length === 0 ? null : table(['Drill cores', 'Company', { text: 'Holes', n: true }, { text: 'Nearest', n: true }], cores.map((p) => row(
+      el('td', {}, p.name, el('span', { className: 'note' }, (p.deepestFt ? ' ' + (p.places > 1 ? 'deepest ' : '') + (p.depthUnsure ? 'about ' : '') + count(Math.round(p.deepestFt)) + ' ft' : '') + (p.withAssays > 0 ? (p.deepestFt ? '; ' : ' ') + 'analyses of ' + count(p.withAssays) : ''))), p.company || '', num(count(p.places)), far(p)))),
+    cores.length === 0 ? null : el('p', { className: 'note' }, 'A hole shows that somebody looked, not what was found. The survey did not check every position: a hole with few documents may lie elsewhere.'),
+    districts.length === 0 ? null : table(['Mineral district here', 'Kind of deposit'], districts.map((d) => row(
+      el('td', {}, d.name || 'No name', d.geology ? el('span', { className: 'note' }, ' ' + d.geology) : null), el('td', {}, d.model || '', d.lowConfidence ? tag('uncertain', 'The survey is not sure how it classified this district.') : null)))),
+    districts.length === 0 ? null : el('p', { className: 'note' }, 'Outlines drawn by the survey, partly around mines the app counts already. The app does not use them to find ground.'));
+}
+
 const ppm = (v) => {
   const n = Math.abs(v.ppm);
   return (v.ppm < 0 ? 'less than ' : v.more ? 'more than ' : '') + (n >= 100 ? count(Math.round(n)) : String(Number(n.toPrecision(3)))) + ' ppm';
@@ -901,6 +925,7 @@ function drawReport(place) {
 
   body.push(estateBlock(place));
   if (section) body.push(...[depositBlock(place), mineralBlock(place), reportBlock(place), assayBlock(place), geochemBlock(place), potentialBlock(place)].filter(Boolean));
+  body.push(...[surveyBlock(place)].filter(Boolean)); // also where there is no section: some big mines lie on such ground
 
   body.push(el('p', { className: 'note foot' },
     (setup.claims.asOf ? 'Claims copied from BLM on ' + date(setup.claims.asOf) + '. ' : '') +

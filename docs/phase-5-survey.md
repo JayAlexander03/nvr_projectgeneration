@@ -109,4 +109,4 @@ geochemical figure.
 - **Cloud.** The app has no login and the database no password, so it cannot go online as it is. A 4 GB server costs about $24 a month; reaching this PC through a private network is free with WireGuard, or $8 a month with Tailscale for a business.
 - **Copy of the backup elsewhere.** One copy is 952 MB; 7 or 8 fit in a free 10 GB store. Declined for now.
 - **California private land.** 48.5 million acres are stored as undetermined, and about 94% of sampled points are in no public land layer, so probably private. They cannot be picked as candidates today, unlike private land elsewhere. Not asked.
-- **Sync timer.** The weekly sync is only checked when the app starts, so an app left running for weeks does not sync again.
+- **Sync timer.** Solved on 26 December 2026: the app looks every half hour, and Windows can start the sync when the app is closed (docs/setup.md).

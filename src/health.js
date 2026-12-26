@@ -2,6 +2,7 @@
 'use strict';
 
 const { backupState } = require('./backup');
+const { lastFailure } = require('./due-log');
 const { LOCK_KEY, getSetting } = require('./sync/run');
 const { STEPS, isReady } = require('./sync/steps');
 
@@ -9,13 +10,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The lock is held for exactly as long as a sync is working. A run still marked
 // as running without it was cut off, for example by the PC shutting down.
-async function isSyncLocked(db) {
+async function isSyncLocked(db, keys = [LOCK_KEY]) {
   const { rows } = await db.query(
     `SELECT EXISTS (
        SELECT 1 FROM pg_locks
-        WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = $1
+        WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid::bigint = ANY ($1::bigint[])
           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) AS locked`,
-    [LOCK_KEY]
+    [keys]
   );
   return rows[0].locked;
 }
@@ -39,7 +40,7 @@ async function lastRunAt(db) {
   return (await db.query('SELECT max(started_at) AS at FROM meta.sync_run')).rows[0].at;
 }
 
-// When each step last succeeded and whether it is due again.
+// When each step last succeeded and whether it is due again: `isDueItself` by its own age, `isDue` also because a step before it is.
 async function schedule(db, now = new Date()) {
   const maxAgeDays = Number(await getSetting(db, 'sync_max_age_days'));
   const { rows } = await db.query(
@@ -57,9 +58,10 @@ async function schedule(db, now = new Date()) {
   const byName = new Map(steps.map((s) => [s.name, s]));
   for (const s of steps) {
     const inputs = (STEPS[s.name].after ?? []).map((input) => byName.get(input));
-    // Data loaded once never falls due, so what rests on it is due when it was loaded again since.
-    const reloaded = inputs.some((input) => STEPS[input.name].once && input.last > s.last);
-    if (reloaded || inputs.some((input) => input.isDue)) s.isDue = true;
+    // Read again since by itself, or a sync was cut off between the two: what rests on it is due.
+    s.reloadedAt = inputs.map((input) => input.last).filter((at) => at > s.last).sort((a, b) => b - a)[0] ?? null;
+    s.isDueItself = s.isDue || s.reloadedAt !== null;
+    s.isDue = s.isDueItself || inputs.some((input) => input.isDue);
   }
   return steps;
 }
@@ -102,6 +104,8 @@ async function readHealth(db, now = new Date()) {
   const goodBySource = pick(good.rows);
   return {
     backup: backupState(),
+    scheduledFailure: lastFailure(),
+    checks: goodBySource.get('copy_checks') || null,
     sources: sources.rows.map((s) => {
       const step = stepBySource.get(s.code);
       return {

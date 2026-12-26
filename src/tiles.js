@@ -182,6 +182,15 @@ const LAYERS = {
                          SELECT jsonb_object_agg('c_' || c.code, true) AS shown FROM app.commodity_shown c WHERE c.code = ANY (r.minerals)) x
                       WHERE r.geom && tile.box AND x.shown IS NOT NULL`,
   },
+  // Mines at work and drill cores of the Arizona survey, and its districts, whatever commodity is picked.
+  'survey-places': {
+    minzoom: 5, detailFrom: 5,
+    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.kind FROM geo.survey_place p, tile WHERE p.geom && tile.box`,
+  },
+  districts: {
+    minzoom: 6, detailFrom: 13,
+    sql: (shape) => `SELECT ${shape('d.geom')} AS geom FROM geo.district d, tile WHERE d.geom && tile.box`,
+  },
   // Utah's industrial mineral potential, whatever commodity is picked.
   potential: {
     minzoom: 7, detailFrom: 13,

@@ -234,6 +234,29 @@ async function nearbyReports(db, sectionId, km) {
   )).rows;
 }
 
+// Mines at work, and drill cores by project, of a state survey. Whatever commodity is picked.
+// `here`: SQL of the ground asked about, a section or a point clicked where there is none.
+async function nearbyPlaces(db, here, args, km) {
+  const far = '$' + (args.length + 1) + '::float8';
+  return (await db.query(
+    `SELECT p.kind, p.name, p.company, CASE WHEN p.kind = 'mine' THEN min(p.about) END AS about, count(*)::int AS places, max(p.depth_ft)::float8 AS "deepestFt",
+            coalesce((array_agg(p.depth_unsure ORDER BY p.depth_ft DESC NULLS LAST))[1], false) AS "depthUnsure",
+            (count(*) FILTER (WHERE p.has_assays))::int AS "withAssays", (min(ST_Distance(p.geom::geography, s.geom::geography)) / 1000)::float8 AS km
+       FROM ${here} s JOIN geo.survey_place p ON p.geom && ${around('s.geom', far)} AND ${near('p.geom', 's.geom', far)}
+      GROUP BY p.kind, p.name, p.company, CASE WHEN p.kind = 'mine' THEN p.id END ORDER BY p.kind DESC, km, p.name`,
+    [...args, km]
+  )).rows;
+}
+
+async function districtsOf(db, here, args) {
+  return (await db.query(
+    `SELECT d.name, d.geology, d.model, d.low_confidence AS "lowConfidence"
+       FROM ${here} s JOIN geo.district d ON d.geom && s.geom AND ST_Intersects(d.geom, s.geom) AND NOT ST_Touches(d.geom, s.geom)
+      ORDER BY d.name NULLS LAST, d.id`,
+    args
+  )).rows;
+}
+
 // Industrial minerals on the section itself, whatever commodity is picked.
 async function potentialOf(db, sectionId) {
   return (await db.query(
@@ -288,6 +311,7 @@ async function readPlace(db, lon, lat) {
   const args = section ? [section.section_id] : [lon, lat];
   // Queries that also need the point clicked.
   const clicked = section ? pointAt(2) : point;
+  const asked = [section ? '(SELECT geom FROM land.section WHERE section_id = $1)' : `(SELECT ${point} AS geom)`, args];
   const argsWithPoint = section ? [section.section_id, lon, lat] : [lon, lat];
   // The share of the section a shape covers; 1 for a point.
   const share = (geom) => (section
@@ -392,6 +416,8 @@ async function readPlace(db, lon, lat) {
     assays: section ? await nearbyAssays(db, section.section_id, scores.nearbyKm) : {},
     reports: section ? await nearbyReports(db, section.section_id, scores.nearbyKm) : [],
     potential: section ? await potentialOf(db, section.section_id) : [],
+    surveyPlaces: await nearbyPlaces(db, ...asked, scores?.nearbyKm ?? Number(await getSetting(db, 'nearby_km'))),
+    districts: await districtsOf(db, ...asked),
   };
 }
 

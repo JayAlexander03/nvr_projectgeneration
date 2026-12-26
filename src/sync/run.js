@@ -9,6 +9,9 @@ const LOCK_KEY = 7205001; // arbitrary, identifies "a sync is running"
 // Work that changes data in a transaction calls `await finish(result)` as its
 // last step inside it, so the data and the record of the run are saved together.
 // `progress(read, expected)` updates the record while the source is being read.
+// Held by a whole sync process, from its first step to its last, so that two never share the work.
+const PROCESS_KEY = 7205002;
+
 async function recordSync(db, sourceCode, work) {
   const source = (
     await db.query('SELECT code, title, url FROM meta.source WHERE code = $1 AND is_active', [sourceCode])
@@ -75,4 +78,4 @@ function today(now = new Date()) {
   return now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
 }
 
-module.exports = { recordSync, getSetting, today, LOCK_KEY };
+module.exports = { recordSync, getSetting, today, LOCK_KEY, PROCESS_KEY };

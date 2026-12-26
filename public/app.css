@@ -299,6 +299,9 @@ textarea { padding: 8px 10px; resize: vertical; }
 .swatch.hardrock { background: rgb(0 121 140 / .4); }
 .swatch.leased { background: rgb(122 82 48 / .4); }
 .swatch.potential-high { background: rgb(138 75 8 / .45); border: 1.6px solid #8a4b08; }
+.swatch.district { background: none; border: 1.4px dashed #4a5568; }
+.survey-dot { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #4a5568; background: #4a5568; }
+.survey-dot.core { background: #fff; }
 .swatch.potential-moderate { background: rgb(138 75 8 / .18); border: 1px solid #8a4b08; }
 .square { flex: none; display: inline-block; width: 10px; height: 10px; border: 1.5px solid #1c2018; }
 .square.low { background: #b9b3a5; }

@@ -38,7 +38,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
-| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes on the data of 24 December; run it again after the weekly sync due 31 December. See section 10, Phase 2 |
+| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes; the app now makes them itself after every sync (step `checks`). See section 10, Phase 2 |
 | Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The owner confirmed the sample sections and the district list. See section 10, Phase 3 |
 | Phase 4, candidates | Built on 25 December 2026: 40-acre cells copied one township at a time, outlining in the Explorer, the Candidates page, export as KML, GeoJSON and Shapefile, a check of every candidate after each sync with an alert, and links from Falling open (migration 025, step `candidates`). The acceptance check passes. See section 10, Phase 4 |
 | Phase 5, more evidence | Built, loaded and reviewed on 25 December 2026: Forest Service withdrawals, mine records of ten more sources, mineral ownership, geochemistry (migrations 026 to 030). The Forest Service rules were answered on 26 December (migration 031); the sheet on mineral codes still waits for the geologist. See section 10, Phase 5 |
@@ -102,7 +102,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
 | `src/sync/geochem.js` | Steps `geochem` and `township-geochem`: USGS samples, their ranks, and a figure per township |
 | `db/migrations/044_shown_beside_the_scores.sql`, `src/sync/assays.js`, `src/sync/reports.js`, `src/sync/potential.js`, `src/sync/oregon-text.js` | Six sources shown beside the scores, never in them: tables `geo.assay`, `geo.assay_value`, `geo.report`, `geo.potential`, `app.assay_level`, the column `geo.mrds.geology`; steps `assays-emri`, `assays-nm`, `assays-or`, `reports-nv`, `potential-ut` |
-| `src/sync/steps.js` | The 64 sync steps in running order; add new ones here |
+| `src/sync/steps.js` | The 68 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -111,7 +111,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 309 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 323 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -141,9 +141,9 @@ in name order on an empty database, and pass.
 
 - The folders, branches and databases of the two parallel sessions, `claimants` and `mrds`, were deleted on 26 December 2026 (owner: "Delete everything"). Commit `757a18f` with `docs/claimant-company-review.csv` had been merged first.
 - The weekly steps fall due one after another on the evening of 31 December
-  2026 (20:33 to 22:50 on this PC). The app checks only when it starts and runs
-  the steps due at that moment: from 22:50 on, that is all 19 weekly steps that
-  read a remote service, some 20 minutes, and then `claims-on-grid`. To start the app without a sync, put
+  2026 (20:33 to 22:50 on this PC). The app looks at start and every
+  half hour, and reads along what falls due within two days: from 20:33 on, that is 56 steps
+  in one go. To start the app without a sync, put
   the line `NVR_AUTO_SYNC=off` in a `.env` file in the project folder.
 - On 25 December 2026 another session's copy of the app was running on port
   3210 from this folder, started before the Explorer existed, so it shows the
@@ -161,8 +161,8 @@ both for the geologist:
    This is the Phase 1 acceptance check (section 8).
 
 Phase 2 (section 8) started on 25 December 2026; its build order and step 1
-are in section 10, "Phase 2, claim monitoring". Steps 1 to 6 are built, and the two acceptance checks pass on the data of 24 December; they are to be
-run again after the weekly sync due 31 December, the first with a week between two copies.
+are in section 10, "Phase 2, claim monitoring". Steps 1 to 6 are built, and the two acceptance checks pass on the data of 24 December; the app
+makes them again after every sync (step `checks`, shown on Data health).
 Its sync side was partly done already: claimant
 names and inferred owners are loaded.
 
@@ -187,7 +187,7 @@ claimant names, so it belongs with Phase 2.
 | Where the app stops | At a saved candidate |
 | Geography | AZ, CA, CO, ID, MT, NV, NM, OR, UT, WA, WY |
 | Commodities at launch | Gold, silver, copper, rare earth elements, fluorite. More will follow, chosen by price, market and the government's critical minerals (owner, 26 December 2026) |
-| Sync | Weekly; runs at app start when the last sync is more than 7 days old; every sync keeps dated history |
+| Sync | Weekly; the app starts it by itself, at start or while open, when a source is more than 7 days old, and Windows can start it when the app is closed (`npm run sync:schedule`). Claude has no part in it (owner, 26 December 2026); every sync keeps dated history |
 | Scores | Two separate scores per grid cell and commodity: prospectivity and availability |
 | Prospectivity (v1) | 60% MRDS points matching the commodity (commod1 to commod3), 40% recent staking within 5 km. Weights are editable |
 | MRDS points | Those in the cell or within 5 km of its edge count, for townships and sections alike (owner, 25 December 2026) |
@@ -206,7 +206,7 @@ claimant names, so it belongs with Phase 2.
 | Excluded land | Designated wilderness, national monuments, national conservation areas and similar units, Areas of Critical Environmental Concern, other designations that bar mining, withdrawals, undetermined surface manager, every other surface manager |
 | Withdrawals | Closed by a rule table of withdrawal type and status (`land.withdrawal_rule`), drafted by the app and reviewed by the geologist before Phase 1 ends; pending applications count as closed |
 | Status Records | Do not close land |
-| Closed except to metals | Open for all five commodities (`app.commodity.is_metal`). For rare earths and fluorite always with a warning (`metals_doubt`), since the government's own meaning of "metalliferous" probably leaves fluorite out and is unsettled for rare earths (owner, 26 December 2026; closed to both before) |
+| Closed except to metals | Open for all five commodities (`app.commodity.is_metal`). Rare earths are metals, without a warning (owner's last word, 26 December 2026, migration 045). Fluorite always with a warning (`metals_doubt`), since the government's own meaning of "metalliferous" probably leaves it out |
 | Mineral estate | In the app since Phase 5 (owner, 25 December 2026). Federal minerals under private surface become their own category, pickable with a warning, never likely open. Federal surface without claimable federal minerals is flagged and stays open |
 | Grid by zoom | Township, then section, then quarter-quarter. Townships and sections are scored during sync; quarter-quarters on demand |
 | Candidate unit | Quarter-quarter section (40 acres), shown only when outlining candidates |
@@ -554,7 +554,7 @@ Step 6 of Phase 2, built, reviewed twice by independent readers and checked in t
 
 ### Acceptance checks of Phase 2, 25 December 2026
 
-Step 7. Both pass on the copy of 24 December. They should be run again after the sync due 31 December, the first with a week of history.
+Step 7. Both pass on the copy of 24 December. Since 26 December the app makes them itself after every sync (`src/sync/checks.js`, step `checks`): counts asked of BLM for the last two whole weeks, the days since and all open claims, and the 20 largest stakers against a second tally. The result stands on the Data health page. A task in Claude's own scheduler that was to do this on 31 December is no longer needed.
 
 - **A week's new claims match BLM's service.** Counts asked of BLM's open-claims service (count only) against `claims.claim`: BLM entered 1,948 claims from 14 to 20 December and 2,328 from 7 to 13 December, 352 since 21 December, 605,411 open in all. The database holds the same four numbers.
 - **Top 20 stakers match a separate tally.** A tally written apart from the app's code (every open claim counted for each company, or untagged claimant, among its current holders) gives the same 20 names in the same order with the same counts as the Companies page, both by open claims (Nevada Gold Mines 28,927 to KGHM 2,886) and by claims entered in 90 days (RARE EARTH WORKS 1,108 to Guardian Metal Resources 169). It is a second computation, not the owner's hand tally: the owner may still check a few names against BLM's own reports.
@@ -693,7 +693,7 @@ Migration 031. The decisions, and what the government means by "metals", are in
 [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
 
 - Stock driveways and the 1947 oil and gas leasing withdrawal in Wyoming are open. Everything else stays as drafted.
-- Ground closed except to metals counts as open to rare earths and fluorite. The warning is on the map, the section report, the outline, the Candidates page, the exports, Falling open and Commodities.
+- Ground closed except to metals counts as open to rare earths and fluorite. (Later that day the owner made rare earths plain metals: their warning is gone, fluorite's stays.) The warning is on the map, the section report, the outline, the Candidates page, the exports, Falling open and Commodities.
 - Effect: 8,060 more acres open to metals (216.556 to 216.564 million). For rare earths and fluorite the figure is now the same, 216.56 million acres in place of 214.57; the difference, 1.98 million acres, carries the warning.
 - Checks after rescoring: 20 of 20 sample sections agree, 23 of 25 known districts reach 60, 251 tests pass.
 
@@ -747,7 +747,7 @@ The proposal, in steps, stopping after each for the owner to look:
 - **What can be added:** 76 minerals of `app.mineral`, grouped from the names in the mineral records; one with no record is not offered. At most 25 are followed at once (each adds to every sync; 20 were measured and cost little). Adding takes about 5 to 10 seconds.
 - **Only MRDS, up to 2011,** gives evidence for the new ones. The newer USGS and state records were read for rare earths and fluorite alone, so the lithium map, for one, misses the finds since 2011 (326 sections in 52 townships).
 - **How it is held** (`holding`): staked with a claim, depends on the kind, leased, or sold by BLM. Leased and sold ones have no ground to stake, no outline and no ranking on Falling open, and say why. From BLM's pages and 43 CFR 3501.5 and 3830.12, read 26 December 2026. **A first reading, for the geologist to check.**
-- **Metals:** the owner's rule, that whatever is claimed counts as a metal, is applied to the new ones too, with the same kind of warning as for rare earths where no ruling was found (lithium, beryllium, arsenic) or the mineral is plainly nonmetallic (barite, graphite, gemstones). Metals such as lead and uranium carry none.
+- **Metals:** the owner's rule, that whatever is claimed counts as a metal, is applied to the new ones too, with the same kind of warning as for fluorite where no ruling was found (lithium, beryllium, arsenic) or the mineral is plainly nonmetallic (barite, graphite, gemstones). Metals such as lead and uranium carry none.
 - **Critical** marks the USGS list of 6 November 2025. Of the first five: silver, copper, rare earths and fluorite, not gold (corrected). Coal is not marked, since only metallurgical coal is listed; its note says so.
 - **Removing** sets `removed_at`. Settings, scores and candidates stay, and syncs keep the scores fresh, so adding it again is immediate. It stays on the Explorer, marked, while a candidate is for it. No new candidate can be made for it.
 - **Records for a full score** start from a curve through the four figures set by hand (gold 30, copper 20, fluorite 10, rare earths 8) and can be edited.
@@ -832,11 +832,30 @@ Built on the owner's word ("Build the other six sources, shown beside the scores
 - **Utah's areas** do not say what is poor: unranked ground is left out. Alunite, four points, was not taken. Most of these minerals are leased or sold, not claimed; the report says which.
 - **Nevada's reports**: the links on the state's own server did not open from here on 26 December 2026.
 
+### Companies corrected, 26 December 2026
+
+- The owner asked for a correct company list. All proposals in `docs/claimant-company-review.csv` were checked against filings, annual reports and releases, and each change a second time by someone who tried to refute it: 141 proposed, 128 upheld, 11 corrected, 2 not proven and dropped (UC Holdings, Nevada Royalty: each under its own name).
+- Among the changes: Au-Reka Gold is i-80 Gold's, not McEwen's; Pilot Goldstrike went to Heliostar; Gold Standard Ventures to Equinox; Idaho Champion Resources is Idaho Strategic's; market values are of 24 December 2026.
+- Loaded with `npm run companies:load`: 209 companies, 360 claimant names. A corrected ticker or name keeps the company's row, its alerts and what the owner set (`followKeys` in `src/companies/review-file.js`). A company the file no longer names is removed unless the owner set it; one the owner deleted does not come back. All stay provisional until the owner saves them.
+- A claimant without a known owner stands under its own legal name, marked `unverified`. NEDEEL was not looked up anywhere: the owner knows it.
+
+### The app keeps itself fresh, 26 December 2026
+
+- Claude has no part in keeping the data fresh. The app looks at start and every half hour, a source tried in vain is left a while, and what falls due within two days is read along. `npm run sync -- --due` does the same without the app, for a Windows task; what it did is in `data/scheduled-sync.log`, and Data health shows a failure. A sync process holds a lock of its own from start to end, so two never share the work.
+- Step `checks` compares the copy with BLM's own counts after each sync. First run: all four counts equal (605,411 open claims), and the 20 largest stakers agree. When the claims are older than 36 hours only whole weeks are compared; when BLM does not answer the step fails and is tried again the next day.
+
+### Arizona survey, 26 December 2026
+
+- The owner: it is publicly available, use it. Loaded once, as dated editions (`src/sync/arizona.js`, migrations 046 and 047): 34 mines at work of metals and industrial minerals (OFR-25-05), 365 drill cores (OFR-25-08), 1,271 mineral districts (CM-25-B).
+- **All shown only.** The mines add no place the app lacks: each is there by name, up to 9 km away, so counting them would count twice. A core shows that someone looked. Districts never feed a score or a search.
+- **Terms**, for the owner to know: the survey's pages say "All rights reserved" and give no open licence. The data stays in this database; it is not in the repository and must not be passed on.
+- Left out: copies of MRDS and MILS, breccia pipes, 144 reanalysed samples, and scans. `Arizona Fluorspar` (1971, repository.arizona.edu/handle/10150/629216) names some 5 places without a fluorite record nearby: worth reading by hand.
+
 ## 11. Open items
 
 - [x] Build Phase 5 (section 10).
 - [x] The geologist answered the 7 questions on the Forest Service withdrawal rules: [docs/usfs-withdrawal-rules-review.md](docs/usfs-withdrawal-rules-review.md).
-- [ ] Ask a BLM state office in writing whether rare earths count as metalliferous on ground closed except to metals. The app counts such ground as open, with a warning. A draft for the owner to send is in [docs/letter-blm-metalliferous.md](docs/letter-blm-metalliferous.md).
+- [x] BLM is not asked whether rare earths count as metalliferous: the owner decided on 26 December 2026 that they are metals. The draft letter was removed.
 - [x] Step 1 of the vision, Ground to stake (section 10, last part).
 - [x] Step 2 of the vision, 40-acre cells when zooming in (section 10, last part).
 - [ ] The geologist's check of how each mineral is held and which carry a warning (`app.mineral`, step 3 of the vision).
@@ -873,13 +892,15 @@ Built on the owner's word ("Build the other six sources, shown beside the scores
 - [x] The state mine lists, which are not in `docs/Services.docx`, stay (owner, 26 December 2026). The owner also asked for further state survey data.
 - [x] Four of the ten further sources in [docs/state-sources-survey.md](docs/state-sources-survey.md) are built: the mine lists (section 10, "Four more mine lists").
 - [x] The other six are built too, shown beside the scores (section 10, "Six sources beside the scores").
-- [ ] For the geologist: is 500 ppm uranium the right floor for an analysis to count, and should vanadium marked only as a by-product stay uncounted?
+- [ ] Only if uranium or vanadium is ever added on the Commodities page: is 500 ppm (0.05%) uranium the right floor for an analysis in Wyoming's uranium list to count as a mineral record, and should vanadium marked only as a by-product stay uncounted? It touches nothing now.
 - [x] MRDS (Phase 3): loaded from the ArcGIS service, after migration 022.
 - [x] The side sessions `claimants` and `mrds`: folders, branches and databases deleted (owner, 26 December 2026).
 - [x] Six claims whose land description names two pieces in free text (such as `SE1/4 of NW1/4 and NE1/4 of SW1/4`) had only the last quarter in `claims.claim_section.quarters`: corrected (section 10, "Open items worked through").
 - [x] "Not verified" checked again on 26 December 2026: `mrdata.usgs.gov`, `apps.fs.usda.gov` and `data.fs.usda.gov` still do not answer from this PC. Nothing depends on them. How often the claimant services are refreshed and how they mask names is known only to their publishers.
 - [x] Market capitalization is typed by hand and dated (section 5). A feed stays possible.
-- [ ] The owner's corrections to the provisional companies (section 10, Phase 2), once the Companies page exists.
+- [x] The company list was corrected from public sources (owner, 26 December 2026; section 10, "Companies corrected"). The owner can still change any of it on the Companies page.
+- [ ] Register the Windows task that syncs when the app is closed: `npm run sync:schedule`. Written, waiting for the owner's yes.
+- [ ] AZGS mine files (AzMILS): their server answered 503 on 26 December 2026. A sample shows they mostly repeat MRDS; try again some day.
 - [ ] One sample export of BLM's Serial Number Index report from the owner, so its import can be designed.
 - [x] Daily database backup to the USB disk D: since 25 December 2026: Windows task "NV Resources database backup", 12:30 (docs/setup.md). The first real backup was restored in full and compared with the database, table by table. Both disks are at the same place: a copy elsewhere was offered and declined for now (owner, 25 December 2026).
 - [ ] Open one exported Shapefile, KML and GeoJSON in the program the owner uses.

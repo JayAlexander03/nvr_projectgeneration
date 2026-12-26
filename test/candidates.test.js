@@ -311,7 +311,7 @@ test('a candidate is saved, listed, read, changed and deleted', async () => {
   assert.equal((await rows('SELECT count(*)::int AS n FROM app.candidate_comment'))[0].n, 0);
 });
 
-test('ground closed except to metals is open to rare earths and fluorite, always with the warning', async () => {
+test('ground closed except to metals is open to rare earths as to gold, and to fluorite with the warning', async () => {
   const { cells } = (await open()).data.townships[0];
   const share = (name) => cells.find((c) => c.id === cellId(name)).metalsOnly;
   assert.ok(share('NWNE') > 0.99 && share('SWNE') === 0);
@@ -323,7 +323,8 @@ test('ground closed except to metals is open to rare earths and fluorite, always
     assert.equal((await fetch(base + '/api/candidates/' + made.data.id + '/export.zip')).status, 200);
     return [c.hasMetalsOnly, c.availability > 99, p.closed_except_to_metals, /Holds ground closed except to metals/.test(kml)];
   };
-  for (const commodity of ['ree', 'f']) assert.deepEqual(await read(await save(['NWNE', 'SWNE'], { commodity, name: commodity })), [true, true, 'yes', true]);
+  assert.deepEqual(await read(await save(['NWNE', 'SWNE'], { commodity: 'f', name: 'f' })), [true, true, 'yes', true]);
+  assert.deepEqual(await read(await save(['NWNE', 'SWNE'], { commodity: 'ree', name: 'ree' })), [false, true, 'no', false], 'rare earths are metals (owner)');
   assert.deepEqual(await read(await save(['NWNE'], { commodity: 'au' })), [false, true, 'no', false], 'no doubt for gold');
   assert.deepEqual(await read(await save(['SWNE'], { commodity: 'f', name: 'elsewhere' })), [false, true, 'no', false]);
   // The check after a sync keeps the mark right.

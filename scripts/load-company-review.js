@@ -17,7 +17,9 @@ async function main() {
   try {
     const r = await loadReviewFile(db, fs.readFileSync(file, 'utf8'));
     console.log(r.companies + ' companies in the file: ' + r.added + ' added, ' + r.updated + ' updated, ' +
-      r.kept + ' left as the owner set them, ' + r.dropped + ' the owner deleted. ' + r.claimantsLinked + ' claimants linked.');
+      r.kept + ' left as the owner set them, ' + r.dropped + ' the owner deleted. ' + r.claimantsLinked + ' claimants linked, ' + r.unlinked + ' no longer.');
+    if (r.removed.length > 0) console.log('No longer proposed, removed: ' + r.removed.join(', '));
+    if (r.movedFromOwner.length > 0) console.log('Claimants moved away from companies you saved, which stay as you set them: ' + r.movedFromOwner.join(', '));
     for (const [label, list] of [['Not among the claimants', r.namesNotFound], ['Named under two companies, first kept', r.repeated],
       ['Figure without a usable date', r.undated], ['Figure not understood', r.badFigures]]) {
       if (list.length > 0) console.log(label + ': ' + list.join(', '));

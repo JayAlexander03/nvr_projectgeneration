@@ -9,7 +9,7 @@ $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe
   -Argument "--headless `"$node`" `"$project\scripts\backup.js`" --wait" -WorkingDirectory $project
 $trigger = New-ScheduledTaskTrigger -Daily -At '12:30'
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-  -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+  -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
 Register-ScheduledTask -TaskName 'NV Resources database backup' -Action $action -Trigger $trigger -Settings $settings `
   -Description 'Copies the nvr database to the backup folder (scripts\backup.js).' -Force | Out-Null
 Get-ScheduledTaskInfo -TaskName 'NV Resources database backup' | Select-Object TaskName, NextRunTime | Format-List

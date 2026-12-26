@@ -17,11 +17,12 @@ function createSyncProcess({ script = SCRIPT, env = process.env, log = console.l
 
   // Runs the named steps, or every step a plain sync runs. Returns false when
   // a sync started here is still running.
-  function start(steps = []) {
+  // `byItself`: when another process turns out to be at it, this one ends quietly.
+  function start(steps = [], { byItself = false } = {}) {
     if (child) return false;
     lastError = null;
     let errorText = '';
-    const started = spawn(process.execPath, [script, ...steps], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const started = spawn(process.execPath, [script, ...(byItself ? ['--if-free'] : []), ...steps], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     child = started;
     started.stdout.on('data', (chunk) => log(String(chunk).trimEnd()));
     started.stderr.on('data', (chunk) => { errorText = (errorText + chunk).slice(-4000); });

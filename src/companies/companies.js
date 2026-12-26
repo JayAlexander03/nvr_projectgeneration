@@ -10,6 +10,7 @@
 'use strict';
 
 const { getSetting, LOCK_KEY } = require('../sync/run');
+const { nameKey } = require('./review-file');
 const { rebuildStakingPart, markChanged } = require('../sync/scores');
 const { rebuildClaimOwners } = require('../sync/claim-owners');
 
@@ -360,10 +361,11 @@ function createCompanies(pool) {
     return edit(async (db) => {
       const claimantIds = await claimantsOf(db, id);
       await db.query("UPDATE claims.claimant SET company_id = NULL, company_basis = CASE WHEN company_basis = 'owner' THEN 'owner' END WHERE company_id = $1", [id]);
-      const gone = await db.query('DELETE FROM claims.company WHERE id = $1 RETURNING review_key', [id]);
+      const gone = await db.query('DELETE FROM claims.company WHERE id = $1 RETURNING review_key, name', [id]);
       if (gone.rowCount === 0) throw refuse(404, 'That company is no longer there.');
       if (gone.rows[0].review_key) {
-        await db.query('INSERT INTO claims.company_review_dropped (review_key) VALUES ($1) ON CONFLICT DO NOTHING', [gone.rows[0].review_key]);
+        // By its name too: a ticker the file corrects later must not bring it back.
+        await db.query('INSERT INTO claims.company_review_dropped (review_key) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING', [[gone.rows[0].review_key, nameKey(gone.rows[0].name)]]);
       }
       return { result: { deleted: id }, claimantIds };
     });

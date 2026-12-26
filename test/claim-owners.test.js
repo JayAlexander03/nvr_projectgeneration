@@ -144,7 +144,7 @@ test('loads the file as provisional companies and never undoes the owner', async
   await db.query("UPDATE claims.claimant SET name_norm = 'SMALL CO' WHERE is_masked"); // a masked row is never linked
 
   const first = await loadReviewFile(db, SHORT);
-  assert.deepEqual(first, { companies: 3, added: 3, updated: 0, kept: 0, dropped: 0, claimantsLinked: 4,
+  assert.deepEqual(first, { companies: 3, added: 3, updated: 0, kept: 0, dropped: 0, claimantsLinked: 4, unlinked: 0, removed: [], movedFromOwner: [],
     namesNotFound: ['FAMILY FIRM'], repeated: [], undated: [], badFigures: [] });
   assert.deepEqual(await linked(), [
     { n: 'BIG MINE', c: 'Big Gold Corporation', b: 'review_file', s: 'provisional' },
@@ -154,8 +154,8 @@ test('loads the file as provisional companies and never undoes the owner', async
     { n: 'XXXXXXXXXX', c: null, b: null, s: null },
   ]);
 
-  // The owner renames and confirms one company with a new figure, renames another
-  // without confirming it, and unlinks one claimant.
+  // The owner renames and confirms one company with a new figure, unlinks one
+  // claimant. A company saved in the app is always the owner's, so the name of a provisional one is the file's.
   await db.query("UPDATE claims.company SET name = 'Big Gold (NYSE: BIG)', market_cap_usd = 1, review_status = 'owner' WHERE name = 'Big Gold Corporation'");
   await db.query("UPDATE claims.company SET name = 'Small Metals', market_cap_usd = 1 WHERE name = 'Small Metals Ltd.'");
   await db.query("UPDATE claims.claimant SET company_id = NULL, company_basis = 'owner' WHERE id = $1", [big]);
@@ -163,21 +163,21 @@ test('loads the file as provisional companies and never undoes the owner', async
   assert.deepEqual([again.added, again.updated, again.kept, again.claimantsLinked], [0, 2, 1, 2]);
   assert.deepEqual(await rows('SELECT name, market_cap_usd::float8 AS cap, review_status AS s FROM claims.company ORDER BY id'), [
     { name: 'Big Gold (NYSE: BIG)', cap: 1, s: 'owner' },        // the owner's name and figure stay
-    { name: 'Small Metals', cap: 17500000, s: 'provisional' },   // a provisional one keeps its name and follows the file
+    { name: 'Small Metals Ltd.', cap: 17500000, s: 'provisional' },   // a provisional one follows the file
     { name: 'Family Holdings LLC', cap: null, s: 'provisional' },
   ]);
   assert.deepEqual((await linked()).map((r) => [r.n, r.c, r.b]), [
     ['BIG MINE', null, 'owner'],
     ['big mine', 'Big Gold (NYSE: BIG)', 'review_file'],
-    ['SMALL CO', 'Small Metals', 'review_file'],
+    ['SMALL CO', 'Small Metals Ltd.', 'review_file'],
     ['BIG MINE EXPLORATION', 'Big Gold (NYSE: BIG)', 'review_file'],
     ['XXXXXXXXXX', null, null],
   ]);
 
   // A company the owner deleted does not come back.
   await db.query("UPDATE claims.claimant SET company_id = NULL, company_basis = 'owner' WHERE name_norm = 'SMALL CO' AND NOT is_masked");
-  await db.query("INSERT INTO claims.company_review_dropped (review_key) SELECT review_key FROM claims.company WHERE name = 'Small Metals'");
-  await db.query("DELETE FROM claims.company WHERE name = 'Small Metals'");
+  await db.query("INSERT INTO claims.company_review_dropped (review_key) SELECT review_key FROM claims.company WHERE name = 'Small Metals Ltd.'");
+  await db.query("DELETE FROM claims.company WHERE name = 'Small Metals Ltd.'");
   const third = await loadReviewFile(db, SHORT);
   assert.deepEqual([third.added, third.updated, third.kept, third.dropped], [0, 1, 1, 1]);
   assert.equal((await rows('SELECT count(*)::int AS n FROM claims.company'))[0].n, 2);

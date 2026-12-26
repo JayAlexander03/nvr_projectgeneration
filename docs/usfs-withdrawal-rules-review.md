@@ -118,7 +118,7 @@ open than it is. Boundaries can be approximate: Thompson Divide CO says so itsel
 | 5. Public water reserves | Keep closed, although the BLM rule leaves them open to metals |
 | 6. Sodium classification No. 18, Geothermal Baca No. 1 | Keep closed |
 | 7. Areas marked "expired" | Keep closed |
-| Rare earths and fluorite on ground closed except to metals, BLM's and the Forest Service's | Counted as open, always with a warning. This replaces the decision of 24 December |
+| Rare earths and fluorite on ground closed except to metals, BLM's and the Forest Service's | Counted as open; fluorite always with a warning, rare earths without one since the owner's later decision of 26 December. This replaces the decision of 24 December |
 
 ## What "metals" means in these withdrawals
 
@@ -146,6 +146,8 @@ wherever such ground is shown. This is research, not legal advice.
 - **Limit.** All this holds for withdrawals made under the Pickett Act of 1910. The
   authority named in each order was not checked.
 
-A written answer from a BLM state office on rare earths would settle it. To close
+On 26 December 2026 the owner decided that rare earths are metals: such ground counts as
+open to them without a warning (migration 045), and BLM is not asked. The findings above stay as a
+record of the risk. Fluorite keeps its warning. To close
 such ground to a commodity again, set `is_metal` to false and `metals_doubt` to
 null for it in `app.commodity`; nothing needs scoring again.

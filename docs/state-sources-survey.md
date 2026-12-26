@@ -22,7 +22,8 @@ What differs is how often the publisher changes anything.
 | Montana mines | Newest row 2014 | Practically finished |
 | Colorado | Digitised bulletin | Finished |
 | New Mexico | Not given | No sign of updates |
-| Arizona, California | No state list in the app | |
+| Arizona | No mine list to count; mines at work, drill cores and districts are shown since 26 December 2026 | Dated editions of 2025 |
+| California | No state list in the app | |
 
 The claim listings per state (claimant names) were all changed on 6 December 2026. Mineral
 ownership: Oregon and Washington 15 December 2026, Montana December 2024, the others give no date.
@@ -48,8 +49,8 @@ beside the scores, not in them: samples were chosen by people looking for ore, o
 
 ## Good, but something stands in the way
 
-- **Arizona mineral districts** (Contributed Map 25-B): 1,271 outlines with deposit type, close to section scale. The best find for Arizona. The survey must agree to the use: the owner would have to ask. It may be shown, never scored.
-- **Arizona drill cores** (367 holes) and **mine files**: the document server does not answer; same permission.
+- **Arizona mineral districts** (Contributed Map 25-B): 1,271 outlines with deposit type, close to section scale. The best find for Arizona. **Built**, shown only: the owner decided on 26 December 2026 to use it without asking, since it is public. The pages say "All rights reserved".
+- **Arizona drill cores** (367 holes): **built**, shown only, same terms. **Mine files**: their server does not answer; non-commercial licence, and a sample mostly repeats MRDS.
 - **Wyoming's own mines and geochemistry**: the server does not answer from this PC. A copy of the 2019 edition sits on a private account and would widen Wyoming's gold ground clearly, but it is unofficial and could vanish.
 - **California**: the state's version of MRDS (28,044 rows) holds almost no new mine. It could help find repeats. The list of permitted mines (1,978, CC BY) adds about 15 places.
 - **Mining districts** of California, Colorado, Montana, Nevada, New Mexico, Utah and Washington: names for a report. By the owner's rule no district may feed a score.

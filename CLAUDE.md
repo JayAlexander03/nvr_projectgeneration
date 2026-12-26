@@ -27,6 +27,7 @@ agreed decision, the data audit, the current state and the next steps.
     npm start            # the app, http://localhost:3210 (runs a sync if one is due)
     npm run sync         # copy every remote source into the database, due or not (about 30 minutes)
     npm run sync -- grid # run one step; the names are in src/sync/steps.js
+    npm run sync:schedule # have Windows sync when the app is closed (daily look, docs/setup.md)
     npm run companies:load # load docs/claimant-company-review.csv as provisional companies
     npm run check:districts  # known districts against the scores (docs/known-districts.csv)
     npm run check:sections   # availability of 20 sections worked out a second way

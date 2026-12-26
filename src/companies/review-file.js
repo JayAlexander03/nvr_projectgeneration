@@ -51,6 +51,9 @@ function capDate(text) {
 // 'AngloGold Ashanti plc (inferred from address)' -> 'AngloGold Ashanti plc'.
 const plainName = (parent) => parent.replace(/\s*[(;:].*$/s, '').trim();
 
+// What stands for a company without a ticker.
+const nameKey = (name) => 'name ' + (normalizeName(name) || name.toUpperCase());
+
 const answer = (text) => (/^(y|yes)$/i.test(text) ? true : /^(n|no)$/i.test(text) ? false : null);
 
 // The companies the file proposes, one per ticker (or per name when there is
@@ -77,7 +80,7 @@ function companiesProposed(rows) {
 
     const norm = normalizeName(name) || name.toUpperCase();
     // A row without a ticker joins the company of that name that has one.
-    const key = ticker ? 'ticker ' + ticker.toUpperCase() : keyOfName.get(norm) ?? 'name ' + norm;
+    const key = ticker ? 'ticker ' + ticker.toUpperCase() : keyOfName.get(norm) ?? nameKey(name);
     if (!keyOfName.has(norm)) keyOfName.set(norm, key);
 
     const figure = owners ? '' : r.market_cap_usd_m.replace(/,/g, '');
@@ -120,15 +123,54 @@ function companiesProposed(rows) {
   return { companies: [...found.values()], ...notes };
 }
 
-// Returns { companies, added, updated, kept, dropped, claimantsLinked, namesNotFound, repeated, undated, badFigures }.
+// A company whose key the file changed (a new ticker, a new name) keeps its row, and with it its alerts and what the owner set.
+// First the one of the same name; then, for a company the owner never saved, the one its claimants were linked to.
+async function followKeys(db, proposed) {
+  const keys = proposed.map((c) => c.key);
+  const isNew = async (c) => (await db.query('SELECT 1 FROM claims.company WHERE review_key = $1', [c.key])).rowCount === 0;
+  const follow = (id, key) => db.query('UPDATE claims.company SET review_key = $2 WHERE id = $1', [id, key]);
+  for (const c of proposed) {
+    if (!(await isNew(c))) continue;
+    const old = (await db.query('SELECT id FROM claims.company WHERE upper(name) = upper($1) AND review_key IS NOT NULL AND review_key <> ALL ($2)', [c.name, keys])).rows[0];
+    if (old) await follow(old.id, c.key);
+  }
+  for (const c of proposed) {
+    if (!(await isNew(c))) continue;
+    const old = (await db.query(
+      `SELECT o.id FROM claims.company o JOIN claims.claimant a ON a.company_id = o.id AND a.company_basis = 'review_file'
+        WHERE o.review_status = 'provisional' AND o.review_key IS NOT NULL AND o.review_key <> ALL ($2) AND a.name_norm = ANY ($1)
+        GROUP BY o.id ORDER BY min(array_position($1, a.name_norm)) LIMIT 1`, [c.claimants, keys]
+    )).rows[0];
+    if (old) await follow(old.id, c.key);
+  }
+}
+
+// Alerts remember claims by serial number and company. What was told of a claimant's claims is not told again under its next company.
+async function carryAlerts(db, moved) {
+  await db.query(
+    `INSERT INTO app.alert_item (kind, item_id)
+     SELECT DISTINCT 'claim_company', h.serial_number || ':' || a.company_id
+       FROM (SELECT split_part(item_id, ':', 1) AS serial_number, split_part(item_id, ':', 2)::int AS company_id FROM app.alert_item WHERE kind = 'claim_company') i
+       JOIN claims.claim_holder h ON h.serial_number = i.serial_number AND h.is_current
+       JOIN claims.claimant a ON a.id = h.claimant_id AND a.company_id IS NOT NULL
+      WHERE NOT EXISTS (SELECT 1 FROM claims.company c WHERE c.id = i.company_id)
+         OR EXISTS (SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS m (claimant int, was int) WHERE m.claimant = a.id AND m.was = i.company_id)
+     ON CONFLICT DO NOTHING`, [JSON.stringify(moved)]
+  );
+}
+
+// Returns { companies, added, updated, kept, dropped, claimantsLinked, unlinked, removed, movedFromOwner, namesNotFound, repeated, undated, badFigures }.
 async function loadReviewFile(db, csvText) {
   const { companies: proposed, ...notes } = companiesProposed(parseCsv(csvText));
   return inTransaction(db, async () => {
-    const result = { companies: proposed.length, added: 0, updated: 0, kept: 0, dropped: 0, claimantsLinked: 0,
+    const result = { companies: proposed.length, added: 0, updated: 0, kept: 0, dropped: 0, claimantsLinked: 0, unlinked: 0, removed: [], movedFromOwner: [],
       namesNotFound: [], ...notes };
     const droppedKeys = new Set((await db.query('SELECT review_key FROM claims.company_review_dropped')).rows.map((r) => r.review_key));
-    for (const c of proposed) {
-      if (droppedKeys.has(c.key)) { result.dropped += 1; continue; }
+    const wanted = proposed.filter((c) => !droppedKeys.has(c.key) && !droppedKeys.has(nameKey(c.name)));
+    result.dropped = proposed.length - wanted.length;
+    await followKeys(db, wanted);
+    const before = (await db.query("SELECT a.id, a.company_id AS was, c.name, c.review_status AS status FROM claims.claimant a JOIN claims.company c ON c.id = a.company_id WHERE a.company_basis = 'review_file'")).rows;
+    for (const c of wanted) {
       // Found by the file's key; a company loaded before the key existed, by its name.
       const existing = (
         await db.query(
@@ -155,13 +197,13 @@ async function loadReviewFile(db, csvText) {
         result.added += 1;
       } else if (existing.review_status === 'provisional') {
         id = existing.id;
-        // The name is left alone: the owner may have corrected it without confirming the rest.
+        // A company the owner saved is 'owner', so this name is still the file's. It stays when another company has the new one.
         await db.query(
           `UPDATE claims.company
-              SET ticker = $2, exchange = $3, market_cap_usd = $4, market_cap_asof = $5, is_private = $6,
+              SET name = CASE WHEN EXISTS (SELECT 1 FROM claims.company o WHERE upper(o.name) = upper($12) AND o.id <> $1) THEN name ELSE $12 END, ticker = $2, exchange = $3, market_cap_usd = $4, market_cap_asof = $5, is_private = $6,
                   is_tracked = $7, is_large = $8, kind = $9, identity_note = $10, review_key = $11, updated_at = now()
             WHERE id = $1`,
-          [id, ...values]
+          [id, ...values, c.name]
         );
         result.updated += 1;
       } else {
@@ -184,8 +226,28 @@ async function loadReviewFile(db, csvText) {
         }
       }
     }
+    // Links and companies an earlier version of the file proposed and this one does not. What the owner set stays.
+    const linked = wanted.flatMap((c) => c.claimants);
+    if (proposed.length > 0) {
+      result.unlinked = (await db.query("UPDATE claims.claimant SET company_id = NULL, company_basis = NULL WHERE company_basis IN ('review_file', 'same_name') AND name_norm <> ALL ($1) AND NOT EXISTS (SELECT 1 FROM claims.claimant o WHERE o.name_norm = claimant.name_norm AND o.company_basis = 'owner')", [linked])).rowCount;
+      const now = new Map((await db.query('SELECT id, company_id FROM claims.claimant WHERE id = ANY ($1)', [before.map((b) => b.id)])).rows.map((r) => [r.id, r.company_id]));
+      const moved = before.filter((b) => now.get(b.id) !== null && now.get(b.id) !== b.was);
+      result.movedFromOwner = [...new Set(moved.filter((b) => b.status === 'owner').map((b) => b.name))];
+      // The alerts of a company that is about to go lead to the one that took over its claimants.
+      await db.query(
+        `UPDATE app.alert SET company_id = m.new FROM (SELECT DISTINCT ON (was) was, new FROM jsonb_to_recordset($1::jsonb) AS t (was int, new int) ORDER BY was) m
+          WHERE company_id = m.was AND NOT EXISTS (SELECT 1 FROM claims.claimant a WHERE a.company_id = m.was)
+            AND EXISTS (SELECT 1 FROM claims.company c WHERE c.id = m.was AND c.review_status = 'provisional' AND c.review_key IS NOT NULL AND c.review_key <> ALL ($2))`,
+        [JSON.stringify(moved.map((b) => ({ was: b.was, new: now.get(b.id) }))), wanted.map((c) => c.key)]
+      );
+      result.removed = (await db.query(
+        `DELETE FROM claims.company c WHERE review_status = 'provisional' AND review_key IS NOT NULL AND review_key <> ALL ($1)
+            AND NOT EXISTS (SELECT 1 FROM claims.claimant a WHERE a.company_id = c.id) RETURNING name`, [wanted.map((c) => c.key)]
+      )).rows.map((r) => r.name);
+      await carryAlerts(db, moved.map((b) => ({ claimant: b.id, was: b.was })));
+    }
     return result;
   });
 }
 
-module.exports = { loadReviewFile, companiesProposed, parseCsv, capDate, plainName };
+module.exports = { loadReviewFile, companiesProposed, parseCsv, capDate, plainName, nameKey };

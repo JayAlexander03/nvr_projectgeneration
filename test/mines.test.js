@@ -80,7 +80,7 @@ const idaho = (id, name, commodities, place, more = {}) => row(place, { IGSID: i
 const washington = (id, commodities, place = at(id * 1000), more = {}) => row(place, { SITE_ID: id, SITE_NAME: 'Site ' + id, COMMODITIES: commodities, ...more });
 
 test('every source is in the database and has a loader', async () => {
-  const known = (await rows("SELECT code FROM meta.source WHERE code LIKE 'mines\\_%' ORDER BY code")).map((r) => r.code);
+  const known = (await rows("SELECT code FROM meta.source WHERE code LIKE 'mines\\_%' AND code <> 'mines_active_az' ORDER BY code")).map((r) => r.code);
   assert.deepEqual([...SOURCES].sort(), known);
   assert.throws(() => syncMines('mines_xx'), /no such source/);
 });

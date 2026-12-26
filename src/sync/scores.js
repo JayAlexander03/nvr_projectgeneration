@@ -9,6 +9,7 @@
 const { connect, inTransaction } = require('../db');
 const { recordSync, getSetting, today, LOCK_KEY } = require('./run');
 const { coveredStates } = require('./stage');
+const { SOURCES: MINE_LISTS } = require('./mines');
 
 const LEVELS = {
   township: { table: 'land.township', id: 'plss_id' },
@@ -303,8 +304,7 @@ async function syncProspectivity(db, arcgis, { date = today() } = {}) {
     if (!has.mrds) throw new Error('load the mineral records first: npm run sync -- mrds');
     await requireInputs(db, PROSPECT_INPUTS);
     // The newer mineral records are not required: without one of them the score only rests on fewer records.
-    const mines = (await db.query("SELECT code FROM meta.source WHERE code LIKE 'mines\\_%'")).rows.map((r) => r.code);
-    const warnings = await staleInputs(db, [...PROSPECT_INPUTS, ...mines, 'usgs_deposits']);
+    const warnings = await staleInputs(db, [...PROSPECT_INPUTS, ...MINE_LISTS, 'usgs_deposits']);
     const result = await inTransaction(db, async () => {
       await rebuildDepositPart(db); // the grid may be another one
       await rebuildMrdsPart(db);

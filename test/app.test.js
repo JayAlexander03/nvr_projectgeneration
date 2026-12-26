@@ -7,11 +7,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const { connect, createPool } = require('../src/db');
+const { connect, createPool, explain } = require('../src/db');
 const { createApp } = require('../src/app');
 const { readHealth, schedule } = require('../src/health');
 const { createSyncProcess } = require('../src/sync-process');
-const { startWhenDue } = require('../src/weekly-start');
+const { startWhenDue, startDue, stepsDue } = require('../src/weekly-start');
 const { STEPS, stepsToRun } = require('../src/sync/steps');
 // Whether this PC has a token for the daily prices must not decide a test.
 STEPS['market-prices'].ready = () => true;
@@ -86,7 +86,7 @@ test('weekly sources fall due after 7 days, state boundaries never do', async ()
   const due = async (now) => (await schedule(pool, now)).filter((s) => s.isDue).map((s) => s.name);
   assert.deepEqual(await due(), []);
   // The claims are due, and with them what is worked out from them.
-  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'availability', 'cell-minerals', 'prospectivity', 'candidates', 'alerts']);
+  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'availability', 'cell-minerals', 'prospectivity', 'candidates', 'alerts', 'checks']);
 });
 
 test('a derived step is due whenever a step it is worked out from is due', async () => {
@@ -97,7 +97,8 @@ test('a derived step is due whenever a step it is worked out from is due', async
   const due = (await schedule(pool)).filter((s) => s.isDue).map((s) => s.name);
   assert.ok(due.includes('claim-owners') && due.includes('claims-on-grid') && due.includes('inferred-owners'));
   assert.ok(due.indexOf('inferred-owners') < due.indexOf('claim-owners'));
-  // Nothing they are worked out from is due: neither are they.
+  // Nothing they are worked out from is due or was read since: neither are they.
+  await pool.query('DELETE FROM meta.sync_run');
   for (const source of Object.values(STEPS).map((step) => step.source)) await addRun(source, 'ok', '2 hours');
   assert.deepEqual((await schedule(pool)).filter((s) => s.isDue), []);
   // Mineral records loaded again since: only what rests on them is due, though they never are.
@@ -245,6 +246,52 @@ test('the weekly sync starts only when due and not beside another', async () => 
   assert.equal(sync.started, 1);
   assert.equal(sync.steps.includes('claims'), true);
   assert.equal(sync.steps.includes('grid'), false); // loaded once, never overdue
+});
+
+test('what falls due within two days is read along, with everything worked out from it', async () => {
+  const early = ['surface', 'states', 'claims', 'names-nv'];
+  await finishOthers(...early);
+  await addRun('blm_states', 'ok', '30 days');
+  await addRun('blm_claims_open', 'ok', '7 days 1 hour');
+  await addRun('claims_nv', 'ok', '5 days 2 hours');
+  await addRun('blm_sma', 'ok', '4 days');
+  const steps = await stepsDue(pool);
+  assert.ok(['claims', 'names-nv', 'claim-owners', 'availability', 'prospectivity', 'alerts', 'checks'].every((s) => steps.includes(s)), steps.join());
+  assert.ok(!['surface', 'states', 'grid', 'geochem', 'market-prices'].some((s) => steps.includes(s)), steps.join());
+  assert.deepEqual(steps, Object.keys(STEPS).filter((s) => steps.includes(s))); // in run order
+  // Nothing is due yet: nothing is read ahead of its time.
+  await pool.query("UPDATE meta.sync_run SET started_at = started_at + interval '6 hours', finished_at = finished_at + interval '6 hours' WHERE source_code = 'blm_claims_open'");
+  assert.deepEqual(await stepsDue(pool), []);
+});
+
+test('a source that is down is tried once a day, and a sync cut off is taken up within hours', async () => {
+  await finishOthers('claims');
+  await addRun('blm_claims_open', 'ok', '9 days');
+  await addRun('blm_claims_open', 'failed', '3 hours', { message: 'HTTP 503' });
+  assert.deepEqual(await stepsDue(pool), []);
+  assert.equal(await startDue({ db: pool, sync, log: () => {} }), false);
+  assert.ok((await stepsDue(pool, { now: new Date(Date.now() + 22 * 3600000) })).includes('alerts')); // worked out again, though tried a day ago
+  await addRun('blm_claims_open', 'running', '2 hours'); // the PC went off
+  assert.ok((await stepsDue(pool)).includes('claims'));
+  // The claims were read again, then the PC went off: what rests on them is still to be done.
+  await addRun('blm_claims_open', 'ok', '1 second');
+  const steps = await stepsDue(pool);
+  assert.ok(steps.includes('claim-owners') && !steps.includes('claims'), steps.join());
+  assert.equal(await startDue({ db: pool, sync: { ...sync, running: true }, log: () => {} }), false);
+});
+
+test('a sync holds its turn between two steps, and gives up on a database that never answers', async () => {
+  const { PROCESS_KEY } = require('../src/sync/run');
+  await finishOthers('claims');
+  await addRun('blm_claims_open', 'ok', '9 days');
+  const other = await connect({ database: scratch.name });
+  await other.query('SELECT pg_advisory_lock($1)', [PROCESS_KEY]);
+  assert.equal(await startDue({ db: pool, sync, log: () => {} }), false);
+  await other.end();
+  const silent = require('node:net').createServer(() => {}).listen(0, '127.0.0.1');
+  await new Promise((resolve) => silent.once('listening', resolve));
+  await assert.rejects(connect({ host: '127.0.0.1', port: silent.address().port, connectionTimeoutMillis: 200 }), (err) => /db:up/.test(explain(err)));
+  silent.close();
 });
 
 test('the weekly sync waits for a database that is not up yet', async () => {

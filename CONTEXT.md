@@ -71,7 +71,7 @@ Township, section, and quarter-quarter section (40 acres). The map shows larger 
 A 0 to 100 score for a grid cell and commodity: mineral records matching the commodity (60%) plus claims BLM entered in the last 90 days, weighted by claimant size (40%), both in the cell or within 5 km of its edge. The weights are editable per commodity.
 
 **Availability**
-The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for rare earths and fluorite it carries a warning.
+The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for fluorite, and other minerals the government may not call metals, it carries a warning. Rare earths are metals (owner, 26 December 2026).
 
 **Commodity**
 A mineral the company follows: it is on the Explorer and scored. Added and removed on the Commodities page, from the minerals named in the mineral records. Each is staked with a claim, leased, sold, or depends on the kind; only what can be staked has ground to stake.
@@ -98,7 +98,7 @@ New claims, Notices and Plans of Operations across the 11 states, shown as a hot
 Claims recently closed or past their next payment date, ranked by the prospectivity of the ground beneath.
 
 **Sync**
-The weekly copy of every source into the local database. It runs at app start when the last sync is more than 7 days old and keeps dated history.
+The weekly copy of every source into the local database. The app starts it by itself when a source is more than 7 days old, and it keeps dated history.
 
 **Staking / Vend**
 Out of scope. The app never generates location notices, tracks staking deadlines, or handles sales.

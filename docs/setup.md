@@ -37,14 +37,23 @@ The first run prints one `applying` line per file, then how many were applied. R
 
 Open http://localhost:3210. The first start copies every source into the
 database: open claims, claimant names, the grid, land status, withdrawals, mineral
-ownership, mine records and rock samples. That takes about 45 minutes; the page shows the progress. After that a sync
-runs at start when the last one is more than 7 days old, or when you press
-**Run sync**. `npm run sync` copies every source again without the app, whether
+ownership, mine records and rock samples. That takes about 45 minutes; the page shows the progress. After that the
+app syncs by itself: at start and every half hour it looks whether a source is more than 7 days
+old, and reads along what falls due within two days. **Run sync** does it at once. `npm run sync` copies every source again without the app, whether
 it is due or not. To start the app without a sync, put the line
 `NVR_AUTO_SYNC=off` in a file named `.env` in the project folder.
 
 Press Ctrl+C in the window to stop the app. Stopping it during a sync is safe:
 the data stays as it was before that sync.
+
+## Syncing when the app is not open
+
+    npm run sync:schedule     # once; running it again only renews the task
+
+Windows then looks every day at 13:30, or as soon as the PC is on again, whether a sync is
+due, and runs it if so. Docker Desktop must be running; the task waits up to 15 minutes for it.
+`npm run sync -- --due` does the same by hand. After each sync the app checks its copy against
+BLM's own counts; the result is on the Data health page, under "Checks of the copy".
 
 ## Checking
 
@@ -53,7 +62,7 @@ the data stays as it was before that sync.
 Then, at the `nvr=#` prompt:
 
     SELECT postgis_version();
-    SELECT count(*) FROM meta.source;     -- 68
+    SELECT count(*) FROM meta.source;     -- 72
     SELECT code, name FROM app.commodity ORDER BY priority;
     \q
 

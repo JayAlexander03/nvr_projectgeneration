@@ -4,7 +4,7 @@
 const { createPool } = require('./db');
 const { createApp } = require('./app');
 const { createSyncProcess } = require('./sync-process');
-const { startWhenDue, keepOften } = require('./weekly-start');
+const { startWhenDue, keepDue } = require('./weekly-start');
 
 const PORT = Number(process.env.APP_PORT || 3210);
 
@@ -25,6 +25,6 @@ createApp({ db, sync, tileDb }).listen(PORT, '127.0.0.1', (err) => {
   console.log('NV Resources is at http://localhost:' + PORT);
   if (process.env.NVR_AUTO_SYNC !== 'off') {
     startWhenDue({ db, sync });
-    keepOften({ db, sync });
+    keepDue({ db, sync });
   }
 });

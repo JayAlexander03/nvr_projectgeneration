@@ -13,6 +13,7 @@ const { syncClaimsOnGrid } = require('./claims-on-grid');
 const { syncClosedClaims } = require('./closed-claims');
 const { syncOperations } = require('./operations');
 const { syncAlerts } = require('./alerts');
+const { syncChecks } = require('./checks');
 const { syncMrds } = require('./mrds');
 const { syncCandidates } = require('./candidates');
 const { syncAvailability, syncProspectivity } = require('./scores');
@@ -27,6 +28,7 @@ const { syncPrices } = require('./prices');
 const { syncDeposits } = require('./deposits');
 const { syncEmri, syncNewMexico, syncOregon } = require('./assays');
 const { syncReports } = require('./reports');
+const { syncActiveMines, syncCores, syncDistricts } = require('./arizona');
 const { syncPotential } = require('./potential');
 const { syncMarketPrices } = require('./market-prices');
 const { syncMonthlyPrices } = require('./monthly-prices');
@@ -79,7 +81,7 @@ const STEPS = {
   // Metal prices of the day. The bank publishes in the morning of Chile, so half a day apart catches each one.
   'market-prices': { source: 'bcch_prices', days: 0.5, ready: () => readToken() !== null, run: syncMarketPrices() },
   // Monthly averages, which need no account. A new month comes in the first days of the next; asked for once a day.
-  'monthly-prices': { source: 'wb_prices', days: 1, run: syncMonthlyPrices(createWorldBank({ timeoutMs: 20000, retries: 1 })) },
+  'monthly-prices': { source: 'wb_prices', days: 0.8, run: syncMonthlyPrices(createWorldBank({ timeoutMs: 20000, retries: 1 })) },
   // Known deposits, shown beside the scores. After the grid, whose sections it marks.
   deposits: { source: 'usgs_deposits', run: (db) => syncDeposits(createScienceBase())(db) },
   // More that is shown beside the scores; no step of a score follows them. Earth MRI and Utah are read again only when
@@ -90,6 +92,10 @@ const STEPS = {
   'assays-or': { source: 'assays_or', once: true, run: syncOregon },
   'reports-nv': { source: 'reports_nv', run: syncReports },
   'potential-ut': { source: 'potential_ut', run: syncPotential },
+  // Dated editions of the Arizona survey, shown only; the districts above all may never reach a score.
+  'mines-active-az': { source: 'mines_active_az', once: true, run: syncActiveMines() },
+  'cores-az': { source: 'cores_az', once: true, run: syncCores() },
+  'districts-az': { source: 'districts_az', once: true, run: syncDistricts() },
   // Reads only what the claims, names and grid steps stored, so it follows them.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the open claims and the grid: it measures each closed claim against both.
@@ -109,8 +115,10 @@ const STEPS = {
     source: 'candidate_check', run: syncCandidates,
     after: ['claims', 'claims-on-grid', 'claim-owners', ...CLOSURES, ...ESTATE],
   },
-  // Reads only what the steps above stored, so it comes last.
+  // Reads only what the steps above stored.
   alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans'], run: syncAlerts },
+  // The app checks its own copy: against BLM's counts, and the ranking of stakers against a second tally.
+  checks: { source: 'copy_checks', after: ['claims', 'claim-owners'], run: syncChecks },
 };
 
 const isReady = (step) => !step.ready || step.ready();

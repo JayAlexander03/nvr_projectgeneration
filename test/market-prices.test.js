@@ -11,7 +11,7 @@ const { createCentralBank, readToken } = require('../src/bcentral');
 const { syncMarketPrices } = require('../src/sync/market-prices');
 const { readPrices, MARKET } = require('../src/prices');
 const { STEPS } = require('../src/sync/steps');
-const { startOften } = require('../src/weekly-start');
+const { startDue } = require('../src/weekly-start');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 const TOKEN = 'made-up-token';
@@ -173,20 +173,20 @@ test('prices are read twice a day while the app is open, not again at once after
   const settingsAt = new Date(0);
   const sync = { running: false, start: (steps) => { started.push(...steps); return true; } };
   step.ready = () => false;
-  await db.query("INSERT INTO meta.sync_run (source_code, status, started_at, finished_at) VALUES ('wb_prices', 'ok', now() - interval '1 hour', now() - interval '1 hour')");
-  assert.equal(await startOften({ db, sync, settingsAt }), false);
+  for (const { source } of Object.values(STEPS)) if (source !== 'bcch_prices') await db.query("INSERT INTO meta.sync_run (source_code, status, started_at, finished_at) VALUES ($1, 'ok', now() - interval '1 hour', clock_timestamp() - interval '1 hour')", [source]);
+  assert.equal(await startDue({ db, sync, log: () => {}, settingsAt }), false);
   step.ready = () => true;
-  assert.equal(await startOften({ db, sync, settingsAt }), true);
-  assert.deepEqual(started, ['market-prices']); // nothing of the weekly sync, though all of it is due
+  assert.equal(await startDue({ db, sync, log: () => {}, settingsAt }), true);
+  assert.deepEqual(started, ['market-prices']); // nothing of the weekly sync, which is not due
   const run = (status, ago) => db.query("INSERT INTO meta.sync_run (source_code, status, started_at, finished_at) VALUES ('bcch_prices', $1, now() - $2::interval, now() - $2::interval)", [status, ago]);
   await run('failed', '1 hour');
-  assert.equal(await startOften({ db, sync, settingsAt }), false);
-  assert.equal(await startOften({ db, sync, settingsAt: new Date(Date.now() - 1800000) }), true); // the token was put right since
+  assert.equal(await startDue({ db, sync, log: () => {}, settingsAt }), false);
+  assert.equal(await startDue({ db, sync, log: () => {}, settingsAt: new Date(Date.now() - 1800000) }), true); // the token was put right since
   await db.query("UPDATE meta.sync_run SET started_at = now() - interval '7 hours'");
-  assert.equal(await startOften({ db, sync, settingsAt }), true);
+  assert.equal(await startDue({ db, sync, log: () => {}, settingsAt }), true);
   await run('ok', '11 hours');
-  assert.equal(await startOften({ db, sync, settingsAt }), false);
+  assert.equal(await startDue({ db, sync, log: () => {}, settingsAt }), false);
   await db.query("UPDATE meta.sync_run SET finished_at = now() - interval '13 hours', started_at = now() - interval '13 hours'");
-  assert.equal(await startOften({ db, sync: { ...sync, running: true }, settingsAt }), false);
-  assert.equal(await startOften({ db, sync, settingsAt }), true);
+  assert.equal(await startDue({ db, log: () => {}, sync: { ...sync, running: true }, settingsAt }), false);
+  assert.equal(await startDue({ db, sync, log: () => {}, settingsAt }), true);
 });

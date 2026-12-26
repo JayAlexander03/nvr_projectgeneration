@@ -104,6 +104,8 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query("INSERT INTO geo.assay_value (assay_id, mineral_code, kind, ppm) SELECT id, 'au', 'value', 2 FROM geo.assay");
   await pool.query("INSERT INTO geo.report (id, source_code, title, minerals, geom) VALUES (1, 'reports_nv', 'R', '{au}', ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
   await pool.query(`INSERT INTO geo.potential (source_code, mineral_code, what, rank, geom) VALUES ('potential_ut', 'silica', 'Silica', 'high', ${box(-117, 39, 0.01)})`);
+  await pool.query("INSERT INTO geo.survey_place (source_code, kind, name, geom) VALUES ('cores_az', 'core', 'C', ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
+  await pool.query(`INSERT INTO geo.district (source_code, name, low_confidence, geom) VALUES ('districts_az', 'D', false, ${box(-117, 39, 0.01)})`);
   await goodGround();
   for (const [name, layer] of Object.entries(LAYERS)) {
     const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));
@@ -114,7 +116,7 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
     const tile = Buffer.from(await reply.arrayBuffer());
     assert.ok(tile.includes(Buffer.from(name)), name + ' names its layer');
   }
-  await pool.query('TRUNCATE land.mineral_estate, geo.sample, geo.assay, geo.assay_value, geo.report, geo.potential');
+  await pool.query('TRUNCATE land.mineral_estate, geo.sample, geo.assay, geo.assay_value, geo.report, geo.potential, geo.survey_place, geo.district');
   await noGround();
   const [z, x, y] = tileAt(-116.997, 39.003, 12);
   const claims = Buffer.from(await (await fetch(`${base}/tiles/claims/${z}/${x}/${y}.pbf`)).arrayBuffer());
@@ -291,7 +293,7 @@ test('finds claims by serial number or the start of a name, and says where they 
 test('tells the page what the map can show', async () => {
   const setup = await readSetup(pool);
   assert.deepEqual(setup.commodities.map((c) => [c.code, c.is_metal, Boolean(c.metals_doubt)]),
-    [['au', true, false], ['ag', true, false], ['cu', true, false], ['ree', true, true], ['f', true, true]]);
+    [['au', true, false], ['ag', true, false], ['cu', true, false], ['ree', true, false], ['f', true, true]]);
   assert.deepEqual(setup.extent, [-120, 35, -114, 42]);
   assert.deepEqual({ ...setup.claims, asOf: null }, { open: 5, no_shape: 2, placed: 1, asOf: null });
   assert.equal(setup.withdrawalsWithoutShape, 1);

@@ -14,7 +14,8 @@ const settings = () => ({
 
 // One connection, for a sync: its temporary tables and lock belong to it.
 async function connect(overrides = {}) {
-  const client = new Client({ ...settings(), ...overrides });
+  // Docker can take a connection and never answer while it starts or stops: give up, so that a sync does not wait for ever.
+  const client = new Client({ ...settings(), connectionTimeoutMillis: 10000, ...overrides });
   // Without a listener, a lost connection would end the process. The query in
   // progress still fails with its own error, which is the one to report.
   client.on('error', () => {});
@@ -44,7 +45,7 @@ async function inTransaction(db, work) {
 // What the user can do about a database error, or null when it is another kind.
 function explain(err) {
   if (['ECONNREFUSED', 'ECONNRESET', '57P01', '57P03'].includes(err.code) ||
-      /connection (terminated|timeout)|timeout exceeded when trying to connect/i.test(err.message)) {
+      /connection (terminated|timeout)|timeout exceeded when trying to connect|^timeout expired$/i.test(err.message)) {
     return 'The database is not answering. Start Docker Desktop, then run: npm run db:up';
   }
   if (['42P01', '42703', '3F000'].includes(err.code)) {
