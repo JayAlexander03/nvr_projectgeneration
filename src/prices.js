@@ -1,6 +1,9 @@
 // Which price series of the USGS stand for which mineral, the one to show first in front. Information only: no score reads this.
 'use strict';
 
+const { readToken } = require('./bcentral');
+const { today } = require('./sync/run');
+
 // Per mineral of app.mineral: the chapter, what the series says, how the page names it, and a fuller unit in place of the USGS's (from).
 // The words are matched, not whole titles, since the USGS edits them from year to year.
 const S = (chapter, series, label, unit, from) => ({ chapter, series, label, unit, from });
@@ -75,6 +78,17 @@ const SERIES = {
   zn: [S(/^ZINC$/, /North American/, 'North America'), S(/^ZINC$/, /London/, 'London Metal Exchange')],
   zr: [S(/^ZIRCONIUM AND HAFNIUM$/, /Premium grade/, 'Zircon, premium, delivered to China'), S(/^ZIRCONIUM AND HAFNIUM$/, /sponge/, 'Zirconium sponge')],
 };
+// Prices closer to the day: the series of the Central Bank of Chile, what each is a price of, and who sets it. All in U.S. dollars.
+const MARKET = {
+  au: { series: 'F019.PPB.PRE.44.D', name: 'Gold', label: null, unit: 'dollars per troy ounce', origin: 'metal exchange' },
+  ag: { series: 'F019.PPB.PRE.45.D', name: 'Silver', label: null, unit: 'dollars per troy ounce', origin: 'metal exchange' },
+  cu: { series: 'F019.PPB.PRE.100.D', name: 'Copper', label: 'Grade A copper, settlement', unit: 'dollars per pound', origin: 'London Metal Exchange' },
+  li: { series: 'F019.PPB.PRE.37.D', name: 'Lithium', label: 'Lithium carbonate, 99.5%, South America. Published once a week', unit: 'dollars per kilogram', origin: 'Asian Metal' },
+};
+// How far back each comparison goes, and how many days earlier a price may be to stand for that day: holidays leave gaps.
+const SPANS = [['w1', '1 week', '7 days', 5], ['w2', '2 weeks', '14 days', 5], ['m1', '1 month', '1 month', 10], ['m3', '3 months', '3 months', 10], ['m6', '6 months', '6 months', 10]];
+const OLD_DAYS = 21; // a price older than this says nothing about now; weekly lithium can miss two weeks at a Chinese holiday
+
 const NOTES = {
   u: 'The USGS gives no price of uranium.',
   li: 'Adjusted for inflation by the USGS.',
@@ -102,7 +116,7 @@ function changedSeries(rows) {
 }
 
 // Every mineral with its series: yearly figures, first year first. Prices in cents are given in dollars.
-async function readPrices(db) {
+async function readPrices(db, { ready = readToken() !== null, now = today() } = {}) {
   const release = (await db.query('SELECT year, title, url, uploaded_at AS "uploadedAt", loaded_at AS "loadedAt" FROM app.price_release')).rows[0] ?? null;
   const groups = new Map();
   for (const r of (await db.query('SELECT chapter, commodity, series, unit, year, value, low, high, shown, estimated, note FROM app.price ORDER BY chapter, commodity, series, unit, year')).rows) {
@@ -128,7 +142,32 @@ async function readPrices(db) {
     }).filter((s) => s.years.some((y) => y.value !== null || y.low !== null));
     return { code, name, series, note: [NOTES[code], missing.length > 0 && 'Not found in this release of the USGS: ' + missing.join('; ') + '.'].filter(Boolean).join(' ') || null };
   });
-  return { release, minerals };
+  return { release, minerals, market: await readMarket(db, ready, now) };
 }
 
-module.exports = { readPrices, changedSeries, SERIES };
+// For each series the newest price, how it stood 1 week to 6 months before that, and the line of those 6 months.
+async function readMarket(db, ready, now) {
+  const { rows } = await db.query(
+    `SELECT l.series, l.day::text, l.value, l.day < $4::date - $5::int AS old,
+            (SELECT jsonb_object_agg(s.key, jsonb_build_object('day', p.day, 'value', p.value))
+               FROM unnest($1::text[], $2::text[], $3::int[]) AS s (key, span, gap)
+               JOIN LATERAL (SELECT day, value FROM app.market_price b WHERE b.series = l.series AND b.day <= l.day - s.span::interval ORDER BY b.day DESC LIMIT 1) p
+                 ON p.day >= l.day - s.span::interval - s.gap * interval '1 day') AS before,
+            (SELECT jsonb_agg(jsonb_build_array(b.day, b.value) ORDER BY b.day) FROM app.market_price b WHERE b.series = l.series AND b.day >= l.day - interval '6 months') AS line
+       FROM (SELECT DISTINCT ON (series) series, day, value FROM app.market_price ORDER BY series, day DESC) l`,
+    [SPANS.map(([key]) => key), SPANS.map(([, , span]) => span), SPANS.map(([, , , gap]) => gap), now, OLD_DAYS]
+  );
+  // Sections with ground to stake, of every commodity followed, whether or not it has a price here.
+  const ground = Object.fromEntries((await db.query('SELECT commodity_code AS code, sum(sections)::int AS n FROM app.township_ground GROUP BY 1')).rows.map((r) => [r.code, r.n]));
+  const last = (await db.query("SELECT status, message FROM meta.sync_run WHERE source_code = 'bcch_prices' AND status <> 'running' ORDER BY id DESC LIMIT 1")).rows[0];
+  const readAt = (await db.query("SELECT max(finished_at) AS at FROM meta.sync_run WHERE source_code = 'bcch_prices' AND status IN ('ok', 'warning')")).rows[0].at;
+  const prices = Object.entries(MARKET).flatMap(([code, m]) => {
+    const r = rows.find((x) => x.series === m.series);
+    if (!r) return [];
+    const changes = Object.fromEntries(Object.entries(r.before ?? {}).map(([key, p]) => [key, { ...p, percent: (r.value / p.value - 1) * 100 }]));
+    return [{ code, name: m.name, label: m.label, unit: m.unit, origin: m.origin, day: r.day, old: r.old, value: r.value, changes, line: r.line }];
+  });
+  return { ready, readAt, problem: last?.status === 'failed' ? last.message : null, partial: last?.status === 'warning' ? last.message : null, ground, spans: SPANS.map(([key, label]) => ({ key, label })), prices };
+}
+
+module.exports = { readPrices, changedSeries, SERIES, MARKET, OLD_DAYS };

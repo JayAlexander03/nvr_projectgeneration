@@ -13,6 +13,8 @@ const { readHealth, schedule } = require('../src/health');
 const { createSyncProcess } = require('../src/sync-process');
 const { startWhenDue } = require('../src/weekly-start');
 const { STEPS, stepsToRun } = require('../src/sync/steps');
+// Whether this PC has a token for the daily prices must not decide a test.
+STEPS['market-prices'].ready = () => true;
 const { LOCK_KEY } = require('../src/sync/run');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 

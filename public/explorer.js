@@ -924,6 +924,7 @@ function pickCommodity(code) {
 }
 
 // The outline mode, and a link that asks for it: ?outline=new, &closed=serial number, or ?outline=12 for a saved one.
+// The Commodities page links with ?commodity=cu&colour=ground.
 function startOutline() {
   outline = createOutline({
     map, el, ask, send, commodity, setCommodity: pickCommodity, refusal: () => refusal(), onSaved: drawCandidates,
@@ -936,6 +937,7 @@ function startOutline() {
   });
   const q = new URLSearchParams(location.search);
   const wanted = q.get('outline');
+  if (q.get('colour') === 'ground') { state.colour = 'ground'; $('colour').value = 'ground'; }
   if (q.get('commodity')) pickCommodity(q.get('commodity'));
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   if (wanted === 'new' && q.get('closed')) outline.startOnClosed(q.get('closed'));

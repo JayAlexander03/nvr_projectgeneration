@@ -25,10 +25,14 @@ const { syncGeochem, syncTownshipGeochem } = require('./geochem');
 const { createScienceBase } = require('../sciencebase');
 const { syncPrices } = require('./prices');
 const { syncDeposits } = require('./deposits');
+const { syncMarketPrices } = require('./market-prices');
+const { readToken } = require('../bcentral');
 
 // `once` marks data that does not change from week to week: it is loaded when
 // missing and never counts as overdue. `after` names the steps a derived step
 // is worked out from: it is due whenever one of them is, whatever its own age.
+// `days` is for a source that is read more often than the rest, and `ready` says
+// whether one that needs an account has what it needs; until then it is left out.
 const HOLDERS = ['claims', ...LISTINGS.map((source) => source.replace('claims_', 'names-').replaceAll('_', '-'))];
 const stepName = (source) => source.replaceAll('_', '-');
 const MINES = MINE_SOURCES.map(stepName); // mines-usmin, mines-id ... mines-or
@@ -67,6 +71,8 @@ const STEPS = {
   'township-geochem': { source: 'township_geochem', after: ['geochem', 'grid'], run: syncTownshipGeochem },
   // The USGS publishes prices once a year: each sync asks whether there is a new file. No score reads them.
   prices: { source: 'usgs_prices', run: (db) => syncPrices(createScienceBase())(db) },
+  // Metal prices of the day. The bank publishes in the morning of Chile, so half a day apart catches each one.
+  'market-prices': { source: 'bcch_prices', days: 0.5, ready: () => readToken() !== null, run: syncMarketPrices() },
   // Known deposits, shown beside the scores. After the grid, whose sections it marks.
   deposits: { source: 'usgs_deposits', run: (db) => syncDeposits(createScienceBase())(db) },
   // Reads only what the claims, names and grid steps stored, so it follows them.
@@ -92,6 +98,8 @@ const STEPS = {
   alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans'], run: syncAlerts },
 };
 
+const isReady = (step) => !step.ready || step.ready();
+
 // The steps a plain sync runs. Data loaded once is skipped, unless it is
 // missing or the last attempt to load it failed.
 async function stepsToRun(db) {
@@ -100,8 +108,8 @@ async function stepsToRun(db) {
   );
   const latest = new Map(rows.map((r) => [r.source_code, r.status]));
   return Object.keys(STEPS).filter(
-    (name) => !STEPS[name].once || !['ok', 'warning'].includes(latest.get(STEPS[name].source))
+    (name) => isReady(STEPS[name]) && (!STEPS[name].once || !['ok', 'warning'].includes(latest.get(STEPS[name].source)))
   );
 }
 
-module.exports = { STEPS, stepsToRun };
+module.exports = { STEPS, stepsToRun, isReady };

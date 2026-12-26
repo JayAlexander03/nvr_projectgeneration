@@ -57,7 +57,8 @@ async function change(code, waiting, work, then = code) {
   tell(waiting);
   try {
     const message = await work();
-    data = await ask('/api/commodities');
+    // The ground counted beside the prices changes with the commodities.
+    [data, prices] = await Promise.all([ask('/api/commodities'), ask('/api/prices').catch(() => prices)]);
     draw();
     where = then;
     tell(message);
@@ -77,22 +78,36 @@ const WORDS = { NA: 'not known', W: 'withheld' };
 const amount = (y) => (y.value !== null ? money.format(y.value) : y.low !== null ? money.format(y.low) + ' to ' + money.format(y.high) : null);
 const unitOf = (s) => s.unit.replace(/^dollars per /, '$ per ');
 
-// Five years as a line. The figures stand beside it, so it needs no axis; it starts at zero so that a small change looks small.
-function trend(s, years) {
-  const points = years.map((year, i) => [i, s.years.find((y) => y.year === year)?.value ?? null]).filter(([, v]) => v !== null);
-  if (points.length < 3) return '';
+// A small line without an axis: the figures stand beside it. `points` are [place, value], `text` says the same in words.
+function spark(points, last, [low, high], text) {
   const [width, height] = [96, 30];
-  const top = Math.max(...points.map(([, v]) => v));
-  const at = points.map(([i, v]) => [4 + i * (width - 8) / (years.length - 1), height - 4 - v / top * (height - 8)]);
+  const at = points.map(([x, v]) => [4 + x * (width - 8) / last, height - 4 - (v - low) / (high - low) * (height - 8)]);
   const draw = (name, attrs, ...inside) => {
     const node = document.createElementNS('http://www.w3.org/2000/svg', name);
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
     node.append(...inside);
     return node;
   };
-  const text = points.map(([i, v]) => years[i] + ': ' + money.format(v)).join(', ');
   return draw('svg', { width, height, viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': text },
     draw('title', {}, text), draw('polyline', { points: at.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ') }), draw('circle', { cx: at.at(-1)[0], cy: at.at(-1)[1], r: 4 }));
+}
+
+// Five years, from zero so that a small change looks small.
+function trend(s, years) {
+  const points = years.map((year, i) => [i, s.years.find((y) => y.year === year)?.value ?? null]).filter(([, v]) => v !== null);
+  if (points.length < 3) return '';
+  return spark(points, years.length - 1, [0, Math.max(...points.map(([, v]) => v))], points.map(([i, v]) => years[i] + ': ' + money.format(v)).join(', '));
+}
+
+// Six months of days. The height stands for at least a fifth of the price, so that a quiet market looks quiet.
+function monthsLine({ line }) {
+  const at = (day) => Date.parse(day) / 86400000;
+  const values = line.map(([, v]) => v);
+  const [min, max] = [Math.min(...values), Math.max(...values)];
+  if (line.length < 3) return '';
+  const spare = Math.max(0, max / 5 - (max - min)) / 2;
+  return spark(line.map(([day, v]) => [at(day) - at(line[0][0]), v]), at(line.at(-1)[0]) - at(line[0][0]), [min - spare, max + spare],
+    'Since ' + dayText(line[0][0]) + ': lowest ' + money.format(min) + ', highest ' + money.format(max));
 }
 
 // The last year against the one before, where both are single figures.
@@ -101,6 +116,78 @@ function changeOf(s, years) {
   if (!before || last === null) return '';
   const percent = Math.round((last / before - 1) * 100);
   return percent === 0 ? 'no change' : (percent > 0 ? '+' : '−') + count(Math.abs(percent)) + '%';
+}
+
+// ----------------------------------------------------- rising and falling
+
+const dayText = (day) => dateFormat.format(new Date(day + 'T12:00:00'));
+const shortDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const list = (names) => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1));
+const cents = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const tenth = (percent) => Math.round(percent * 10) / 10;
+const signed = (percent) => {
+  const p = tenth(percent);
+  return p === 0 ? 'no change' : (p > 0 ? '▲ +' : '▼ −') + Math.abs(p).toFixed(1) + '%';
+};
+let span = 'm1'; // the time the table is sorted by
+
+// The way from a price to the ground: only a commodity that is followed has its ground worked out.
+function groundOf(code) {
+  const c = data.commodities.find((x) => x.code === code);
+  if (!c) return el('span', { className: 'note' }, 'Not followed. Add it below to see its ground.');
+  if (['lease', 'sale'].includes(c.holding)) return el('span', { className: 'note' }, c.holding === 'lease' ? 'Leased, not staked' : 'Sold, not staked');
+  const n = prices.market.ground[code] ?? 0;
+  if (n === 0) return el('span', { className: 'note' }, 'No ground to stake found');
+  const text = count(n) + (n === 1 ? ' section' : ' sections');
+  return el('a', { href: '/explorer.html?colour=ground&commodity=' + code, ariaLabel: text + ' to stake for ' + c.name + ', on the map' }, text);
+}
+
+function drawMarket() {
+  const m = prices?.market;
+  $('market').hidden = !m;
+  if (!m) return;
+  const has = m.prices.length > 0;
+  const label = m.spans.find((s) => s.key === span).label;
+  $('market-sort-box').hidden = !has;
+  $('market-sort').replaceChildren(...m.spans.map((s) => el('option', { value: s.key, selected: s.key === span }, s.label)));
+  const by = (p) => (p.old ? -Infinity : p.changes[span]?.percent ?? -Infinity);
+  const sorted = [...m.prices].sort((a, b) => by(b) - by(a));
+  const names = (test) => list(sorted.filter((p) => !p.old && p.changes[span] && test(tenth(p.changes[span].percent))).map((p) => p.name.toLowerCase()));
+  const parts = [[names((x) => x > 0), 'higher'], [names((x) => x < 0), 'lower'], [names((x) => x === 0), 'the same']].filter(([n]) => n).map(([n, word]) => word + ': ' + n);
+  $('market-said').textContent = has ? (parts.length > 0 ? 'Against ' + label + ' ago, ' + parts.join('; ') + '.' : 'No price can be compared with that of ' + label + ' ago.')
+    : m.ready ? 'No daily prices are loaded yet: run a sync from Data health.'
+    : 'Daily prices of copper, gold, silver and lithium need a free account at the Central Bank of Chile. The steps are in docs/setup.md, "Daily metal prices". Until then there are yearly prices only.';
+  // A commodity without a daily price keeps its place, with what the yearly figures say.
+  const yearly = data.commodities.filter((c) => !m.prices.some((p) => p.code === c.code)).map((c) => {
+    const s = prices.minerals.find((x) => x.code === c.code)?.series[0];
+    const last = s?.years.filter((y) => amount(y)).at(-1);
+    const change = last ? changeOf(s, [last.year - 1, last.year]) : '';
+    return el('tr', {}, el('th', { scope: 'row' }, c.name),
+      el('td', { className: 'n' }, last ? amount(last) : '', last ? el('small', {}, unitOf(s)) : null),
+      el('td', { colSpan: m.spans.length + 1, className: 'note' }, last ? 'Yearly price only (' + s.label + ', ' + last.year + (last.estimated ? ', estimated' : '') + ')' + (change ? ': ' + change + (change === 'no change' ? ' from ' : ' on ') + (last.year - 1) : '') + '.' : 'No price is known here.'),
+      el('td', {}, groundOf(c.code)));
+  });
+  $('market-table').replaceChildren(el('table', {},
+    el('thead', {}, el('tr', {}, el('th', {}, 'Mineral'), el('th', { className: 'n' }, 'Newest price'),
+      ...m.spans.map((s) => el('th', { className: 'n', ariaSort: has && s.key === span ? 'descending' : null }, 'Against ' + s.label + ' ago')), el('th', {}, '6 months'), el('th', {}, 'Ground to stake'))),
+    el('tbody', {}, ...sorted.map((p) => el('tr', {},
+      el('th', { scope: 'row' }, p.name, el('small', {}, p.label ? p.label + ' (' + p.origin + ')' : p.origin[0].toUpperCase() + p.origin.slice(1))),
+      el('td', { className: 'n now' }, cents.format(p.value), el('small', {}, p.unit.replace(/^dollars per /, '$ per ')), el('small', { className: p.old ? 'bad' : null }, (p.old ? 'Old price: ' : '') + dayText(p.day))),
+      ...m.spans.map((s) => {
+        const c = p.changes[s.key];
+        return el('td', { className: 'n' + (s.key === span ? ' now' : '') }, c ? signed(c.percent) : 'not known', c ? el('small', {}, 'from ' + cents.format(c.value)) : null, c ? el('small', {}, shortDay.format(new Date(c.day + 'T12:00:00'))) : null);
+      }),
+      el('td', {}, monthsLine(p)), el('td', {}, groundOf(p.code)))), ...yearly)));
+  const stale = m.readAt && Date.now() - new Date(m.readAt) > 3 * 86400000;
+  const warning = !has ? ''
+    : !m.ready ? 'No new prices are read: the token of the bank is missing from the file .env. See docs/setup.md, "Daily metal prices". '
+    : m.partial ? 'Not every price is new. ' + m.partial + ' '
+    : m.problem ? 'The last attempt to read them failed. ' + m.problem + ' '
+    : stale ? 'These prices are not new: run a sync from Data health. ' : '';
+  $('market-note').replaceChildren(el('span', { className: 'bad' }, warning),
+    has ? 'Source: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named; the changes are worked out here. Read on ' +
+      dateFormat.format(new Date(m.readAt)) + '. The bank can date a price to its next working day. ' : m.problem ? 'The last attempt to read them failed. ' + m.problem + ' ' : '',
+    'Ground to stake counts the sections with good records and likely open ground; the link shows them on the map. A price changes no score.');
 }
 
 function drawPrices() {
@@ -271,6 +358,7 @@ function draw() {
     'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and the newer USGS and state lists; Arizona and California have no list of their own. ' +
     'Records that are shown but do not count, such as the black sands of Idaho\'s own list, fluorine in phosphate rock and samples of ordinary ground, are left out of the numbers below.';
   $('mrds-names').replaceChildren(...d.names.map((n) => el('option', { value: n.name })));
+  drawMarket();
   drawPrices();
   drawAdd();
   $('list').replaceChildren(...d.commodities.map(card));
@@ -281,9 +369,11 @@ function draw() {
     // The page works without the prices.
     [data, prices] = await Promise.all([ask('/api/commodities'), ask('/api/prices').catch(() => null)]);
     $('prices-all').addEventListener('change', drawPrices);
+    $('market-sort').addEventListener('change', () => { span = $('market-sort').value; drawMarket(); });
     draw();
   } catch (err) {
     $('prices').hidden = true;
+    $('market').hidden = true;
     $('summary').textContent = '';
     $('notice').textContent = err.message;
     $('notice').classList.add('bad');

@@ -29,7 +29,7 @@ The command returns once the database is ready.
 
     npm run db:migrate
 
-The first run prints one `applying` line per file, then `applied 30 migration(s)`. Running it again prints `database is up to date`.
+The first run prints one `applying` line per file, then how many were applied. Running it again prints `database is up to date`.
 
 ## 4. Start the app
 
@@ -53,7 +53,7 @@ the data stays as it was before that sync.
 Then, at the `nvr=#` prompt:
 
     SELECT postgis_version();
-    SELECT count(*) FROM meta.source;     -- 55
+    SELECT count(*) FROM meta.source;     -- 58
     SELECT code, name FROM app.commodity ORDER BY priority;
     \q
 
@@ -70,6 +70,21 @@ Then, at the `nvr=#` prompt:
 
 The defaults work without any settings file. To change the port or names,
 copy `.env.example` to `.env` and edit it.
+
+## Daily metal prices
+
+The Commodities page shows whether copper, gold, silver and lithium are rising or
+falling. The prices come from the Central Bank of Chile, free, with an account of your own:
+
+1. Open https://si3.bcentral.cl/Siete/EN/Siete/API?respuesta= and press **Register**.
+2. Log in there, read the terms, accept them if you agree, and press **Activate API usage**.
+3. Open https://si3.bcentral.cl/siete/en, then **My Account**, **Apikey Token**, **Copy token**.
+4. In the project folder, open the file `.env` (create it if there is none) and add one line:
+   `BCCH_TOKEN=` followed by the token. Git leaves this file out. Do not send the token to anyone.
+5. Run `npm run sync -- market-prices`. After that the app reads new prices by itself, about twice a day while it is open.
+
+The token is valid for a year. When it has run out, Data health and the Commodities page
+say so: renew it in **My Account** and replace the line. The open app uses it within half an hour.
 
 ## Backups
 

@@ -18,6 +18,19 @@ function progress() {
   };
 }
 
+// The app can be reading the daily prices at that moment, which takes seconds: wait for it instead of leaving a step out.
+async function whenFree(run, tries = 24) {
+  for (;;) {
+    try {
+      return await run();
+    } catch (err) {
+      tries -= 1;
+      if (err.message !== 'another sync is already running' || tries <= 0) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+  }
+}
+
 async function main() {
   const asked = process.argv.slice(2);
   const unknown = asked.filter((name) => !Object.hasOwn(STEPS, name));
@@ -35,7 +48,7 @@ async function main() {
       console.log('sync ' + name);
       const started = Date.now();
       try {
-        const r = await STEPS[name].run(db, arcgis, { onProgress: progress() });
+        const r = await whenFree(() => STEPS[name].run(db, arcgis, { onProgress: progress() }));
         const seconds = Math.round((Date.now() - started) / 1000);
         const parts = [['read', r.read], ['new', r.new], ['changed', r.changed], ['closed', r.closed],
           ['without a shape', r.noShape]].filter(([, n]) => n != null);

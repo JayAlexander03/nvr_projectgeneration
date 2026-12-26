@@ -64,9 +64,11 @@ function drawStatus() {
   const claimsSource = health.sources.find((s) => s.code === 'blm_claims_open');
   const { lastGood } = claimsSource;
   const built = health.sources.filter((s) => s.built);
-  const isDue = built.some((s) => s.isDue);
-  const due = built.map((s) => s.due).filter(Boolean).sort()[0]; // dates in ISO form sort by time
-  const failed = built.some((s) => s.latest && isBad(s.latest.status)) || Boolean(sync && sync.lastError);
+  // Prices are read every day: they are no reason to call the claims out of date.
+  const weekly = built.filter((s) => !s.often);
+  const isDue = weekly.some((s) => s.isDue);
+  const due = weekly.map((s) => s.due).filter(Boolean).sort()[0]; // dates in ISO form sort by time
+  const failed = weekly.some((s) => s.latest && isBad(s.latest.status)) || Boolean(sync && sync.lastError);
   $('headline').textContent = running ? 'Sync running'
     : failed ? 'The last sync did not finish'
     : !lastGood ? 'No claims loaded yet'
@@ -152,7 +154,7 @@ function drawSources() {
   fillTable('sources', health.sources.filter((s) => s.built).map((s) => {
     const good = s.lastGood;
     const status = s.latest ? RESULTS[s.latest.status] : 'Not loaded yet';
-    const overdue = s.isDue && good && !isBad(s.latest.status) && s.latest.status !== 'running';
+    const overdue = s.isDue && !s.often && good && !isBad(s.latest.status) && s.latest.status !== 'running';
     return el('tr', {},
       el('td', {}, s.title),
       el('td', { className: overdue || (s.latest && isBad(s.latest.status)) ? 'bad' : '' }, overdue ? 'Overdue' : status),

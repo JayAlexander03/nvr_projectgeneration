@@ -1,6 +1,6 @@
 # Where prices closer to the day could come from
 
-Read on 26 December 2026 for the owner's question about the London Metal Exchange (LME). Nothing is built. No account was made and no terms were accepted. The app stores prices and shows them to a few people of one company; that is what the terms were read for.
+Read on 26 December 2026 for the owner's question about the London Metal Exchange (LME). **The owner chose the Central Bank of Chile on 26 December 2026; it is built (HANDOFF, section 10).** No account was made and no terms were accepted. The app stores prices and shows them to a few people of one company; that is what the terms were read for.
 
 **No source found gives a plain yes for LME base metal prices.**
 

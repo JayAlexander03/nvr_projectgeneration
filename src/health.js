@@ -3,7 +3,7 @@
 
 const { backupState } = require('./backup');
 const { LOCK_KEY, getSetting } = require('./sync/run');
-const { STEPS } = require('./sync/steps');
+const { STEPS, isReady } = require('./sync/steps');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,8 +49,8 @@ async function schedule(db, now = new Date()) {
   const lastBySource = new Map(rows.map((r) => [r.source_code, r.at]));
   const steps = Object.entries(STEPS).map(([name, step]) => {
     const last = lastBySource.get(step.source) || null;
-    const due = last && !step.once ? new Date(last.getTime() + maxAgeDays * DAY_MS) : null;
-    return { name, source: step.source, last, due, isDue: last === null || (due !== null && now > due) };
+    const due = last && !step.once ? new Date(last.getTime() + (step.days ?? maxAgeDays) * DAY_MS) : null;
+    return { name, source: step.source, last, due, isDue: isReady(step) && (last === null || (due !== null && now > due)) };
   });
   // A derived step follows the steps it is worked out from. STEPS is in run
   // order, so one pass carries this through a chain of derived steps.
@@ -106,7 +106,8 @@ async function readHealth(db, now = new Date()) {
       const step = stepBySource.get(s.code);
       return {
         ...s,
-        built: Boolean(step),
+        built: Boolean(step) && (isReady(STEPS[step.name]) || goodBySource.has(s.code)),
+        often: Boolean(step && STEPS[step.name].days),
         due: step ? step.due : null,
         isDue: step ? step.isDue : false,
         latest: latestBySource.get(s.code) || null,
