@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connect } = require('../src/db');
 const {
-  syncClaimants, SOURCES, normalizeName, cleanCustomerId, parseDateText, quartersOf,
+  syncClaimants, SOURCES, normalizeName, cleanCustomerId, parseDateText, quartersOf, quarterQuartersOf,
 } = require('../src/sync/claimants');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
@@ -293,6 +293,19 @@ test('the point of each place is stored, and follows the listing when it moves',
   assert.equal(moved.sections.moved, 1);
   assert.match(moved.message, /1 section rows changed their point/);
   assert.deepEqual((await points())[0], { place: 'NV1 NE', lon: -117.6, lat: 41.9, srid: 4326 });
+});
+
+test('quarter-quarters are worked out where the subdivision is that fine', () => {
+  for (const [text, pieces] of [
+    ['SWNE', ['SWNE']], ['E2SWSE', ['SWSE']], ['SW1/4 of the NE 1/4', ['SWNE']], ['NWSW, SWSW', ['NWSW', 'SWSW']], ['S½SE¼NE¼', ['SENE']],
+    ['W2NE', ['NWNE', 'SWNE']], ['S2N2', ['SENE', 'SENW', 'SWNE', 'SWNW']], ['SE1/4 SW1/4', ['SESW']], ['Remainder Aliquot Part NESWNW', ['SWNW']],
+    // No finer than a quarter, or already covered by one.
+    ['NE', ['NE']], ['N2', ['NE', 'NW']], ['E2N2', ['NE', 'NW']], ['SW,SE', ['SE', 'SW']], ['NE, SWNE, NWSE', ['NE', 'NWSE']],
+    // Two pieces run together.
+    ['NE4 SW4 SE4 -NW4 SE4 SE4', ['SE']], ['SE1/4NE1/4NW1/4SE1/4SW1/4NE1/4', ['NE']], ['NE1/4NE1/4SE1/4SE1/4', ['SESE']],
+    // Beside a lot, whose place is not known, a piece is not taken for all of it.
+    ['L3, SESW', ['SW']], ['Government Lot 3', []], ['', []], [null, []],
+  ]) assert.deepEqual(quarterQuartersOf(text), pieces, String(text));
 });
 
 test('quarter sections are worked out from the subdivision', () => {

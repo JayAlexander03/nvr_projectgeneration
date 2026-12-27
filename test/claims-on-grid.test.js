@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connect } = require('../src/db');
 const { syncClaimsOnGrid, sectionsDescribed } = require('../src/sync/claims-on-grid');
+const { quartersOf } = require('../src/sync/claimants');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 let scratch;
@@ -70,12 +71,12 @@ const placements = () => rows(
 
 test('reads the sections a land description names', () => {
   assert.deepEqual(sectionsDescribed('WY 06 0290N 0101W 032 A NE|WY 06 0290N 0101W 033 A SW,SE'), [
-    { text: '06 0290N 0101W 032', quarters: ['NE'] },
-    { text: '06 0290N 0101W 033', quarters: ['SW', 'SE'] },
+    { text: '06 0290N 0101W 032', quarters: ['NE'], pieces: ['NE'] },
+    { text: '06 0290N 0101W 033', quarters: ['SW', 'SE'], pieces: ['SE', 'SW'] },
   ]);
   assert.deepEqual(sectionsDescribed('MT 20 0010N 0120W 041 PB SE | AZ 14 0130N 0010E 030 Lot11'), [
-    { text: '20 0010N 0120W 041', quarters: ['SE'] },
-    { text: '14 0130N 0010E 030', quarters: [] },
+    { text: '20 0010N 0120W 041', quarters: ['SE'], pieces: ['SE'] },
+    { text: '14 0130N 0010E 030', quarters: [], pieces: [] },
   ]);
   assert.deepEqual(sectionsDescribed('AZ      |AZ'), []);
   assert.deepEqual(sectionsDescribed(null), []);
@@ -111,6 +112,55 @@ test('places a claim on the quarters its listing names, or on the whole section'
        FROM claims.claim_placement p JOIN land.section s USING (section_id) WHERE p.serial_number = 'NV1' AND p.quarters = '{NW}'`
   );
   assert.deepEqual(nw, { west: true, north: true });
+});
+
+test('a claim is drawn on the quarter-quarters named for it', async () => {
+  await township('NV210260N0480E0', -117, 39, [1, 2, 3, 4, 5]);
+  const on = async (serial, section, ...subdivisions) => {
+    await claim(serial);
+    for (const text of subdivisions) await listed(serial, '21 0260N 0480E 00' + section, { subdivision: text, quarters: quartersOf(text) });
+  };
+  await on('NV1', 1, 'SWNE');
+  await on('NV2', 2, 'NW', 'SENW', 'NWSW'); // the whole quarter holds its own quarter-quarter
+  await on('NV3', 3, 'NENE', 'NWNE', 'SENE', 'SWNE');
+  await on('NV4', 4, 'SWNE', 'Government Lot 2');
+  await claim('NV5', { description: 'NV 21 0260N 0480E 005 A NESE,SESE' });
+  await syncClaimsOnGrid(db);
+  assert.deepEqual((await rows(`SELECT p.serial_number AS serial, p.quarters, p.quarter_quarters AS fine, round((ST_Area(p.geom) / ST_Area(s.geom))::numeric, 4)::float8 AS share
+                                 FROM claims.claim_placement p JOIN land.section s USING (section_id) ORDER BY 1`)), [
+    { serial: 'NV1', quarters: ['NE'], fine: ['SWNE'], share: 0.0625 },
+    { serial: 'NV2', quarters: ['NW', 'SW'], fine: ['NWSW'], share: 0.3125 },
+    { serial: 'NV3', quarters: ['NE'], fine: [], share: 0.25 },
+    { serial: 'NV4', quarters: [], fine: [], share: 1 },
+    { serial: 'NV5', quarters: ['SE'], fine: ['NESE', 'SESE'], share: 0.125 },
+  ]);
+  // SWNE lies just north-east of the middle of the section.
+  const [at] = await rows(`SELECT round(((ST_XMin(p.geom) - ST_XMin(s.geom)) / 0.01)::numeric, 3)::float8 AS x, round(((ST_YMin(p.geom) - ST_YMin(s.geom)) / 0.01)::numeric, 3)::float8 AS y
+                            FROM claims.claim_placement p JOIN land.section s USING (section_id) WHERE p.serial_number = 'NV1'`);
+  assert.deepEqual(at, { x: 0.5, y: 0.5 });
+});
+
+test('a half township or range may be written as a decimal', async () => {
+  await township('NV210090N0372E0', -117, 39, [7]); // range 37 1/2 East
+  await township('NV210202N0680E0', -115, 39, [31]); // township 20 1/2 North
+  await township('NV210090N0370E0', -118, 39, [7]);
+  await township('AZ140045N0100E0', -112, 34, [7]); // no such township in the real grid: as written comes first
+  await township('AZ140042N0100E0', -113, 34, [7]);
+  await claim('NV1');
+  await listed('NV1', '21 0090N 0375E 007', { quarters: ['NW'] });
+  await claim('NV2', { description: 'NV 21 0205N 0680E 031 A NE' });
+  await claim('NV3');
+  await listed('NV3', '21 0090N 0385E 007', { quarters: ['NW'] }); // no such half range
+  await claim('AZ1');
+  await listed('AZ1', '14 0045N 0100E 007', { quarters: ['NW'] });
+  await claim('CO1');
+  await listed('CO1', '21 0090N 0375E 007', { quarters: ['NW'] }); // another state
+  await syncClaimsOnGrid(db);
+  assert.deepEqual((await placements()).map((p) => [p.serial, p.section, p.reading, p.basis]), [
+    ['AZ1', 'AZ140045N0100E0SN070', 'as_written', 'listed_section'],
+    ['NV1', 'NV210090N0372E0SN070', 'half_decimal', 'listed_section'],
+    ['NV2', 'NV210202N0680E0SN310', 'half_decimal', 'land_description'],
+  ]);
 });
 
 test("BLM's land description decides where it and the listing differ", async () => {

@@ -7,7 +7,8 @@
 //   2  the claim listing, read as written
 //   3  BLM's land description, read as plain numbers
 //   4  the claim listing, read as plain numbers
-//   5  the section under the claim listing's point
+//   5  either of them, with a half written as a decimal
+//   6  the section under the claim listing's point
 //
 // "As written" is the grid's own form: three digits and a fraction digit
 // ('0140W' is range 14 West, '0472E' range 47 1/2 East). Some texts give a
@@ -15,6 +16,11 @@
 // North). The township is decided before the section: a plain reading is
 // tried only when the township as written does not exist in the claim's
 // state, and only when exactly one plain reading does.
+//
+// A half is '2' in the grid ('0372E' is range 37 1/2 East), but some texts write
+// '0375E'. No township of the grid ends in 5, so this reading never replaces
+// one as written. Of 23 texts of claims with a shape (28 December 2026) 21 touch
+// it, and the other two lie on its edge: BLM drew only the part outside the half range.
 //
 // The order and the limits were measured on 25 December 2026 against the
 // 590,000 active claims that have a shape, by asking whether the section found
@@ -37,7 +43,7 @@
 const { inTransaction } = require('../db');
 const { recordSync } = require('./run');
 const { coveredStates } = require('./stage');
-const { quartersOf } = require('./claimants');
+const { quartersOf, quarterQuartersOf } = require('./claimants');
 
 const SOURCE = 'claims_on_grid';
 
@@ -49,7 +55,7 @@ function sectionsDescribed(landDescription) {
   const found = [];
   for (const part of String(landDescription ?? '').split('|')) {
     const m = DESCRIBED.exec(part.trim());
-    if (m) found.push({ text: m[2], quarters: quartersOf(m[3] ?? '') });
+    if (m) found.push({ text: m[2], quarters: quartersOf(m[3] ?? ''), pieces: quarterQuartersOf(m[3] ?? '') });
   }
   return found;
 }
@@ -86,21 +92,33 @@ async function stageParts(db) {
   await db.query('CREATE UNIQUE INDEX ON place_claim (serial_number)');
   await db.query(
     `CREATE TEMP TABLE place_part (id serial PRIMARY KEY, serial_number text NOT NULL, basis text NOT NULL,
-                                   txt text NOT NULL, quarters text[] NOT NULL, pt geometry(Point, 4326))`
+                                   txt text NOT NULL, pieces text[] NOT NULL, pt geometry(Point, 4326))`
   );
+  // `pieces`: the quarters named, or the quarter-quarters where the text is that fine.
+  const listed = (
+    await db.query(
+      `SELECT DISTINCT s.subdivision, s.quarters FROM place_claim c JOIN claims.claim_section s USING (serial_number) WHERE s.is_current`
+    )
+  ).rows.map((r) => {
+    const pieces = quarterQuartersOf(r.subdivision);
+    const same = String([...new Set(pieces.map((p) => p.slice(-2)))].sort()) === String([...r.quarters].sort());
+    return { ...r, pieces: same ? pieces : r.quarters };
+  });
   await db.query(
-    `INSERT INTO place_part (serial_number, basis, txt, quarters, pt)
-     SELECT c.serial_number, 'listed_section', s.mtrs, s.quarters, s.geom
+    `INSERT INTO place_part (serial_number, basis, txt, pieces, pt)
+     SELECT c.serial_number, 'listed_section', s.mtrs, t.pieces, s.geom
        FROM place_claim c JOIN claims.claim_section s USING (serial_number)
-      WHERE s.is_current`
+       JOIN jsonb_to_recordset($1::jsonb) AS t (subdivision text, quarters text[], pieces text[]) USING (subdivision, quarters)
+      WHERE s.is_current`,
+    [JSON.stringify(listed)]
   );
   const described = (
     await db.query('SELECT serial_number, land_description FROM place_claim WHERE land_description IS NOT NULL')
   ).rows.flatMap((r) => sectionsDescribed(r.land_description).map((s) => ({ serial_number: r.serial_number, ...s })));
   await db.query(
-    `INSERT INTO place_part (serial_number, basis, txt, quarters)
-     SELECT serial_number, 'land_description', text, quarters
-       FROM jsonb_to_recordset($1::jsonb) AS t (serial_number text, text text, quarters text[])`,
+    `INSERT INTO place_part (serial_number, basis, txt, pieces)
+     SELECT serial_number, 'land_description', text, pieces
+       FROM jsonb_to_recordset($1::jsonb) AS t (serial_number text, text text, pieces text[])`,
     [JSON.stringify(described)]
   );
   await db.query('ANALYZE place_part');
@@ -117,36 +135,39 @@ async function findSections(db) {
          FROM place_part p JOIN place_claim c USING (serial_number)
      ), way AS (
        -- Each reading of the text whose township exists in the claim's state.
-       SELECT r.id, w.plain, w.key
+       SELECT r.id, w.way, w.key
          FROM read r
          CROSS JOIN LATERAL (
-           SELECT v.plain, r.m[1] || v.township || r.m[3] || v.range || r.m[5] AS key
+           SELECT v.way, r.m[1] || v.township || r.m[3] || v.range || r.m[5] AS key
              FROM (VALUES
-                    (false, r.m[2], r.m[4]),
-                    (true, r.m[2], substr(r.m[4], 2) || '0'),
-                    (true, substr(r.m[2], 2) || '0', r.m[4]),
-                    (true, substr(r.m[2], 2) || '0', substr(r.m[4], 2) || '0')) AS v (plain, township, range)
+                    (0, r.m[2], r.m[4]),
+                    (1, r.m[2], substr(r.m[4], 2) || '0'),
+                    (1, substr(r.m[2], 2) || '0', r.m[4]),
+                    (1, substr(r.m[2], 2) || '0', substr(r.m[4], 2) || '0'),
+                    -- A half as a decimal.
+                    (2, regexp_replace(r.m[2], '5$', '2'), regexp_replace(r.m[4], '5$', '2'))) AS v (way, township, range)
             -- A plain number has a leading zero.
-            WHERE (v.township = r.m[2] OR left(r.m[2], 1) = '0') AND (v.range = r.m[4] OR left(r.m[4], 1) = '0')
+            WHERE CASE v.way WHEN 1 THEN (v.township = r.m[2] OR left(r.m[2], 1) = '0') AND (v.range = r.m[4] OR left(r.m[4], 1) = '0')
+                             WHEN 2 THEN (v.township, v.range) <> (r.m[2], r.m[4]) ELSE true END
          ) AS w
         WHERE r.m IS NOT NULL
           AND EXISTS (SELECT 1 FROM place_township t WHERE t.key = w.key AND t.state = ANY (r.states))
      ), township AS (
-       -- As written if that township exists; otherwise the plain reading, if there is only one.
-       SELECT id, NOT bool_or(NOT plain) AS plain,
-              CASE WHEN bool_or(NOT plain) THEN min(key) FILTER (WHERE NOT plain)
+       -- As written if that township exists; otherwise the other reading, if there is only one.
+       SELECT id, min(way) AS way,
+              CASE WHEN min(way) = 0 THEN min(key) FILTER (WHERE way = 0)
                    WHEN count(DISTINCT key) = 1 THEN min(key) END AS key
          FROM way GROUP BY id
      ), found AS (
-       SELECT r.id, r.serial_number, g.section_id, t.plain,
-              CASE WHEN r.basis = 'land_description' THEN 1 ELSE 2 END + CASE WHEN t.plain THEN 2 ELSE 0 END AS source
+       SELECT r.id, r.serial_number, g.section_id, t.way,
+              CASE WHEN r.basis = 'land_description' THEN 1 ELSE 2 END + 2 * t.way AS source
          FROM township t
          JOIN read r USING (id)
          JOIN place_grid g ON g.key = t.key || right(r.m[6], 2) AND g.state = ANY (r.states)
         -- No section has a number over 99: such a text is a mistake, not section 23 of '923'.
         WHERE left(r.m[6], 1) = '0'
      )
-     SELECT f.id, f.section_id, CASE WHEN f.plain THEN 'plain_number' ELSE 'as_written' END AS reading
+     SELECT f.id, f.section_id, (ARRAY['as_written', 'plain_number', 'half_decimal'])[f.way + 1] AS reading
        FROM found f
        JOIN (SELECT serial_number, min(source) AS source FROM found GROUP BY 1) best USING (serial_number, source)`
   );
@@ -164,35 +185,49 @@ async function findSections(db) {
   );
 }
 
-// One quarter of a section's extent. A section is close to a square, so this
-// is close to the surveyed quarter, and is labelled approximate where shown.
-const QUARTER_BOX = `ST_MakeEnvelope(
-  CASE WHEN right(q, 1) = 'W' THEN ST_XMin(s.geom) ELSE (ST_XMin(s.geom) + ST_XMax(s.geom)) / 2 END,
-  CASE WHEN left(q, 1) = 'S' THEN ST_YMin(s.geom) ELSE (ST_YMin(s.geom) + ST_YMax(s.geom)) / 2 END,
-  CASE WHEN right(q, 1) = 'W' THEN (ST_XMin(s.geom) + ST_XMax(s.geom)) / 2 ELSE ST_XMax(s.geom) END,
-  CASE WHEN left(q, 1) = 'S' THEN (ST_YMin(s.geom) + ST_YMax(s.geom)) / 2 ELSE ST_YMax(s.geom) END, 4326)`;
+// One quarter of a section's extent, or a quarter of that quarter ('SWNE' is the south-west of the north-east).
+// A section is close to a square, so this is close to the surveyed part, and is labelled approximate where shown.
+const PIECE_BOX = `(
+  SELECT ST_MakeEnvelope(x + w * dx, y + h * dy, x + (w + size) * dx, y + (h + size) * dy, 4326)
+    FROM (SELECT ST_XMin(s.geom) AS x, ST_YMin(s.geom) AS y, ST_XMax(s.geom) - ST_XMin(s.geom) AS dx, ST_YMax(s.geom) - ST_YMin(s.geom) AS dy,
+                 CASE WHEN length(piece) = 4 THEN 0.25 ELSE 0.5 END AS size,
+                 CASE WHEN right(piece, 1) = 'E' THEN 0.5 ELSE 0 END + CASE WHEN length(piece) = 4 AND substr(piece, 2, 1) = 'E' THEN 0.25 ELSE 0 END AS w,
+                 CASE WHEN left(right(piece, 2), 1) = 'N' THEN 0.5 ELSE 0 END + CASE WHEN length(piece) = 4 AND left(piece, 1) = 'N' THEN 0.25 ELSE 0 END AS h) AS part)`;
 
 async function savePlacements(db) {
   await db.query('DELETE FROM claims.claim_placement');
   const saved = await db.query(
-    `INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, reading, geom)
-     SELECT k.serial_number, k.section_id, k.quarters, k.basis, k.reading,
+    `WITH named AS (
+       SELECT p.serial_number, f.section_id,
+              -- A part that names no quarter covers the whole section.
+              bool_or(p.pieces = '{}') AS is_whole, coalesce(array_agg(DISTINCT piece) FILTER (WHERE piece IS NOT NULL), '{}') AS pieces,
+              CASE WHEN min(f.reading) IS NULL THEN 'listed_point' ELSE min(p.basis) END AS basis, min(f.reading) AS reading
+         FROM place_found f
+         JOIN place_part p USING (id)
+         LEFT JOIN LATERAL unnest(p.pieces) AS piece ON true
+        GROUP BY 1, 2
+     ), tidy AS (
+       SELECT n.*, CASE WHEN is_whole THEN '{}' ELSE ARRAY(
+                SELECT q FROM unnest(ARRAY['NE', 'NW', 'SW', 'SE']) AS q WHERE EXISTS (SELECT 1 FROM unnest(pieces) AS t WHERE right(t, 2) = q)) END AS quarters,
+              -- Beside its whole quarter, or with its three neighbours, a quarter-quarter says nothing more.
+              CASE WHEN is_whole THEN '{}' ELSE ARRAY(
+                SELECT t FROM unnest(pieces) AS t WHERE length(t) = 4 AND NOT right(t, 2) = ANY (pieces)
+                   AND (SELECT count(*) FROM unnest(pieces) AS o WHERE length(o) = 4 AND right(o, 2) = right(t, 2)) < 4 ORDER BY t) END AS quarter_quarters
+         FROM named n
+     )
+     INSERT INTO claims.claim_placement (serial_number, section_id, quarters, quarter_quarters, basis, reading, geom)
+     SELECT k.serial_number, k.section_id, k.quarters, k.quarter_quarters, k.basis, k.reading,
             coalesce(
-              -- A quarter that misses an oddly shaped section leaves the whole section.
-              (SELECT CASE WHEN ST_IsEmpty(cut) THEN NULL ELSE cut END
-                 FROM (SELECT ST_Multi(ST_CollectionExtract(ST_Intersection(s.geom, ST_Union(${QUARTER_BOX})), 3)) AS cut
-                         FROM unnest(k.quarters) AS q) AS quarter),
+              -- A part that misses an oddly shaped section leaves the quarters, and those the whole section.
+              (SELECT cut FROM (
+                 SELECT level, ST_Multi(ST_CollectionExtract(ST_Intersection(s.geom, ST_Union(${PIECE_BOX})), 3)) AS cut
+                   FROM (SELECT 1 AS level, unnest(k.quarter_quarters || ARRAY(
+                                  SELECT q FROM unnest(k.quarters) AS q WHERE NOT EXISTS (SELECT 1 FROM unnest(k.quarter_quarters) AS t WHERE right(t, 2) = q))) AS piece
+                         UNION ALL SELECT 2, unnest(k.quarters)) AS wanted
+                  GROUP BY level) AS cuts
+                WHERE NOT ST_IsEmpty(cut) ORDER BY level LIMIT 1),
               s.geom)
-       FROM (SELECT p.serial_number, f.section_id,
-                    -- A part that names no quarter covers the whole section.
-                    CASE WHEN bool_or(p.quarters = '{}') THEN '{}'
-                         ELSE ARRAY(SELECT q FROM unnest(ARRAY['NE', 'NW', 'SW', 'SE']) AS q
-                                     WHERE q = ANY (array_agg(DISTINCT part_q))) END AS quarters,
-                    CASE WHEN min(f.reading) IS NULL THEN 'listed_point' ELSE min(p.basis) END AS basis, min(f.reading) AS reading
-               FROM place_found f
-               JOIN place_part p USING (id)
-               LEFT JOIN LATERAL unnest(p.quarters) AS part_q ON true
-              GROUP BY 1, 2) k
+       FROM tidy k
        JOIN land.section s USING (section_id)`
   );
   return saved.rowCount;

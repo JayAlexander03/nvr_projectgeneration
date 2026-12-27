@@ -373,7 +373,7 @@ async function readPlace(db, lon, lat) {
   );
   const placed = await db.query(
     `SELECT * FROM (
-       SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created, p.quarters, p.basis, p.reading,
+       SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created, p.quarters, p.quarter_quarters, p.basis, p.reading,
               ST_Intersects(p.geom, ${clicked}) AS at_point, ${share('p.geom')} AS share
          ${from('claims.claim_placement p JOIN claims.claim c USING (serial_number)')}
         WHERE c.is_open AND ${section ? 'p.section_id = $1' : 'ST_Intersects(p.geom, a.geom)'}) x

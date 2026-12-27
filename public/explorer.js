@@ -57,6 +57,10 @@ const KINDS = {
   conservation_area: 'National conservation area', acec: 'Area of Critical Environmental Concern',
   wild_scenic_river: 'Wild and scenic river', recreation_area: 'Recreation area', acquired_land: 'Acquired land', other: 'Other designation',
 };
+// 'NE quarter', or 'SW of NE quarter-quarter' where the text is that fine.
+const placedOn = ({ quarters, quarter_quarters: fine }) => [
+  ...[[quarters.filter((q) => !fine.some((f) => f.endsWith(q))), 'quarter'], [fine.map((f) => f.slice(0, 2) + ' of ' + f.slice(2)), 'quarter-quarter']]
+    .filter(([list]) => list.length > 0).map(([list, one]) => list.join(', ') + ' ' + one + (list.length > 1 ? 's' : ''))].join(' and ') || 'whole section';
 const BASES = {
   listed_section: 'the section its claim listing names',
   land_description: "the section BLM's land description names",
@@ -974,8 +978,8 @@ function drawReport(place) {
     place.placedClaims.length === 0 ? null : part('Claims without a shape, placed here',
       el('p', { className: 'note' }, 'BLM publishes no shape for these. The app places them on the section named for them; the position inside it is approximate.'),
       table(CLAIM_HEAD, claimRows(place.placedClaims, (p) => el('span', { className: 'note' },
-        ' · ' + (p.quarters.length > 0 ? p.quarters.join(', ') + ' quarter' + (p.quarters.length > 1 ? 's' : '') : 'whole section') + ', from ' + BASES[p.basis] +
-          (p.reading === 'plain_number' ? ', with its township or range read as a plain number' : ''))))))));
+        ' · ' + placedOn(p) + ', from ' + BASES[p.basis] +
+          (p.reading === 'plain_number' ? ', with its township or range read as a plain number' : p.reading === 'half_decimal' ? ', with its 5 read as a half township or range' : ''))))))));
 
   const land = [part('Surface manager', place.surface.length === 0 ? el('p', { className: 'note' }, 'None on record.')
     : table(['Manager', 'Counts as', { text: 'Share', n: true }], place.surface.map((s) => row(

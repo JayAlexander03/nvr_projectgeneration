@@ -117,18 +117,46 @@ function quartersOfAliquot(token) {
 // description, not a list: 'S2 NW4 NE4' -> NE. A list in words is read too:
 // 'SE1/4 of NW1/4 and the NE 1/4 of SW 1/4' -> NW and SW.
 function quartersOf(subdivision) {
+  const found = new Set(aliquotsOf(subdivision).pieces.map((tokens) => quartersOfAliquot(tokens.at(-1))).flat());
+  return QUARTERS.filter((q) => found.has(q));
+}
+
+// The same, down to the quarter-quarters where the text names them: 'SWNE' -> SWNE, 'W2NE' -> NWNE and SWNE,
+// 'NE' -> NE. Anything finer keeps its quarter-quarter: 'E2SWSE' -> SWSE. Beside a lot or a piece that cannot
+// be read, only the quarters are given.
+function quarterQuartersOf(subdivision) {
+  const { pieces, isWhole } = aliquotsOf(subdivision);
+  if (!isWhole) return quartersOf(subdivision);
   const found = new Set();
+  for (const tokens of pieces) {
+    const parts = tokens.join('').match(ALIQUOT_PART).map((part) => part.replace(/1\/[24]|[24]/, ''));
+    // More than four quarters of quarters is under 2.5 acres: two pieces run together, of which only the last quarter is sure.
+    const isRunTogether = parts.filter((part) => part.length === 2).length > 4;
+    const [inner, last] = [isRunTogether ? undefined : parts.at(-2), parts.at(-1)];
+    for (const quarter of HALVES[last] ?? [last]) {
+      if (inner === undefined) found.add(quarter);
+      // 'S2N2' is the south half of both quarters; 'E2N2' is told by its quarters only.
+      else if (last.length === 1 && !(inner.length === 1 && 'NS'.includes(inner) === 'NS'.includes(last))) found.add(quarter);
+      else (HALVES[inner] ?? [inner]).forEach((q) => found.add(q + quarter));
+    }
+  }
+  return [...found].filter((piece) => piece.length === 2 || !found.has(piece.slice(2))).sort();
+}
+
+// The pieces a subdivision lists, each as its aliquot words, and whether all of it was read as such.
+function aliquotsOf(subdivision) {
+  const pieces = [];
+  let isWhole = true;
   for (const item of plainAliquots(subdivision).split(/[,;&]|\b(?:AND|OR)\b/).flatMap(listedByGaps)) {
     const tokens = item.split(/\s+/).filter((token) => quartersOfAliquot(token) !== null);
+    if (/\bL(?:OTS?)?[\s-]*\d/.test(item) || (tokens.length === 0 && /[A-Z0-9]/.test(item))) isWhole = false;
     if (tokens.length === 0) continue;
     // 'N1/2 of Lot 9' halves the lot, whose place in the section is not known.
     if (isHalf(tokens.at(-1)) && /\bL(?:OTS?)?[\s-]*\d/.test(item)) continue;
     const isOneDescription = tokens.some((token) => /\d/.test(token));
-    for (const token of isOneDescription ? tokens.slice(-1) : tokens) {
-      quartersOfAliquot(token).forEach((q) => found.add(q));
-    }
+    pieces.push(...(isOneDescription ? [tokens] : tokens.map((token) => [token])));
   }
-  return QUARTERS.filter((q) => found.has(q));
+  return { pieces, isWhole };
 }
 
 // 'the East ½ of the NE 1/4' -> 'THE E1/2 NE1/4'.
@@ -533,4 +561,4 @@ function syncClaimants(sourceCode) {
     });
 }
 
-module.exports = { syncClaimants, SOURCES, normalizeName, cleanCustomerId, parseDateText, quartersOf };
+module.exports = { syncClaimants, SOURCES, normalizeName, cleanCustomerId, parseDateText, quartersOf, quarterQuartersOf };
