@@ -20,7 +20,7 @@ const WORKERS = 6;
 // PostGIS can lose a whole shape, silently, where another only grazes the cell.
 // Snapping can leave a line behind, which the next overlay refuses: only areas are kept.
 const GRID = '1e-9';
-const LAND_INPUTS = ['blm_claims_open', 'claims_on_grid', 'blm_withdrawals', 'usfs_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'usfs_designated', 'sattitla', 'usfs_rivers', 'blm_rivers', 'blm_sma', 'blm_plss'];
+const LAND_INPUTS = ['blm_claims_open', 'claims_on_grid', 'blm_withdrawals', 'usfs_withdrawals', 'blm_wilderness_wsa', 'blm_wsa', 'blm_monuments_nca', 'blm_acec', 'usfs_wilderness', 'usfs_designated', 'sattitla', 'usfs_rivers', 'blm_rivers', 'las_vegas_disposal', 'blm_sma', 'blm_plss'];
 const PROSPECT_INPUTS = ['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_plss'];
 
 const say = (n) => Number(n).toLocaleString('en-US');

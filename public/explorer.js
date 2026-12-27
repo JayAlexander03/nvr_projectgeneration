@@ -53,7 +53,7 @@ const LAND_CLASSES = { open: 'open land', private: 'possible, not recommended', 
 const KINDS = {
   wilderness: 'Wilderness', wilderness_study_area: 'Wilderness Study Area', national_monument: 'National monument',
   conservation_area: 'National conservation area', acec: 'Area of Critical Environmental Concern',
-  wild_scenic_river: 'Wild and scenic river', recreation_area: 'Recreation area', other: 'Other designation',
+  wild_scenic_river: 'Wild and scenic river', recreation_area: 'Recreation area', acquired_land: 'Acquired land', other: 'Other designation',
 };
 const BASES = {
   listed_section: 'the section its claim listing names',
@@ -633,7 +633,7 @@ function cellBlock(cell) {
       : cell.claims === 0 && cell.state[kind] === 'closed' ? 'half of it or more is closed' : null].filter(Boolean);
   const plat = Math.max(shares.plat, mayClosePlat({ plat_effect: 'closes_nonmetallic' }) ? shares.platNonMetal : 0);
   const notes = [closed.length > 0 ? closed.join(', ') : null,
-    plat >= 1 ? 'a withdrawal or a law may close ' + plat + '% of it: check the Master Title Plat' : null,
+    plat >= 1 ? plat + '% of it may not be open to claims: check the Master Title Plat' : null,
     (good || byDeposit) && c.holding_note ? c.holding_note.replace(/\.$/, '') : null,
     (good ?? byDeposit) === 'doubt' ? 'open only if ' + name + ' counts as a metal' : null,
     shares.study >= 1 ? 'in a Wilderness Study Area: open, with stricter surface rules' : null,
@@ -662,7 +662,7 @@ function scoreBlock(place) {
     const unshown = Math.round(place.estate?.under?.unshown ?? 0);
     const doubts = place.platChecks.filter(mayClosePlat).map((w) => w.share);
     const plat = Math.round(100 * Math.max(0, ...doubts));
-    const warning = (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (plat >= 5 ? '. A withdrawal or a law may close ' + (doubts.length > 1 && plat < 100 ? 'at least ' : '') + plat + '% of it' : '');
+    const warning = (unshown >= 5 ? '. No federal minerals are shown under ' + unshown + '% of it' : '') + (plat >= 5 ? (doubts.length > 1 && plat < 100 ? '. At least ' : '. ') + plat + '% of it may not be open to claims' : '');
     rows.push(row('Ground to stake for ' + c.name.toLowerCase(), num(s.ground ? (s.ground.doubtful || unshown >= 50 || plat >= 50 ? 'Yes, not certain' : 'Yes') : s.depositGround ? 'Near a known deposit' : 'No'),
       s.ground ? 'Evidence ' + evidence + ' of 100 from mineral records, and ' + open + '% likely open' + (s.ground.doubtful ? ', but only if it counts as a metal' : '') + (s.ground.staked ? '. Claims were entered here or nearby in the last ' + days + ' days' : '') +
         warning + (c.holding_note ? '. ' + c.holding_note : '')

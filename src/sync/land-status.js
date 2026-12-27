@@ -63,7 +63,7 @@ function syncSurface(db, arcgis, { onProgress = () => {} } = {}) {
 const some = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ' and ' + (names.length - 5) + ' more' : '');
 
 // Units that are neither a monument nor a conservation area by law.
-const KNOWN_OTHER = /outstanding natural area|scenic area|forest reserve|cooperative management/i;
+const KNOWN_OTHER = /outstanding natural area|scenic area|forest reserve|cooperative management|disposal area/i;
 // Areas whose name and code do not say which kind they are.
 const MONUMENTS = "'Agua Fria', 'Avi Kwa Ame', 'Baaj Nwaavjo I''tah Kukveni - Ancestral Footprints of the Grand Canyon', 'Bears Ears', " +
   "'Grand Canyon-Parashant', 'Grand Staircase-Escalante', 'Ironwood Forest', 'Jurassic', 'Sonoran Desert', 'Vermilion Cliffs'";
@@ -88,6 +88,14 @@ const DESIGNATIONS = {
   usfs_wilderness: { agency: 'USFS', where: '1=1', name: 'WILDERNESSNAME', kind: "'wilderness'", closes: true },
   // One monument, which the source does not name.
   sattitla: { agency: 'USFS', where: '1=1', name: 'OBJECTID', title: "'Sáttítla Highlands National Monument'", kind: "'national_monument'", closes: true, law: 'Proclamation of January 2025 (90 FR 6727)' },
+  // One area as well. Another size would mean another boundary, whose law has to be read first.
+  las_vegas_disposal: { agency: 'BLM', where: '1=1', name: 'OBJECTID', title: "'Las Vegas Valley disposal area'", kind: "'other'", closes: true, law: 'Public Law 105-263, section 4(c): federal land only', acres: [318000, 332000] },
+  // Bought, given or transferred to the Forest Service. A warning: whether the minerals came with the land, only the title tells.
+  usfs_acquired: {
+    agency: 'USFS', name: 'NFSLANDUNITNAME', title: "coalesce(props->>'NFSLANDUNITNAME', 'National Forest') || ', acquired land'", kind: "'acquired_land'", closes: false, law: '43 CFR 3811.2-9', pageSize: 500,
+    where: "STATUS = 'Acquired' AND OWNERCLASSIFICATION = 'USDA FOREST SERVICE' AND STATENAME IN ('Arizona', 'California', 'Colorado', 'Idaho', 'Nevada', 'New Mexico', 'Oregon', 'Washington', 'Wyoming')",
+    platNote: 'The Forest Service lists this land as acquired, not original public domain. If the minerals came with it, they can be leased but not claimed.',
+  },
 };
 
 function syncDesignation(code) {
@@ -98,11 +106,15 @@ function syncDesignation(code) {
     await progress(0, expected);
     let done = 0;
     const { read, noShape } = await stageLayer(db, arcgis, {
-      table: 'stage_designation', url: source.url, counted: expected, parts: [d.where], pageSize: 100, geometryPrecision: 7,
+      table: 'stage_designation', url: source.url, counted: expected, parts: [d.where], pageSize: d.pageSize ?? 100, geometryPrecision: 7,
       fields: [d.name, ...(d.more || [])],
       onRead: async (n) => { done += n; await progress(done, expected); onProgress(done, expected); },
     });
     await stopIfShapesLost(db, code, noShape);
+    if (d.acres) {
+      const { acres } = (await db.query('SELECT coalesce(sum(ST_Area(geom::geography)) / 4046.8564224, 0) AS acres FROM stage_designation')).rows[0];
+      if (acres < d.acres[0] || acres > d.acres[1]) throw new Error('stopped: the area measures ' + Math.round(acres).toLocaleString('en-US') + ' acres, not what its law describes. Nothing was changed.');
+    }
     const result = await inTransaction(db, async () => {
       const dropped = (
         await db.query(
@@ -122,12 +134,12 @@ function syncDesignation(code) {
       ).rows[0];
       await db.query('DELETE FROM land.designation WHERE source_code = $1', [code]);
       await db.query(
-        `INSERT INTO land.designation (kind, name, agency, source_code, closes_land, law, geom)
-         SELECT kind, name, $1, $2, $3, $4, ST_Multi(piece)
+        `INSERT INTO land.designation (kind, name, agency, source_code, closes_land, law, plat_note, geom)
+         SELECT kind, name, $1, $2, $3, $4, $5, ST_Multi(piece)
            FROM (SELECT ${d.kind} AS kind, ${d.title ?? `props->>'${d.name}'`} AS name, ST_Subdivide(geom, ${MAX_CORNERS}) AS piece
                    FROM stage_designation WHERE geom IS NOT NULL) AS cut
           WHERE ST_Dimension(piece) = 2`,
-        [d.agency, code, d.closes, d.law ?? null]
+        [d.agency, code, d.closes, d.law ?? null, d.platNote ?? null]
       );
       const unsorted = (
         await db.query("SELECT DISTINCT name FROM land.designation WHERE source_code = $1 AND kind = 'other' ORDER BY 1", [code])

@@ -201,7 +201,7 @@ async function read(db, id) {
       `SELECT * FROM (SELECT f.agency_code AS agency, f.land_class AS class, sum(${share('f.geom')})::float8 AS share
                         FROM land.surface f, ${GROUND} WHERE ST_Intersects(f.geom, g.geom) GROUP BY 1, 2) x WHERE share >= 0.001 ORDER BY share DESC`, [id]),
     await db.query(
-      `SELECT * FROM (SELECT d.kind, d.name, d.closes_land AS closes, d.plat_note, sum(${share('d.geom')})::float8 AS share
+      `SELECT * FROM (SELECT d.kind, d.name, d.closes_land AS closes, d.plat_note, (ST_Area(ST_Union(ST_CollectionExtract(ST_Intersection(d.geom, g.geom, ${GRID}), 3), ${GRID})) / nullif(max(g.area), 0))::float8 AS share
                         FROM land.designation d, ${GROUND} WHERE ST_Intersects(d.geom, g.geom) GROUP BY 1, 2, 3, 4) x WHERE share >= 0.001 ORDER BY closes DESC, share DESC`, [id]),
     await db.query(
       `SELECT * FROM (SELECT ${WITHDRAWAL_COLUMNS}, ${TYPE_NAME}, (${share('w.geom')})::float8 AS share

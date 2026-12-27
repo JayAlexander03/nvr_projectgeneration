@@ -899,13 +899,23 @@ The owner approved closing Forest Service monuments, recreation areas and the li
 - **Not drawn**: about ten western rivers whose study was never reported to Congress, so that 16 U.S.C. 1280(b) may still close a quarter mile along them (Klickitat, Blue, Chewaucan, North Fork Malheur, Steamboat Creek, South Fork McKenzie, Little Sur, Matilija, Lopez, Sespe above its designated part, North Fork Merced, 8 miles of the Rio Grande); withdrawals on record cover the Klickitat, North Fork Malheur and parts of Steamboat Creek. On the Salmon in Idaho, its tributaries and the Middle Fork, dredge and placer mining in the bed is banned (1274(a)(24)(E)); that is not a closure and the app does not say it.
 - **To know**: BLM records closing cases for the Klickitat (169,956 acres) and the Skagit (51,071), which the river law alone does not close. The app follows BLM.
 
+### Las Vegas Valley and acquired land, 27 December 2026 (migration 054)
+
+- **Las Vegas Valley: closed.** Public Law 105-263, section 4(c), takes the federal land inside the disposal boundary out of the mining laws; the map in force is that of 17 September 2012 (Public Law 113-291, section 3092(g)). Step `las-vegas` reads Clark County's copy, credited to BLM, because BLM's own service asks for a login. That it is the 2012 map is an inference. The step stops when the area is not 318,000 to 332,000 acres. Layer 0 of the same service (rural areas) is not closed by this law: do not load it.
+- Nearly all of the valley was closed already: 32 sections lost availability, none gained, and the ground to stake did not change. An earlier note here said 20,400 open acres; measured again it was about 1,000.
+- **Acquired land: a warning, never a closure.** Step `acquired-land` reads 13,623 parcels the Forest Service lists as "Acquired" in AZ, CA, CO, ID, NV, NM, OR, WA and WY (kind `acquired_land` with a `plat_note`). MT and UT are left out: BLM's mineral maps tell acquired minerals apart there. In OR and WA they do too, but call much of this land plain federal minerals, so the two records disagree and the warning stays. About 3 million open acres carry it (a 6% sample of sections): OR 1.0 million, CO 640,000, CA 330,000, ID 325,000, NM 318,000, WA 266,000, WY 239,000, NV 112,000, AZ 12,000. It answers the national grasslands.
+- The warning now reads "may not be open to claims". Its share leaves out ground that something else closes, and counts overlapping parts once.
+- Not built: BLM's own acquisitions, a weak hint; land given to BLM opens only by an order (43 CFR 2091.8), some 34,000 open acres in CA and under 7,000 in each other state.
+
 ### Closed land the app still misses (not built)
 
+- **Lincoln and White Pine counties, Nevada.** Two laws withdraw the land that BLM's Ely plan names for disposal (Public Law 108-424, section 102(g); Public Law 109-432, section 311(h)). About 70,000 acres of BLM land there have no closure in the app. Layer: `gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_LPAD/MapServer/0`, `ADMIN_ST='NV' AND LUPA_NM IN ('LCCRDA','WPCCRDA')`, 34 and 24 areas. It often answers "Layer not found" inside a normal reply. The layer shows disposal land, not a withdrawal: the owner decides.
+- **Carson City** (Public Law 111-11, section 2601(f)): 19,747 acres withdrawn, but BLM's case NVNV106232670 outlines 4,116.
+
 - **Sales, exchanges and land classifications.** BLM's layer `nlsdbpubgis.blm.gov/arcgis/rest/services/Land_Tenure/Segregations_Lands_Minerals_Both/MapServer/0` holds 5,373 cases in the 11 states that are not withdrawals and close locatable or all minerals (NV 1,173, CA 1,054, ID 756). The app reads the withdrawals layer only. No field says when a closure ended, and the server fails now and then. How much of this ground the app shows open was not measured.
-- **Las Vegas Valley** (Public Law 105-263): about 20,400 acres of BLM land read open. Only an unofficial copy of the boundary is public.
 - Already closed: parks, refuges, military, reservations, Reclamation, Corps of Engineers and Energy land, BLM conservation areas, state and private land, and withdrawals that BLM or the Forest Service show closed.
 
-**Acquired land.** Minerals under land the government bought back are leased, not claimed (43 CFR 3811.2-9). But **acquired surface is not acquired minerals**: under Montana's bought-back BLM land, 81% of the minerals are still public domain. So these layers are a warning, never a closure:
+**Acquired land.** Minerals under land the government bought back are leased, not claimed (43 CFR 3811.2-9). But **acquired surface is not acquired minerals**: under Montana's bought-back BLM land, 81% of the minerals are still public domain. So these layers can only be a warning. The first is built (above):
 
 - Forest Service: `services1.arcgis.com/gGHDlz6USftL5Pau/arcgis/rest/services/StaticSnapshotForMobile_LandsAreaStatistics_EDW/FeatureServer/0`, field `STATUS` ("Acquired" or "Reserved Public Domain"). Yearly. Useful in CO, WY and NM, where BLM's mineral maps do not mark acquired minerals; MT, OR, WA and UT mark them already.
 - BLM: `BLM_Natl_MLRS_Acquisitions` layer 1 beside the withdrawals service. Good for Bankhead Jones land, poor for other purchases; a missing case proves nothing.
@@ -940,7 +950,9 @@ The owner approved closing Forest Service monuments, recreation areas and the li
 - [x] Close the strips along wild rivers (section 10, migration 053).
 - [ ] Rivers under study that 16 U.S.C. 1280(b) may still close (section 10, "Strips along wild rivers"): no outline read, so they are open.
 - [ ] Sales, exchanges and classifications that close minerals: BLM has a public layer the app does not read (section 10, last part). The owner declined measuring it on 27 December 2026.
-- [ ] Overlay acquired land as a warning, which also answers the national grasslands (section 10, last part).
+- [x] Overlay acquired land as a warning, which also answers the national grasslands, and close the Las Vegas Valley (section 10, migration 054).
+- [ ] Owner decision: close the disposal land of Lincoln and White Pine counties, Nevada (section 10, "Closed land the app still misses").
+- [ ] Owner's idea, 27 December 2026: a page where special kinds of land are set open or closed. Proposed, not agreed. It would take in the "not now" page for the withdrawal rules.
 - [ ] Which possible openings to look up on the Master Title Plat (section 10, "Rules checked against the law").
 - [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).
 - [x] The 20 sample sections (`docs/sample-sections.csv`), the hand check of Phases 1 and 3: the owner confirmed on 25 December 2026 that the data is correct. The hand-check columns were left empty.

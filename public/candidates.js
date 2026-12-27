@@ -48,7 +48,7 @@ const LAND = { open: 'Open land', private: 'Possible, not recommended', excluded
 const KINDS = {
   wilderness: 'Wilderness', wilderness_study_area: 'Wilderness Study Area', national_monument: 'National monument',
   conservation_area: 'National conservation area', acec: 'Area of Critical Environmental Concern',
-  wild_scenic_river: 'Wild and scenic river', recreation_area: 'Recreation area', other: 'Other designation',
+  wild_scenic_river: 'Wild and scenic river', recreation_area: 'Recreation area', acquired_land: 'Acquired land', other: 'Other designation',
 };
 const TIERS = { large: 'Large tracked company', tracked: 'Tracked company', untracked: 'Untracked', private: 'Private Individuals' };
 

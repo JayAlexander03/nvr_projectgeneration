@@ -7,6 +7,9 @@ const { connect } = require('../src/db');
 const { syncGrid } = require('../src/sync/grid');
 const { syncSurface, syncDesignation, syncAreasByLaw, syncRivers } = require('../src/sync/land-status');
 const { syncWithdrawals } = require('../src/sync/withdrawals');
+const { DESIGNATIONS } = require('../src/sync/land-status');
+const { LAND_INPUTS } = require('../src/sync/scores');
+const { STEPS, CLOSURES } = require('../src/sync/steps');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 const box = (x, y, w = 0.01, h = w) => ({
@@ -381,6 +384,36 @@ test('rivers: a wild one closes a quarter mile each side, others only by a law o
   await assert.rejects(syncRivers('blm_rivers')(db, lines([...given.slice(0, 2), ...given.slice(3), ['New Creek', 'Wild', line(-116.4)]])), /no longer has Own Law Creek/);
   await assert.rejects(syncRivers('blm_rivers')(db, lines([...given.slice(1), ['Loud Wild and Scenic River', 'Wild', { type: 'LineString', coordinates: [] }]])), /have no shape/);
   assert.deepEqual(await stored(), both);
+});
+
+test('Las Vegas: the one area closes, and another boundary changes nothing', async () => {
+  const valley = (w) => source({ '/1': [{ geometry: box(-115.3, 36, w, 0.36) }] });
+  await syncDesignation('las_vegas_disposal')(db, valley(0.367));
+  const stored = () => rows('SELECT DISTINCT name, kind, closes_land AS c, law FROM land.designation');
+  const expected = [{ name: 'Las Vegas Valley disposal area', kind: 'other', c: true, law: 'Public Law 105-263, section 4(c): federal land only' }];
+  assert.deepEqual(await stored(), expected);
+  const again = await syncDesignation('las_vegas_disposal')(db, valley(0.367));
+  assert.deepEqual([again.status, again.message], ['ok', null]);
+  await assert.rejects(syncDesignation('las_vegas_disposal')(db, valley(0.45)), /not what its law describes/);
+  assert.deepEqual(await stored(), expected);
+});
+
+test('every source that closes land comes before the scores, and they ask for it', () => {
+  const closing = Object.entries(DESIGNATIONS).filter(([, d]) => d.closes).map(([code]) => code);
+  assert.ok(closing.includes('las_vegas_disposal'));
+  for (const code of closing) {
+    assert.ok(LAND_INPUTS.includes(code), code + ' is asked for');
+    assert.ok(CLOSURES.some((step) => STEPS[step].source === code), code + ' has a step before the scores');
+  }
+});
+
+test('land the Forest Service acquired is a warning, never a closure', async () => {
+  const from = source({ '/0': [{ NFSLANDUNITNAME: 'Pawnee National Grassland', geometry: box(-104, 40) }, { NFSLANDUNITNAME: null, geometry: box(-105, 40) }] });
+  await syncDesignation('usfs_acquired')(db, from);
+  assert.match(from.asked[0], /STATUS = 'Acquired'/);
+  assert.equal((await syncDesignation('usfs_acquired')(db, from)).message, null, 'the same land is not reported as gone');
+  assert.deepEqual(await rows('SELECT name, kind, closes_land AS c, left(plat_note, 42) AS why FROM land.designation ORDER BY 1'), ['National Forest', 'Pawnee National Grassland'].map((n) => (
+    { name: n + ', acquired land', kind: 'acquired_land', c: false, why: 'The Forest Service lists this land as acqu' })));
 });
 
 test('overlapping parts of one area do not leave a hole', async () => {

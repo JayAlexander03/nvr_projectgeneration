@@ -34,6 +34,9 @@ Shown by default and flagged "possible, not recommended".
 **Excluded land**
 Designated wilderness, national monuments, national conservation areas and similar units, Areas of Critical Environmental Concern, strips along wild rivers, other designations that bar mining, withdrawals, land with an undetermined surface manager, and every other surface manager.
 
+**Acquired land**
+Land the government bought, was given or had transferred to it, as opposed to original public domain. Minerals that came with it are leased, not claimed. Counted as open, with the warning Check before staking.
+
 **Withdrawal rule**
 A table, reviewed by the geologist, that says which withdrawal types and statuses close land to location.
 

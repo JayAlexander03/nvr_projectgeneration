@@ -241,7 +241,7 @@ async function whichTownships(db, { lon, lat, closed, candidate }) {
 // Shares are of the cell, 0 to 1. `usable` is open or private land under no closure; `avail` leaves out
 // private land and whatever a claim covers. `split` is private land over federal minerals that include
 // hardrock, `metals_only` usable ground that is closed except to metals, `unshown` open land where no such minerals are mapped; null where they are not mapped ($3: states that are).
-// `plat` counts as open but a withdrawal may close it, `plat_nonmetal` the same except to metals.
+// `plat` is ground nothing closes that may not be open to claims all the same, `plat_nonmetal` the same except to metals.
 // What is left of shape `a` without shape `b`, either missing; and the share of the cell a shape covers.
 const left = (a, b) => `CASE WHEN ${b} IS NULL THEN ${a} ELSE ST_CollectionExtract(ST_Difference(${a}, ${b}, ${GRID}), 3) END`;
 const part = (g) => `least(1, coalesce(ST_Area(${g}) / area, 0))::float8`;
@@ -282,7 +282,8 @@ const FACTS = `
   SELECT id, coalesce(claims, 0) AS claims,
          CASE WHEN mapped THEN greatest(0, ${part('private_g')} - ${part(left('private_g', 'hardrock_g'))}) END AS split,
          CASE WHEN mapped THEN ${part(left('open_g', 'hardrock_g'))} END AS unshown,
-         ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study', 'plat', 'plat_nonmetal'].map((kind) => part(kind + '_g') + ' AS ' + kind).join(', ')},
+         ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study'].map((kind) => part(kind + '_g') + ' AS ' + kind).join(', ')},
+         ${part(left('plat_g', 'shut_metal'))} AS plat, ${part(left('plat_nonmetal_g', 'shut_metal'))} AS plat_nonmetal,
          greatest(0, ${part('open_metal')} + ${part('private_metal')} - ${part('open_nonmetal')} - ${part('private_nonmetal')}) AS metals_only,
          ${['metal', 'nonmetal'].map((kind) => `least(1, ${part('open_' + kind)} + ${part('private_' + kind)}) AS usable_${kind},
          ${part(left('open_' + kind, 'claim_g'))} AS avail_${kind}`).join(',\n         ')}

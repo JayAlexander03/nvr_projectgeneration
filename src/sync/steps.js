@@ -44,7 +44,7 @@ const HOLDERS = ['claims', ...LISTINGS.map((source) => source.replace('claims_',
 const stepName = (source) => source.replaceAll('_', '-');
 const MINES = MINE_SOURCES.map(stepName); // mines-usmin, mines-id ... mines-or
 const ESTATE = Object.keys(ESTATE_SOURCES).map(stepName); // minerals-co ... minerals-or-wa
-const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'forest-rivers', 'rivers', 'surface'];
+const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'forest-rivers', 'rivers', 'las-vegas', 'surface'];
 const STEPS = {
   states: { source: 'blm_states', once: true, run: syncStates },
   claims: { source: 'blm_claims_open', run: syncOpenClaims },
@@ -71,6 +71,9 @@ const STEPS = {
   // Strips along wild rivers. The Forest Service first: where it draws a corridor, its class decides.
   'forest-rivers': { source: 'usfs_rivers', run: syncRivers('usfs_rivers') },
   rivers: { source: 'blm_rivers', run: syncRivers('blm_rivers') },
+  'las-vegas': { source: 'las_vegas_disposal', run: syncDesignation('las_vegas_disposal') },
+  // A warning only, so no score follows it.
+  'acquired-land': { source: 'usfs_acquired', run: syncDesignation('usfs_acquired') },
   surface: { source: 'blm_sma', run: syncSurface },
   grid: { source: 'blm_plss', once: true, run: syncGrid },
   // The USGS stopped updating it in 2011. After the grid, to say how many records lie outside it.
@@ -141,4 +144,4 @@ async function stepsToRun(db) {
   );
 }
 
-module.exports = { STEPS, stepsToRun, isReady };
+module.exports = { STEPS, CLOSURES, stepsToRun, isReady };

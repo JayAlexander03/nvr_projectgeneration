@@ -60,7 +60,7 @@ async function readForExport(db, id) {
 }
 
 // What every file says about itself.
-const warningOf = (c) => (c.platCheck ? 'A withdrawal or a law may close part of this ground, and a claim there could be void. ' : '') + NOTICE;
+const warningOf = (c) => (c.platCheck ? 'Part of this ground may not be open to claims, and a claim there could be void. ' : '') + NOTICE;
 const noticeOf = (c) => (c.holding_note ? c.holding_note + ' ' : '') + warningOf(c);
 
 const round = (n) => (n === null ? null : Math.round(n));

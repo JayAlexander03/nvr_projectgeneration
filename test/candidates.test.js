@@ -345,9 +345,9 @@ test('ground that a withdrawal may close stays open, with the warning on the pag
     assert.equal(made.status, 201);
     const c = (await send('/api/candidates/' + made.data.id)).data;
     const file = async (format) => Buffer.from(await (await fetch(base + '/api/candidates/' + made.data.id + '/export.' + format)).arrayBuffer());
-    const warns = [await file('geojson'), await file('kml')].map((b) => /A withdrawal or a law may close part of this ground/.test(b.toString()));
+    const warns = [await file('geojson'), await file('kml')].map((b) => /Part of this ground may not be open to claims/.test(b.toString()));
     const dbf = Object.entries(unzip(await file('zip'))).find(([name]) => name.endsWith('_outline.dbf'))[1].toString();
-    warns.push(/A withdrawal or a law may close part of this ground.*before staking\./.test(dbf));
+    warns.push(/Part of this ground may not be open to claims.*before staking\./.test(dbf));
     return [c.availability > 99, (c.candidate ?? c).platChecks.map((x) => x.case_number), (c.candidate ?? c).withdrawals.some((x) => x.case_number === 'W3'), ...warns];
   };
   assert.deepEqual(await read('NWNE'), [true, ['W3'], false, true, true, true]);
@@ -362,6 +362,9 @@ test('ground that a withdrawal may close stays open, with the warning on the pag
     ('other', 'Maybe Refuge', 'USFS', 'usfs_designated', false, 'Law 3', 'A court may.', ${box(-117 + 2 * w, 39 + 3 * h, w, h)})`);
   assert.deepEqual([(await cellNow('NWNE')).plat, (await cellNow('NWNE')).metal], [1, 'free']);
   assert.deepEqual(await read('NWNE', 'by law'), [true, ['Maybe Refuge'], false, true, true, true]);
+  // Ground that is closed anyway carries no doubt.
+  await db.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, geom) VALUES ('other', 'Shut', 'USFS', 'usfs_designated', true, ${box(-117 + 2 * w, 39 + 3 * h, w / 2, h)})`);
+  assert.equal(Math.round(100 * (await cellNow('NWNE')).plat), 50);
   const saved = (await send('/api/candidates')).data.candidates.find((c) => c.name === 'by law');
   assert.equal(saved.inStudyArea, false);
 });

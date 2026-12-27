@@ -185,6 +185,9 @@ test('keeps a tile until a later sync has finished', async () => {
 
 test('reports what lies on the section clicked', async () => {
   await doubtfulArea();
+  await doubtfulArea(); // Overlapping parts of one area count once.
+  await pool.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, plat_note, geom)
+    SELECT 'acquired_land', 'Bought', 'USFS', 'usfs_acquired', false, 'Acquired.', geom FROM land.designation WHERE name = 'Quiet Wilderness'`);
   const place = await (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
   assert.equal(place.section.section_id, 'NV210260N0480E0SN010');
   assert.equal(place.section.township, 'T26N R48E');
@@ -201,6 +204,7 @@ test('reports what lies on the section clicked', async () => {
   assert.equal(place.withdrawals[0].type_name, 'Reclamation');
   assert.deepEqual(place.withdrawals.map((w) => w.outline_from), [null, 'Order 1']);
   assert.deepEqual(place.platChecks.map((w) => [w.case_number, w.plat_note.slice(0, 22)]), [['W5', 'BLM records no closure'], ['Game Refuge', 'A court may.']]);
+  assert.ok(place.platChecks[1].share <= 0.5, 'only what no closure takes, and overlaps once; what is closed altogether is not listed');
   assert.deepEqual([place.openWithdrawals.count, place.openWithdrawals.statusRecords], [2, 1]);
   assert.equal(place.openWithdrawals.first.find((w) => w.case_number === 'W3').reviewed, true);
   // Named for this township by its land description, with no outline to draw.

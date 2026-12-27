@@ -4,7 +4,7 @@
 const { getSetting } = require('./sync/run');
 const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
 const { mappedStates } = require('./sync/cell-minerals');
-const { near } = require('./sync/scores');
+const { near, GRID } = require('./sync/scores');
 const { TESTED, FAILED, UNTESTED } = require('./sync/geochem');
 const { layerList, dataVersion, townshipName } = require('./tiles');
 
@@ -287,7 +287,7 @@ async function shapelessWithdrawals(db, plssId) {
 }
 
 // An area whose law may close it, in the form of a withdrawal with the same doubt.
-const areaCheck = (d) => ({ case_number: d.name, case_name: d.name, type_name: 'Area named by law', disposition: d.law, plat_note: d.plat_note, plat_effect: 'closes', share: d.share });
+const areaCheck = (d) => ({ case_number: d.name, case_name: d.name, type_name: d.kind === 'acquired_land' ? 'Acquired land' : 'Area named by law', disposition: d.law, plat_note: d.plat_note, plat_effect: 'closes', share: d.share });
 
 // What lies on the section at a point: its surface managers, designations,
 // withdrawals and claims, each with the share of the section it covers. Where
@@ -394,7 +394,30 @@ async function readPlace(db, lon, lat) {
   const scores = section ? await readCellScores(db, 'section', section.section_id) : null;
   // The open ones are mostly Status Records, dozens to a section: counted, with the first few named.
   const closing = withdrawals.rows.filter((w) => w.effect !== 'open');
-  const open = withdrawals.rows.filter((w) => w.effect === 'open' && !w.plat_note);
+  // Ground that may not be open: the share of each that no closure takes already, overlapping parts once.
+  const doubts = [...withdrawals.rows.filter((w) => w.effect === 'open' && w.plat_note), ...designations.rows.filter((d) => d.plat_note).map(areaCheck)];
+  const inside = (geom) => (section ? `ST_CollectionExtract(ST_Intersection(${geom}, a.geom, ${GRID}), 3)` : 'a.geom');
+  const undecided = doubts.length === 0 ? new Map() : new Map((
+    await db.query(
+      `WITH a AS (SELECT ${area} AS geom), shut AS (
+         SELECT ST_Union(g, ${GRID}) AS g FROM (
+           SELECT ${inside('d.geom')} AS g FROM land.designation d, a WHERE d.closes_land AND ST_Intersects(d.geom, a.geom)
+           UNION ALL SELECT ${inside('w.geom')} FROM land.withdrawal w, a
+             WHERE w.is_current AND (w.effect IS NULL OR w.effect NOT IN ('open', 'closes_nonmetallic')) AND ST_Intersects(w.geom, a.geom)) x
+       ), doubt AS (
+         SELECT name, ST_Union(g, ${GRID}) AS g FROM (
+           SELECT d.name, ${inside('d.geom')} AS g FROM land.designation d, a WHERE d.plat_note IS NOT NULL AND ST_Intersects(d.geom, a.geom)
+           UNION ALL SELECT w.case_number, ${inside('w.geom')} FROM land.withdrawal w, a
+             WHERE w.is_current AND w.effect = 'open' AND w.plat_note IS NOT NULL AND ST_Intersects(w.geom, a.geom)) x GROUP BY name
+       ), rest AS (SELECT name, CASE WHEN shut.g IS NULL THEN doubt.g ELSE ST_Difference(doubt.g, shut.g, ${GRID}) END AS g FROM doubt, shut)
+       SELECT name, ${section ? 'least(1, ST_Area(g::geography) / nullif(ST_Area(a.geom::geography), 0))' : 'CASE WHEN ST_IsEmpty(g) THEN 0 ELSE 1 END'}::float8 AS share FROM rest, a`,
+      args
+    )
+  ).rows.map((r) => [r.name, r.share]));
+  const platChecks = doubts.map((w) => ({ ...w, share: undecided.get(w.case_number) ?? 0 })).filter((w) => w.share >= MIN_SHARE).sort((x, y) => y.share - x.share);
+  const told = new Set(platChecks.map((w) => w.case_number));
+  // A doubtful case on ground closed by something else is counted with the open ones, not lost.
+  const open = withdrawals.rows.filter((w) => w.effect === 'open' && !told.has(w.case_number));
   return {
     point: { lon, lat },
     state,
@@ -402,7 +425,7 @@ async function readPlace(db, lon, lat) {
     surface: surface.rows,
     designations: designations.rows.filter((d) => !d.plat_note),
     withdrawals: closing,
-    platChecks: [...withdrawals.rows.filter((w) => w.effect === 'open' && w.plat_note), ...designations.rows.filter((d) => d.plat_note).map(areaCheck)],
+    platChecks,
     shapelessWithdrawals: shapeless,
     openWithdrawals: {
       count: open.length,

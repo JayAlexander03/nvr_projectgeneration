@@ -81,7 +81,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, ref
       if (chosen.some((x) => x.split >= 0.01)) notes.push('Includes private land over federal minerals: special rules apply, and it is not counted as likely open.');
       if (chosen.some((x) => x.unshown >= 0.1)) notes.push('Includes federal land where the mineral map shows no federal minerals open to claims: check the Master Title Plat.');
       if (c.metals_doubt && chosen.some((x) => x.metalsOnly >= 0.01)) notes.push('Includes ground closed except to metals. ' + c.metals_doubt);
-      if (chosen.some(mayClose)) notes.push('Includes ground that a withdrawal or a law may close: check the Master Title Plat. A claim there could be void.');
+      if (chosen.some(mayClose)) notes.push('Includes ground that may not be open to claims: check the Master Title Plat. A claim there could be void.');
       if (chosen.some((x) => stateOf(x) === 'partly')) notes.push('Includes cells that are closed in part.');
       if (chosen.some((x) => x.study >= 0.01)) notes.push('Inside a Wilderness Study Area: open, with stricter surface rules.');
       if (chosen.some((x) => x.approximate)) notes.push('Includes approximate cells: BLM has no 40-acre cells there.');
@@ -257,7 +257,7 @@ export function createOutline({ map, el, ask, send, commodity, setCommodity, ref
       if (state === 'claimed') { say(name + ' cannot be picked: ' + (c.claims > 0 ? plural(c.claims, 'open claim covers', 'open claims cover') + ' part of it, as BLM maps them.' : 'an open claim covers it.'), true); return; }
       if (state === 'closed') { say(name + ' cannot be picked: ' + why(c) + '.', true); return; }
       pick(c.id, true);
-      say('Picked: ' + name + ', ' + Math.round(c.acres) + ' acres.' + (state === 'split' ? ' ' + SPLIT : state === 'private' ? ' Private land: possible, not recommended.' : state === 'partly' ? ' ' + why(c)[0].toUpperCase() + why(c).slice(1) + '.' : '') + (mayClose(c) ? ' A withdrawal or a law may close it: check the Master Title Plat.' : ''));
+      say('Picked: ' + name + ', ' + Math.round(c.acres) + ' acres.' + (state === 'split' ? ' ' + SPLIT : state === 'private' ? ' Private land: possible, not recommended.' : state === 'partly' ? ' ' + why(c)[0].toUpperCase() + why(c).slice(1) + '.' : '') + (mayClose(c) ? ' It may not be open to claims: check the Master Title Plat.' : ''));
     }
     drawPanel();
   }
