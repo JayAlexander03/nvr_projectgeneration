@@ -26,17 +26,38 @@
 
 <main class="explorer">
   <aside id="panel" aria-label="Map settings">
-    <h1>Explorer</h1>
+    <h1 class="unseen">Explorer</h1>
 
     <form id="find" role="search" autocomplete="off">
-      <label for="find-text">Find a claim or a place</label>
-      <input id="find-text" type="search" placeholder="Serial number, claim name, or lat, lon">
+      <label for="find-text" class="unseen">Find a claim or a place</label>
+      <input id="find-text" type="search" placeholder="Claim, serial or lat, lon">
       <ul id="find-results" hidden></ul>
       <p id="find-note" class="note" role="status"></p>
     </form>
 
     <label for="commodity">Commodity</label>
     <select id="commodity"></select>
+
+    <label for="colour">Colour the grid by</label>
+    <select id="colour">
+      <option value="ground">Ground to stake</option>
+      <option value="">Nothing</option>
+      <option value="prospectivity">Prospectivity</option>
+      <option value="availability">Availability</option>
+      <option value="split">Private land over federal minerals</option>
+      <option value="geochem">Geochemistry, by township</option>
+    </select>
+    <p id="score-title" class="note" hidden></p>
+    <ul class="key scores" id="score-key" hidden></ul>
+    <ul class="key scores" id="deposit-ground-key" hidden><li><span class="swatch near-deposit"></span><span id="deposit-ground-text"></span></li></ul>
+    <div id="staked-box" hidden>
+      <label class="layer"><input type="checkbox" data-group="staked" checked> Recent staking</label>
+      <ul class="key" data-for="staked"><li><span class="swatch staked"></span><span id="staked-key"></span></li></ul>
+    </div>
+    <p id="cells-note" class="note" role="status"></p>
+    <button id="cells-retry" type="button" class="quiet" hidden>Try the 40-acre cells again</button>
+    <p id="score-note" class="note" hidden></p>
+    <p id="zoom-note" class="note" role="status"></p>
 
     <section id="outline" aria-label="Outline a candidate">
       <button id="outline-start" type="button" class="quiet">Outline a candidate</button>
@@ -68,159 +89,139 @@
       </div>
     </section>
 
-    <label for="colour">Colour the grid by</label>
-    <select id="colour">
-      <option value="ground">Ground to stake</option>
-      <option value="">Nothing</option>
-      <option value="prospectivity">Prospectivity</option>
-      <option value="availability">Availability</option>
-      <option value="split">Private land over federal minerals</option>
-      <option value="geochem">Geochemistry, by township</option>
-    </select>
-    <p id="score-title" class="note" hidden></p>
-    <ul class="key scores" id="score-key" hidden></ul>
-    <ul class="key scores" id="deposit-ground-key" hidden><li><span class="swatch near-deposit"></span><span id="deposit-ground-text"></span></li></ul>
-    <div id="staked-box" hidden>
-      <label class="layer"><input type="checkbox" data-group="staked" checked> Recent staking</label>
-      <ul class="key"><li><span class="swatch staked"></span><span id="staked-key"></span></li></ul>
-    </div>
-    <p id="cells-note" class="note" role="status"></p>
-    <button id="cells-retry" type="button" class="quiet" hidden>Try the 40-acre cells again</button>
-    <p id="score-note" class="note" hidden></p>
-
     <fieldset id="layers">
       <legend>Layers</legend>
 
-      <label class="layer"><input type="checkbox" data-group="candidates" checked> Candidates</label>
-      <ul class="key" data-for="candidates">
-        <li><span class="swatch candidate"></span>Saved outlines; rejected ones dashed</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="claims" checked> Open claims</label>
-      <ul class="key" data-for="claims">
-        <li><label for="claim-colour">Coloured by</label>
-          <select id="claim-colour"><option value="kind">Kind of claim</option><option value="tier">Claimant</option></select></li>
-        <li class="by-kind"><span class="swatch claim"></span>Lode claim, as BLM maps it</li>
-        <li class="by-kind"><span class="swatch claim-placer"></span>Placer claim</li>
-        <li class="by-kind"><span class="swatch claim-site"></span>Mill or tunnel site</li>
-        <li class="by-tier" hidden><span class="swatch tier-large"></span>Large tracked company</li>
-        <li class="by-tier" hidden><span class="swatch tier-tracked"></span>Tracked company</li>
-        <li class="by-tier" hidden><span class="swatch tier-untracked"></span>Untracked</li>
-        <li class="by-tier" hidden><span class="swatch tier-private"></span>Private Individuals</li>
-        <li class="by-tier" hidden><span class="swatch tier-none"></span>No holder known yet</li>
-        <li class="by-tier" hidden>Placer claims keep a white edge.</li>
-        <li id="density-key"><span class="ramp"></span>Zoomed out: claims per township, 1 to 500 and more</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="placed" checked> Claims without a shape</label>
-      <ul class="key" data-for="placed">
-        <li><span class="swatch placed"></span>Placed on the section named for them, approximate; same colours</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="minerals" checked> Mineral records</label>
-      <ul class="key" data-for="minerals">
-        <li><span class="dot mineral"></span><span id="minerals-key">Mines and occurrences, from zoom 8</span></li>
-        <li><span class="dot placer"></span>The same, where the source says placer; with a teal edge, lode and placer</li>
-        <li id="uncounted-key"><span class="dot uncounted"></span>Hollow: shown, not counted in the score. Black sand, phosphate, trace or sample</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="deposits" checked> Known deposits</label>
-      <ul class="key" data-for="deposits">
-        <li><span class="diamond"></span><span id="deposits-key">With a documented resource (USGS)</span></li>
-        <li class="deposit-kinds"><span class="diamond placer"></span>The same, a placer</li>
-        <li class="deposit-kinds"><span class="diamond past"></span>Past producer, no resource of critical minerals listed</li>
-        <li>Never part of a score.</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="samples"> Geochemical samples</label>
-      <ul class="key" data-for="samples">
-        <li><span class="dot low"></span><span id="sample-low"></span></li>
-        <li><span class="dot high"></span><span id="sample-high"></span></li>
-        <li><span class="dot top"></span><span id="sample-top"></span></li>
-        <li>Rock samples have a dark edge. From zoom 10.</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="assays"> More analyses</label>
-      <ul class="key" data-for="assays">
-        <li><span class="square low"></span><span id="assay-low"></span></li>
-        <li><span class="square high"></span><span id="assay-high"></span></li>
-        <li><span class="square top"></span><span id="assay-top"></span></li>
-        <li>Earth MRI, New Mexico and old Oregon assays. Oregon's lie in the middle of the section, or quarter section, they name. From zoom 8.</li>
-        <li>Never part of a score.</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="reports"> Technical reports</label>
-      <ul class="key" data-for="reports">
-        <li><span class="sheet"></span>Project with a report on the commodity picked, from Nevada's survey and nearly all there. From zoom 5</li>
-        <li>Never part of a score.</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="potential"> Industrial mineral potential</label>
-      <ul class="key" data-for="potential">
-        <li><span class="swatch potential-high"></span>Utah: ranked high for limestone, silica, gypsum or another</li>
-        <li><span class="swatch potential-moderate"></span>Ranked moderate. Click for the mineral. From zoom 7</li>
-        <li>Never part of a score. No mark means not ranked, not poor.</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="survey-places"> Arizona: mines at work, drill cores</label>
-      <ul class="key" data-for="survey-places">
-        <li><span class="survey-dot"></span>Mine at work in 2024, of metals or industrial minerals</li>
-        <li><span class="survey-dot core"></span>Drill hole whose core the survey keeps. From zoom 5</li>
-        <li>Never part of a score.</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="districts"> Arizona: mineral districts</label>
-      <ul class="key" data-for="districts">
-        <li><span class="swatch district"></span>As the survey outlines them. From zoom 6</li>
-        <li>Never part of a score, and never used to find ground.</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="surface" checked> Surface manager</label>
-      <ul class="key" data-for="surface">
-        <li><span class="swatch blm"></span>BLM: open land</li>
-        <li><span class="swatch usfs"></span>Forest Service: open land</li>
-        <li><span class="swatch private"></span>Private: possible, not recommended</li>
-        <li><span class="swatch excluded"></span>Any other manager: excluded</li>
-        <li><span class="swatch opened"></span>Other manager, opened on the Rules page</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="estate"> Mineral ownership</label>
-      <ul class="key" data-for="estate">
-        <li><span class="swatch hardrock"></span>Federal minerals of the kind claims are made for</li>
-        <li><span class="swatch leased"></span>Federal, but leased and not claimed</li>
-        <li><span class="swatch unknown"></span>Tribal or undetermined</li>
-        <li id="estate-states"></li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="designations" checked> Designations</label>
-      <ul class="key" data-for="designations">
-        <li><span class="swatch closed"></span>Wilderness, monument, recreation or conservation area closed by law, strip along a wild river or one closed by its own law, ACEC: excluded</li>
-        <li><span class="swatch wsa"></span>Wilderness Study Area: open, with a note</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="withdrawals" checked> Withdrawals that close land</label>
-      <ul class="key" data-for="withdrawals">
-        <li><span class="swatch withdrawn"></span>Closed to claims</li>
-        <li><span class="swatch metals"></span><span id="metals-key">Closed except to metals</span></li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="plat-check" checked> Check before staking</label>
-      <ul class="key" data-for="plat-check">
-        <li><span class="swatch plat-check"></span>May not be open to claims, even where it counts as open (an old order, an unclear law, or land the government acquired): check the Master Title Plat</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="open-withdrawals"> Withdrawals that leave land open</label>
-      <ul class="key" data-for="open-withdrawals">
-        <li><span class="swatch open-withdrawal"></span>In force, but open to claims. From zoom 7</li>
-        <li>Old Status Records are left out: click the map to see them counted.</li>
-      </ul>
-
-      <label class="layer"><input type="checkbox" data-group="grid" checked> Townships and sections</label>
-      <label class="layer"><input type="checkbox" data-group="background" checked> Background map</label>
+      <details class="group" data-panel="claims" open>
+        <summary>Claims <span class="on-count"></span></summary>
+        <label class="layer"><input type="checkbox" data-group="candidates" checked> Candidates</label>
+        <ul class="key" data-for="candidates">
+          <li><span class="swatch candidate"></span>Saved outlines; rejected ones dashed</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="claims" checked> Open claims</label>
+        <ul class="key" data-for="claims">
+          <li><label for="claim-colour">Coloured by</label>
+            <select id="claim-colour"><option value="kind">Kind of claim</option><option value="tier">Claimant</option></select></li>
+          <li class="by-kind"><span class="swatch claim"></span>Lode claim</li>
+          <li class="by-kind"><span class="swatch claim-placer"></span>Placer claim</li>
+          <li class="by-kind"><span class="swatch claim-site"></span>Mill or tunnel site</li>
+          <li class="by-tier" hidden><span class="swatch tier-large"></span>Large tracked company</li>
+          <li class="by-tier" hidden><span class="swatch tier-tracked"></span>Tracked company</li>
+          <li class="by-tier" hidden><span class="swatch tier-untracked"></span>Untracked</li>
+          <li class="by-tier" hidden><span class="swatch tier-private"></span>Private Individuals</li>
+          <li class="by-tier" hidden><span class="swatch tier-none"></span>No holder known yet</li>
+          <li class="by-tier" hidden>Placer claims keep a white edge.</li>
+          <li id="density-key"><span class="ramp"></span>Zoomed out: claims per township, 1 to 500 and more</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="placed" checked> Claims without a shape</label>
+        <ul class="key" data-for="placed">
+          <li><span class="swatch placed"></span>On the section named for them, approximate</li>
+        </ul>
+      </details>
+      <details class="group" data-panel="land">
+        <summary>Land <span class="on-count"></span></summary>
+        <label class="layer"><input type="checkbox" data-group="surface" checked> Surface manager</label>
+        <ul class="key" data-for="surface">
+          <li><span class="swatch blm"></span>BLM: open land</li>
+          <li><span class="swatch usfs"></span>Forest Service: open land</li>
+          <li><span class="swatch private"></span>Private: possible, not recommended</li>
+          <li><span class="swatch excluded"></span>Any other manager: excluded</li>
+          <li><span class="swatch opened"></span>Other manager, opened on the Rules page</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="designations" checked> Designations</label>
+        <ul class="key" data-for="designations">
+          <li><span class="swatch closed"></span>Closed: wilderness, monument, wild river, ACEC and other areas set apart</li>
+          <li><span class="swatch wsa"></span>Wilderness Study Area: open, with a note</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="withdrawals" checked> Withdrawals that close land</label>
+        <ul class="key" data-for="withdrawals">
+          <li><span class="swatch withdrawn"></span>Closed to claims</li>
+          <li><span class="swatch metals"></span><span id="metals-key">Closed except to metals</span></li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="plat-check" checked> Check before staking</label>
+        <ul class="key" data-for="plat-check">
+          <li><span class="swatch plat-check"></span>May not be open, even where it counts as open: check the Master Title Plat</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="open-withdrawals"> Withdrawals that leave land open</label>
+        <ul class="key" data-for="open-withdrawals">
+          <li><span class="swatch open-withdrawal"></span>In force, but open to claims. From zoom 7</li>
+          <li>Old Status Records are left out.</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="estate"> Mineral ownership</label>
+        <ul class="key" data-for="estate">
+          <li><span class="swatch hardrock"></span>Federal minerals of the kind claims are made for</li>
+          <li><span class="swatch leased"></span>Federal, but leased and not claimed</li>
+          <li><span class="swatch unknown"></span>Tribal or undetermined</li>
+          <li id="estate-states"></li>
+        </ul>
+      </details>
+      <details class="group" data-panel="minerals">
+        <summary>Minerals <span class="on-count"></span></summary>
+        <label class="layer"><input type="checkbox" data-group="minerals" checked> Mineral records</label>
+        <ul class="key" data-for="minerals">
+          <li><span class="dot mineral"></span><span id="minerals-key">Mines and occurrences, from zoom 8</span></li>
+          <li><span class="dot placer"></span>Placer; with a teal edge, lode and placer</li>
+          <li id="uncounted-key"><span class="dot uncounted"></span>Not counted in the score</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="deposits" checked> Known deposits</label>
+        <ul class="key" data-for="deposits">
+          <li><span class="diamond"></span><span id="deposits-key">With a documented resource (USGS)</span></li>
+          <li class="deposit-kinds"><span class="diamond placer"></span>The same, a placer</li>
+          <li class="deposit-kinds"><span class="diamond past"></span>Past producer, no resource of critical minerals listed</li>
+          <li>Never part of a score.</li>
+        </ul>
+      </details>
+      <details class="group" data-panel="reference">
+        <summary>For reference <span class="on-count"></span></summary>
+        <p class="note">Never part of a score.</p>
+        <label class="layer"><input type="checkbox" data-group="samples"> Geochemical samples</label>
+        <ul class="key" data-for="samples">
+          <li><span class="dot low"></span><span id="sample-low"></span></li>
+          <li><span class="dot high"></span><span id="sample-high"></span></li>
+          <li><span class="dot top"></span><span id="sample-top"></span></li>
+          <li>Rock samples have a dark edge. From zoom 10.</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="assays"> More analyses</label>
+        <ul class="key" data-for="assays">
+          <li><span class="square low"></span><span id="assay-low"></span></li>
+          <li><span class="square high"></span><span id="assay-high"></span></li>
+          <li><span class="square top"></span><span id="assay-top"></span></li>
+          <li>Earth MRI, New Mexico and old Oregon assays. Oregon's lie in the middle of the section, or quarter section, they name. From zoom 8.</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="reports"> Technical reports</label>
+        <ul class="key" data-for="reports">
+          <li><span class="sheet"></span>Project with a report on the commodity picked, from Nevada's survey and nearly all there. From zoom 5</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="potential"> Industrial mineral potential</label>
+        <ul class="key" data-for="potential">
+          <li><span class="swatch potential-high"></span>Utah: ranked high for limestone, silica, gypsum or another</li>
+          <li><span class="swatch potential-moderate"></span>Ranked moderate. Click for the mineral. From zoom 7</li>
+          <li>No mark means not ranked, not poor.</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="survey-places"> Arizona: mines at work, drill cores</label>
+        <ul class="key" data-for="survey-places">
+          <li><span class="survey-dot"></span>Mine at work in 2024, of metals or industrial minerals</li>
+          <li><span class="survey-dot core"></span>Drill hole whose core the survey keeps. From zoom 5</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="districts"> Arizona: mineral districts</label>
+        <ul class="key" data-for="districts">
+          <li><span class="swatch district"></span>As the survey outlines them. From zoom 6</li>
+          <li>Never used to find ground.</li>
+        </ul>
+      </details>
+      <details class="group" data-panel="map">
+        <summary>Map <span class="on-count"></span></summary>
+        <label class="layer"><input type="checkbox" data-group="grid" checked> Townships and sections</label>
+        <label class="layer"><input type="checkbox" data-group="background" checked> Background map</label>
+      </details>
     </fieldset>
 
-    <p id="zoom-note" class="note" role="status"></p>
-    <p id="data-note" class="note"></p>
+    <details class="group" data-panel="about">
+      <summary>About this map</summary>
+      <p id="about-colour" class="note"></p>
+      <p class="note">BLM maps most claims to the quarter section, not by their true outline. Mineral records come from USGS MRDS, which ended in 2011, and newer USGS and state lists. Black sand, phosphate, traces and samples are shown but not counted in the score. Land marked to check has an old order, an unclear law, or was acquired by the government.</p>
+      <p id="data-note" class="note"></p>
+    </details>
   </aside>
 
   <div id="map-wrap">

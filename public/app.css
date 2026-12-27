@@ -142,6 +142,18 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #panel .note { font-size: 13.5px; margin-top: 14px; }
 #panel .note:empty { display: none; }
 
+#panel .group { margin: 0; border-top: 1px solid var(--line); }
+#panel .group > summary { font-weight: 600; }
+#panel .group[open] { padding-bottom: 8px; }
+#panel .group > .note { margin: 0 0 8px; }
+#panel .group .key { columns: auto; }
+#panel .key[hidden] { display: none; }
+.on-count { float: right; font-weight: 400; font-size: 13.5px; color: var(--muted); }
+.key.undrawn > :not(.drawn) { display: none; }
+#panel #score-title, #panel #score-note, #panel #zoom-note { margin-top: 8px; }
+#outline { margin-top: 14px; }
+.unseen { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 #find { position: relative; }
 #find-results { list-style: none; margin: 4px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 4px; max-height: 300px; overflow-y: auto; }
 #find-results li + li { border-top: 1px solid var(--line); }
@@ -166,6 +178,22 @@ button.plain:hover:not(:disabled) { filter: none; background: var(--wood); }
 #report th, #report td { padding: 7px 14px 7px 0; }
 #report .scroll { margin-top: 6px; }
 #report details { margin-top: 18px; }
+#report .group { margin: 0; border-top: 1px solid var(--line); }
+#report .caution + .group { margin-top: 16px; }
+#report .group[open] { padding-bottom: 14px; }
+#report .group > summary { padding: 10px 0; }
+#report .group > summary h3 { display: inline; margin: 0; }
+#report h4 { font-size: 15px; margin: 16px 0 4px; }
+.answer { margin: 14px 0 0; padding: 12px 14px; border-radius: 4px; background: var(--wood); }
+.answer strong { font-size: 17px; }
+.answer.no { background: color-mix(in srgb, var(--red) 14%, var(--paper)); }
+.answer.maybe { background: color-mix(in srgb, var(--contour) 22%, var(--paper)); }
+.answer .note { color: inherit; font-size: 13.5px; }
+.answer .whole { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 14px; }
+.in-short { display: grid; grid-template-columns: 76px 1fr; gap: 6px 12px; margin: 14px 0 0; }
+.in-short dt { color: var(--muted); }
+.in-short dd { margin: 0; }
+.caution { margin-top: 14px; font-size: 13.5px; }
 .facts { margin: 14px 0 0; padding: 12px 14px 12px 32px; background: var(--wood); border-radius: 4px; }
 .facts li { margin: 3px 0; }
 .facts .bad { font-weight: 600; }

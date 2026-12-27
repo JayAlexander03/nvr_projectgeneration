@@ -925,6 +925,17 @@ The owner's idea: one page for every land layer, general to specific. **National
 - **Own areas** come from GeoJSON, KML, KMZ or a zipped shapefile, or once from a public ArcGIS layer (`src/area-source.js`), with "Read again" by hand. The app does not ask the address by itself.
 - Lincoln and White Pine counties stand on the page as undecided, with a button that loads them.
 
+### A shorter Explorer, 27 December 2026
+
+The owner asked for less text. Agreed in two steps, display only: no data, score or map colour changes.
+
+- **Step 1, the panel: built.** The 19 layers are in five groups that fold (Claims, Land, Minerals, For reference, Map); only Claims starts open, and the browser remembers the rest (`panels` in `nvr.explorer`). A key shows only while its layer is on. A layer that is ticked but not drawn, or drawn as outlines only, says so (`drawPanel`, from the same `UNDER_CELLS` and `UNDER_SCORES` that hide it).
+- Below the colours stays what to click and what to beware of (`groundNote`); how ground is judged and what is missing is under "About this map" (`groundAbout`). A new warning belongs in the first.
+- **Step 2, the section report: built.** It opens with the answer, Ground to stake: Yes, "Yes, not certain", "Near a known deposit" or No, with the reason (`sectionAnswer`; `cellAnswer` first when a 40-acre cell is clicked). The owner agreed to an answer at the top on 27 December 2026; before, the report gave facts "without a verdict". It never says confirmed.
+- Then four facts (claims, surface, closures, evidence), then what to beware of. **Warnings are never folded**: Master Title Plat checks, doubt about metals, withdrawals without an outline, the owner's own rules. A new warning goes into `lines` of `drawReport`.
+- The tables are folded with their key figure in the heading (`fold`); the browser remembers which are open (`panels`, names starting `report-`).
+- Not started, from the same list of suggestions: notes behind an "i" on the other pages, the headline of Data health when one source failed, a shorter menu, tighter tables, a list of the best ground.
+
 ### Closed land the app still misses (not built)
 
 - **Lincoln and White Pine counties, Nevada.** Two laws withdraw the land that BLM's Ely plan names for disposal (Public Law 108-424, section 102(g); Public Law 109-432, section 311(h)). About 70,000 acres of BLM land there have no closure in the app. Layer: `gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_LPAD/MapServer/0`, `ADMIN_ST='NV' AND LUPA_NM IN ('LCCRDA','WPCCRDA')`, 34 and 24 areas. It often answers "Layer not found" inside a normal reply. The layer shows disposal land, not a withdrawal: the owner decides.
