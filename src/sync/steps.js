@@ -22,6 +22,7 @@ const { syncUsfsWithdrawals } = require('./usfs-withdrawals');
 const { SOURCES: MINE_SOURCES, ONCE: MINES_ONCE, syncMines } = require('./mines');
 const { SOURCES: ESTATE_SOURCES, syncMineralEstate } = require('./mineral-estate');
 const { syncCellMinerals } = require('./cell-minerals');
+const { syncLandRules, waiting } = require('./land-rules');
 const { syncGeochem, syncTownshipGeochem } = require('./geochem');
 const { createScienceBase } = require('../sciencebase');
 const { syncPrices } = require('./prices');
@@ -44,7 +45,7 @@ const HOLDERS = ['claims', ...LISTINGS.map((source) => source.replace('claims_',
 const stepName = (source) => source.replaceAll('_', '-');
 const MINES = MINE_SOURCES.map(stepName); // mines-usmin, mines-id ... mines-or
 const ESTATE = Object.keys(ESTATE_SOURCES).map(stepName); // minerals-co ... minerals-or-wa
-const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'forest-rivers', 'rivers', 'las-vegas', 'surface'];
+const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'forest-rivers', 'rivers', 'las-vegas', 'acquired-land', 'surface'];
 const STEPS = {
   states: { source: 'blm_states', once: true, run: syncStates },
   claims: { source: 'blm_claims_open', run: syncOpenClaims },
@@ -72,7 +73,7 @@ const STEPS = {
   'forest-rivers': { source: 'usfs_rivers', run: syncRivers('usfs_rivers') },
   rivers: { source: 'blm_rivers', run: syncRivers('blm_rivers') },
   'las-vegas': { source: 'las_vegas_disposal', run: syncDesignation('las_vegas_disposal') },
-  // A warning only, so no score follows it.
+  // A warning only, unless a setting on the Rules page closes it.
   'acquired-land': { source: 'usfs_acquired', run: syncDesignation('usfs_acquired') },
   surface: { source: 'blm_sma', run: syncSurface },
   grid: { source: 'blm_plss', once: true, run: syncGrid },
@@ -119,10 +120,13 @@ const STEPS = {
   },
   'cell-minerals': { source: 'cell_minerals', after: [...ESTATE, 'claims', 'claims-on-grid', ...CLOSURES, 'grid'], run: syncCellMinerals },
   prospectivity: { source: 'cell_prospectivity', after: ['mrds', ...MINES, 'deposits', 'claims', 'claim-owners', 'claims-on-grid', 'grid'], run: syncProspectivity },
+  // The settings of the Rules page: laid over the land by every step that stores land, and by this one when one was changed.
+  // `isWaiting`: due at once when a change was saved and not worked out, because the PC went off, say.
+  rules: { source: 'land_rules', after: CLOSURES, run: syncLandRules, isWaiting: async (db) => (await waiting(db)).waits },
   // Saved candidates against the new claims and closures; the holders, to name who claimed.
   candidates: {
     source: 'candidate_check', run: syncCandidates,
-    after: ['claims', 'claims-on-grid', 'claim-owners', ...CLOSURES, ...ESTATE],
+    after: ['claims', 'claims-on-grid', 'claim-owners', ...CLOSURES, ...ESTATE, 'rules'],
   },
   // Reads only what the steps above stored.
   alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans'], run: syncAlerts },

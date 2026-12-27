@@ -5,6 +5,7 @@ const { getSetting } = require('./sync/run');
 const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
 const { mappedStates } = require('./sync/cell-minerals');
 const { near, GRID } = require('./sync/scores');
+const { labelOf } = require('./rules-page');
 const { TESTED, FAILED, UNTESTED } = require('./sync/geochem');
 const { layerList, dataVersion, townshipName } = require('./tiles');
 
@@ -112,6 +113,7 @@ const WITHDRAWAL_COLUMNS = `
     WHEN 'segregation' THEN (SELECT bool_and(s.reviewed)
                                FROM regexp_split_to_table(w.mineral_segregation, ',(?!\\s)') AS part
                                JOIN land.segregation_rule s ON s.term = upper(trim(part)))
+    WHEN 'rule' THEN true
     ELSE r.reviewed END IS TRUE AS reviewed`;
 const WITHDRAWAL_RULE = `
   LEFT JOIN LATERAL (
@@ -287,11 +289,21 @@ async function shapelessWithdrawals(db, plssId) {
 }
 
 // An area whose law may close it, in the form of a withdrawal with the same doubt.
-const areaCheck = (d) => ({ case_number: d.name, case_name: d.name, type_name: d.kind === 'acquired_land' ? 'Acquired land' : 'Area named by law', disposition: d.law, plat_note: d.plat_note, plat_effect: 'closes', share: d.share });
+const areaCheck = (d) => ({ case_number: d.name, case_name: d.name, type_name: { acquired_land: 'Acquired land', own_area: 'An area of your own', manager_doubt: 'Land of another manager' }[d.kind] ?? 'Area named by law', disposition: d.law, plat_note: d.plat_note, plat_effect: 'closes', share: d.share });
 
 // What lies on the section at a point: its surface managers, designations,
 // withdrawals and claims, each with the share of the section it covers. Where
 // no section is loaded, what lies at the point itself.
+async function rulesAt(db, area, args) {
+  const { rows } = await db.query(
+    `WITH a AS (SELECT ${area} AS geom)
+     SELECT r.layer, r.category, r.state, r.item, r.setting, r.reason, coalesce(o.level, CASE WHEN r.item <> '' THEN 'special' WHEN r.state <> '' THEN 'state' ELSE 'national' END) AS level
+       FROM app.land_rule r LEFT JOIN app.land_area o ON r.layer = 'area' AND o.id::text = r.category
+      WHERE ${['surface', 'designation', 'withdrawal'].map((t) => `r.id IN (SELECT x.rule_id FROM land.${t} x, a WHERE x.rule_id IS NOT NULL AND ST_Intersects(x.geom, a.geom) AND (ST_Dimension(a.geom) = 0 OR ST_Dimension(ST_Intersection(x.geom, a.geom)) = 2))`).join(' OR ')}
+      ORDER BY r.id`, args);
+  return Promise.all(rows.map(async ({ layer, category, state, item, ...r }) => ({ ...r, label: await labelOf(db, { layer, category, state, item }) })));
+}
+
 async function readPlace(db, lon, lat) {
   const pointAt = (i) => 'ST_SetSRID(ST_MakePoint($' + i + '::float8, $' + (i + 1) + '::float8), 4326)';
   const point = pointAt(1);
@@ -392,6 +404,8 @@ async function readPlace(db, lon, lat) {
     )
   ).rows;
   const scores = section ? await readCellScores(db, 'section', section.section_id) : null;
+  // The owner's settings from the Rules page that decide anything here.
+  const rules = await rulesAt(db, area, args);
   // The open ones are mostly Status Records, dozens to a section: counted, with the first few named.
   const closing = withdrawals.rows.filter((w) => w.effect !== 'open');
   // Ground that may not be open: the share of each that no closure takes already, overlapping parts once.
@@ -427,6 +441,7 @@ async function readPlace(db, lon, lat) {
     withdrawals: closing,
     platChecks,
     shapelessWithdrawals: shapeless,
+    rules,
     openWithdrawals: {
       count: open.length,
       statusRecords: open.filter((w) => w.disposition === 'Status Record').length,

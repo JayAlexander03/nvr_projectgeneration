@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rules</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <span class="brand">NV Resources</span>
+  <nav aria-label="Pages">
+    <a href="/explorer.html">Explorer</a>
+    <a href="/activity.html">Activity</a>
+    <a href="/falling-open.html">Falling open</a>
+    <a href="/candidates.html">Candidates</a>
+    <a href="/companies.html">Companies</a>
+    <a href="/commodities.html">Commodities</a>
+    <a href="/rules.html" aria-current="page">Rules</a>
+    <a href="/alerts.html">Alerts</a>
+    <a href="/data-health.html">Data health</a>
+  </nav>
+</header>
+
+<main class="rules">
+  <section class="status" aria-labelledby="headline">
+    <div>
+      <h1 id="headline">Rules</h1>
+      <p id="summary">Reading the rules.</p>
+    </div>
+  </section>
+  <p id="notice" role="status"></p>
+
+  <div id="content">
+    <section aria-labelledby="how-title">
+      <h2 id="how-title">How the rules work</h2>
+      <p>A State setting replaces a National one, and a Special setting replaces both. Where different layers lie on the same ground, the strictest still wins, unless an area you added decides that ground.</p>
+      <p class="note">A State setting follows each mapped piece of a layer, by the state it mostly lies in.</p>
+      <p class="note">Closed is never counted as open. Conditional counts as open and carries a warning. A lock marks land that a law closes for good: it cannot be opened here. What a law closes in one named place goes no further than Conditional.</p>
+    </section>
+    <section id="national" aria-labelledby="national-title">
+      <h2 id="national-title">1. National cases</h2>
+      <p class="note">These hold in every state, unless a State or Special setting says otherwise. Sizes are of everything the source maps, which can reach past the states of the app.</p>
+      <div id="national-list"></div>
+    </section>
+    <section id="state" aria-labelledby="state-title">
+      <h2 id="state-title">2. State cases</h2>
+      <p class="note">These replace a National setting within one state.</p>
+      <div id="state-list"></div>
+      <form id="state-add" class="add-rule"></form>
+    </section>
+    <section id="special" aria-labelledby="special-title">
+      <h2 id="special-title">3. Special cases</h2>
+      <p class="note">One named area or one case. These replace both State and National settings.</p>
+      <div id="special-list"></div>
+      <form id="special-add" class="add-rule"></form>
+    </section>
+    <section id="own" aria-labelledby="own-title">
+      <h2 id="own-title">Add an area of your own</h2>
+      <p class="note">From a file, or once from a public map address. It changes nothing until you give it a setting and apply it.</p>
+      <form id="area-add" class="add-rule"></form>
+    </section>
+    <section id="past" aria-labelledby="past-title">
+      <h2 id="past-title">History</h2>
+      <div id="history"></div>
+    </section>
+  </div>
+  <aside id="drafts" aria-label="Changes not applied yet" hidden></aside>
+</main>
+<script src="/rules.js"></script>
+<script type="module" src="/alerts-badge.js"></script>
+</body>
+</html>

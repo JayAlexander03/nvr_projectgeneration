@@ -240,6 +240,7 @@ claimant names, so it belongs with Phase 2.
 | Candidates | Saved areas as a pipeline, each with scores, land status, neighbouring claimants | Change status, comment, export outline |
 | Falling open | Claims recently closed or past their next payment date, ranked by prospectivity of the ground | Open in Explorer, save as candidate |
 | Commodities | Priority list, MRDS aliases, critical-mineral status, weights | Edit weights and aliases |
+| Rules | Every land layer in three groups, National, State and Special, with what it counts as and why; own areas; history | Set a layer, one state or one area to Closed, Metals only, Conditional or Open; preview, apply, undo; add an area from a file or a map address |
 | Data health | Last sync per source, counts, snapshot dates, warnings | Run a sync, import a manual report export |
 
 ## 7. Architecture
@@ -907,6 +908,23 @@ The owner approved closing Forest Service monuments, recreation areas and the li
 - The warning now reads "may not be open to claims". Its share leaves out ground that something else closes, and counts overlapping parts once.
 - Not built: BLM's own acquisitions, a weak hint; land given to BLM opens only by an order (43 CFR 2091.8), some 34,000 open acres in CA and under 7,000 in each other state.
 
+### Rules page, 27 December 2026 (migration 055)
+
+The owner's idea: one page for every land layer, general to specific. **National cases, then State cases, which replace National ones, then Special cases, which replace both.** Settings: Closed, Metals only (withdrawals), Conditional (open with a warning), Open.
+
+- **Where it lives.** `app.land_rule` holds only the owner's settings; without one, a layer counts as the app reads it. `src/land-rules.js` lays them over the columns every score, map and report already read, and keeps what was there in `was` and `geom_full`. `liftRules` puts it back.
+- **Every sync that stores land works inside `underRules`**: the settings come off, the sync compares and replaces the source's own values, and they go on again. New code that writes `land.surface`, `land.designation` or `land.withdrawal` must do the same. `npm run db:migrate` does it for migrations.
+- **Different layers on the same ground: the strictest wins.** An area of the owner's own, or a Special setting ticked "also set aside other closures", decides its ground instead: what ranks lower is cut away inside it.
+- **The app's own reading of one named area or case** (`land.area_law`, Las Vegas, `land.withdrawal_case_rule`) ranks above a State setting. Only a Special setting replaces it.
+- **Locks** (`CAPS` in `src/land-rules.js`): wilderness, monuments, conservation areas, wild rivers, parks, refuges, reservations, military, state and local land stay closed whatever is set. Withdrawal types drawn over parks, refuges, wilderness, monuments, tribal and military land are locked too. Private and other federal land, other areas set apart by law, withdrawals along wild rivers, and places closed by a law read by name go no further than Conditional; an Open area drawn over them leaves the warning. ACECs can be opened: closing them is the owner's rule, not the law's.
+- **Names.** A setting on one withdrawal case goes by its number (`BLM:case`), so it survives a change of type or status. One name used for areas in several states can be set per state.
+- **State settings** go by the state in which a mapped piece mostly lies; a piece across the line is not split.
+- **Independent review, 27 December 2026.** Four reviewers and four checkers; every defect that was confirmed was fixed, except the pieces across a state line above (some 5,500 acres were found in two places). The worst: an Open area could remove the warning on another agency's land.
+- **Preview** applies the change in a transaction, scores the sections touched and rolls back. Up to about 2,500 sections are counted exactly; more are sampled, and the page says "about". It takes up to half a minute.
+- **Apply** starts the steps `rules` and `candidates`: only the states touched are scored again (Nevada takes about 2.5 minutes). `app.land_rule_state` remembers what is still to do, so a run that was cut off is taken up again by the usual look for work that is due.
+- **Own areas** come from GeoJSON, KML, KMZ or a zipped shapefile, or once from a public ArcGIS layer (`src/area-source.js`), with "Read again" by hand. The app does not ask the address by itself.
+- Lincoln and White Pine counties stand on the page as undecided, with a button that loads them.
+
 ### Closed land the app still misses (not built)
 
 - **Lincoln and White Pine counties, Nevada.** Two laws withdraw the land that BLM's Ely plan names for disposal (Public Law 108-424, section 102(g); Public Law 109-432, section 311(h)). About 70,000 acres of BLM land there have no closure in the app. Layer: `gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_LPAD/MapServer/0`, `ADMIN_ST='NV' AND LUPA_NM IN ('LCCRDA','WPCCRDA')`, 34 and 24 areas. It often answers "Layer not found" inside a normal reply. The layer shows disposal land, not a withdrawal: the owner decides.
@@ -934,7 +952,7 @@ The owner approved closing Forest Service monuments, recreation areas and the li
 - [x] Prices closer to the day: monthly is enough (owner, 26 December 2026). Do not offer daily ones again. The daily step for the Central Bank of Chile stays built and off: it starts when the owner puts a token in `.env` ([docs/setup.md](docs/setup.md)), and its first sync must then be checked against the bank's own page. The sources of Peru and the US Census in [docs/price-sources.md](docs/price-sources.md) are not built.
 - [x] Step 5 of the vision, pieces 1 to 3 (section 10, last part). Pieces 4 (rock types) and 5 (satellite trial) of [docs/step-5-geology-survey.md](docs/step-5-geology-survey.md) wait.
 - [ ] Wyoming's list of mines was not read again with the wider rules: the whole Wyoming survey was offline on 26 December 2026. Its 55 earlier records stay; the next sync tries again and should bring about 2,800, nearly half of them sand and gravel. Still offline at a second try. The owner waits for the website and does not want the 2019 copy of the Internet Archive.
-- [ ] For later, if the owner wants it ("not now", 26 December 2026): a page to see and change the withdrawal rules. Until then a rule is changed in the database.
+- [x] A page to see and change the withdrawal rules: part of the Rules page.
 - [ ] The geologist's review of how the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md). First question: the national grasslands (question 10 there).
 - [x] Rare earth placers of Idaho that are in MRDS keep counting (owner, 26 December 2026). Only the records of Idaho's own list are shown without counting.
 - [ ] Owner decisions on defaults of Phase 5: Wyoming's trace code `T` (6 records, not counted) and rare earths in phosphate rock (30 records, counted).
@@ -951,8 +969,9 @@ The owner approved closing Forest Service monuments, recreation areas and the li
 - [ ] Rivers under study that 16 U.S.C. 1280(b) may still close (section 10, "Strips along wild rivers"): no outline read, so they are open.
 - [ ] Sales, exchanges and classifications that close minerals: BLM has a public layer the app does not read (section 10, last part). The owner declined measuring it on 27 December 2026.
 - [x] Overlay acquired land as a warning, which also answers the national grasslands, and close the Las Vegas Valley (section 10, migration 054).
-- [ ] Owner decision: close the disposal land of Lincoln and White Pine counties, Nevada (section 10, "Closed land the app still misses").
-- [ ] Owner's idea, 27 December 2026: a page where special kinds of land are set open or closed. Proposed, not agreed. It would take in the "not now" page for the withdrawal rules.
+- [x] Rules page: settings for every land layer, preview, undo, own areas (section 10, migration 055).
+- [ ] Owner decision: close the disposal land of Lincoln and White Pine counties, Nevada. The Rules page loads it with one button. Closed takes away 69,831 acres of likely open ground (gold 28 sections to stake); Conditional keeps it open with a warning.
+- [ ] Geologist: check the types of withdrawal marked "Not checked yet" on the Rules page.
 - [ ] Which possible openings to look up on the Master Title Plat (section 10, "Rules checked against the law").
 - [x] Owner decisions before the Explorer was built, taken 25 December 2026: OpenStreetMap is the only background; MapLibre is an npm dependency; availability waits for Phase 3 (section 5).
 - [x] The 20 sample sections (`docs/sample-sections.csv`), the hand check of Phases 1 and 3: the owner confirmed on 25 December 2026 that the data is correct. The hand-check columns were left empty.

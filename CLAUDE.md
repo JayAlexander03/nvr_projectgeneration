@@ -27,6 +27,7 @@ agreed decision, the data audit, the current state and the next steps.
     npm start            # the app, http://localhost:3210 (runs a sync if one is due)
     npm run sync         # copy every remote source into the database, due or not (about 30 minutes)
     npm run sync -- grid # run one step; the names are in src/sync/steps.js
+    npm run sync -- rules candidates # work out settings of the Rules page again (the page does it by itself)
     npm run sync:schedule # have Windows sync when the app is closed (daily look, docs/setup.md)
     npm run companies:load # load docs/claimant-company-review.csv as provisional companies
     npm run check:districts  # known districts against the scores (docs/known-districts.csv)
@@ -41,5 +42,6 @@ agreed decision, the data audit, the current state and the next steps.
 - Node.js 22, CommonJS, no build step so far.
 - Geometry is stored in EPSG:4326; cast to geography for areas and distances.
 - Schema changes go in a new numbered file in `db/migrations`; never edit an applied one.
+- Code that writes `land.surface`, `land.designation` or `land.withdrawal` does it inside `underRules` (`src/land-rules.js`), so the settings of the Rules page are kept.
 - Map layers are defined in `src/tiles.js` (what a tile holds) and `public/explorer.js` (how it is drawn).
 - The interface says "likely open", never "confirmed open".

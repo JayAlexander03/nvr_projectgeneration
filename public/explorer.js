@@ -51,6 +51,7 @@ const AGENCIES = {
 };
 const LAND_CLASSES = { open: 'open land', private: 'possible, not recommended', excluded: 'excluded' };
 const KINDS = {
+  own_area: 'Area of your own', manager_doubt: 'Land of another manager',
   wilderness: 'Wilderness', wilderness_study_area: 'Wilderness Study Area', national_monument: 'National monument',
   conservation_area: 'National conservation area', acec: 'Area of Critical Environmental Concern',
   wild_scenic_river: 'Wild and scenic river', recreation_area: 'Recreation area', acquired_land: 'Acquired land', other: 'Other designation',
@@ -76,7 +77,7 @@ const ELEMENTS = { au: 'Au', ag: 'Ag', cu: 'Cu', la: 'La', ce: 'Ce', y: 'Y', f: 
 
 // Map colours. The interface colours are in app.css.
 const COLOR = {
-  blm: '#f2d76b', usfs: '#8fc47f', private: '#c4c4c4', excluded: '#8a7a99',
+  opened: '#d9b38c', blm: '#f2d76b', usfs: '#8fc47f', private: '#c4c4c4', excluded: '#8a7a99',
   closed: '#b0281a', wsa: '#c2600a', withdrawn: '#5b2a86', check: '#b8860b', claim: '#0b4f9e', placer: '#9a6a00', site: '#5f6368', grid: '#b0281a', ink: '#1c2018', mineral: '#00798c', deposit: '#3fb8a5', candidate: '#c2007a',
 };
 // Lode claims cover minerals in solid rock, placer claims those in loose ground; mill and tunnel sites hold no minerals.
@@ -180,8 +181,8 @@ function buildStyle() {
     { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.45, 'raster-opacity': 0.9 } },
 
     { id: 'surface-fill', type: 'fill', ...from('surface'), paint: {
-      'fill-color': ['match', ['get', 'agency_code'], 'BLM', COLOR.blm, 'USFS', COLOR.usfs, 'PVT', COLOR.private, COLOR.excluded],
-      'fill-opacity': ['match', ['get', 'agency_code'], 'PVT', 0.4, 0.5], 'fill-antialias': false } },
+      'fill-color': ['case', ['==', ['get', 'land_class'], 'excluded'], COLOR.excluded, ['match', ['get', 'agency_code'], 'BLM', COLOR.blm, 'USFS', COLOR.usfs, 'PVT', COLOR.private, COLOR.opened]],
+      'fill-opacity': ['match', ['get', 'land_class'], 'private', 0.4, 0.5], 'fill-antialias': false } },
 
     { id: 'estate-fill', type: 'fill', ...from('mineral-estate'), paint: {
       'fill-color': ['match', ['get', 'class'], 'hardrock', COLOR.mineral, ['not_hardrock', 'acquired'], '#7a5230', '#787878'], 'fill-opacity': 0.35, 'fill-antialias': false } },
@@ -588,7 +589,7 @@ const inDoubt = (w) => w.effect === 'closes_nonmetallic' && Boolean(commodity().
 const mayClosePlat = (w) => platDoubt(w.plat_effect, { isMetal: commodity().is_metal, metalsDoubt: commodity().metals_doubt });
 const basisText = (w) => (w.effect_basis === 'case' ? 'decided for this case'
   : w.effect_basis === 'segregation' ? 'by its segregation, ' + (w.mineral_segregation || '')
-  : w.effect_basis === 'type' ? 'by its type' : '');
+  : w.effect_basis === 'type' ? 'by its type' : w.effect_basis === 'rule' ? 'by your setting on the Rules page' : '');
 
 function holderCell(claim) {
   if (claim.holders.length === 0) return el('td', { className: 'note' }, 'Not known');
@@ -852,7 +853,8 @@ function drawReport(place) {
 
   // In short: the facts, without a verdict.
   const closed = place.designations.filter((d) => d.closes_land);
-  const study = place.designations.filter((d) => !d.closes_land);
+  const study = place.designations.filter((d) => !d.closes_land && d.kind === 'wilderness_study_area');
+  const opened = place.designations.filter((d) => !d.closes_land && d.kind !== 'wilderness_study_area');
   const closing = place.withdrawals.filter(closesFor);
   const claimCount = place.claims.length + place.placedClaims.length;
   const lines = [];
@@ -866,6 +868,8 @@ function drawReport(place) {
   const inside = (d) => (d.share >= 0.995 ? 'Inside ' : share(d.share) + ' inside ');
   for (const d of closed) lines.push(el('li', { className: 'bad' }, inside(d) + (d.name || 'an unnamed area') + ' (' + KINDS[d.kind].toLowerCase() + '): ' + (d.share >= 0.995 ? 'excluded.' : 'that part is excluded.')));
   for (const d of study) lines.push(el('li', {}, inside(d) + (d.name || 'an unnamed') + ' Wilderness Study Area: open, with stricter surface rules.'));
+  for (const d of opened) lines.push(el('li', {}, inside(d) + (d.name || 'an unnamed area') + ' (' + KINDS[d.kind].toLowerCase() + '): counted as open.'));
+  for (const r of place.rules) lines.push(el('li', {}, 'Your rule: ', el('a', { href: '/rules.html' }, r.label), ', set to ' + { closed: 'Closed', metals: 'Metals only', conditional: 'Conditional', open: 'Open' }[r.setting] + '.' + (r.reason ? ' ' + r.reason : '')));
   lines.push(closing.length === 0
     ? el('li', {}, 'No mapped withdrawal closes ' + scope + ' to ' + c.name.toLowerCase() + '.')
     : el('li', { className: 'bad' }, plural(closing.length, 'withdrawal closes', 'withdrawals close') + ' land here to ' + c.name.toLowerCase() + '.'));

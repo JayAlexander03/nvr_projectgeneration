@@ -10,6 +10,7 @@ const { connect, inTransaction } = require('../db');
 const { recordSync, getSetting, today, LOCK_KEY } = require('./run');
 const { coveredStates } = require('./stage');
 const { SOURCES: MINE_LISTS } = require('./mines');
+const { applyPending } = require('../land-rules');
 
 const LEVELS = {
   township: { table: 'land.township', id: 'plss_id' },
@@ -64,7 +65,9 @@ const landSql = (level) => {
   const { table, id } = LEVELS[level];
   return `
   INSERT INTO app.cell_land_stage
-  WITH box AS MATERIALIZED (
+  ${sharesSql(level, {
+    cells: `FROM ${table} s LEFT JOIN per ON per.cell_id = s.${id} WHERE s.state = $1`,
+    pairs: `box AS MATERIALIZED (
     SELECT ST_Expand(ST_Envelope(ST_Extent(geom)), 0.01) AS b FROM ${table} WHERE state = $1
   ), pieces AS MATERIALIZED (
     SELECT f.land_class::text AS kind, f.geom FROM land.surface f, box WHERE f.land_class IN ('open', 'private') AND f.geom && box.b
@@ -81,7 +84,35 @@ const landSql = (level) => {
       FROM pieces p JOIN ${table} s ON ST_Intersects(s.geom, p.geom)
      WHERE s.state = $1
     OFFSET 0
-  ), per AS (
+  )`,
+  })}`;
+};
+
+// The same for the sections given in $1, wherever they are: for a preview, where whole states would take minutes.
+const someSectionsSql = () => {
+  const piece = (kind, from, where) => `SELECT ${kind} AS kind, ${from.split(' ').at(-1)}.geom FROM ${from} WHERE ${where} AND ST_Intersects(${from.split(' ').at(-1)}.geom, s.geom)`;
+  return sharesSql('section', {
+    cells: 'FROM land.section s LEFT JOIN per ON per.cell_id = s.section_id WHERE s.section_id = ANY ($1)',
+    pairs: `pairs AS (
+    SELECT s.section_id AS cell_id, p.kind,
+           CASE WHEN ST_Covers(p.geom, s.geom) THEN s.geom ELSE ST_CollectionExtract(ST_Intersection(p.geom, s.geom, ${GRID}), 3) END AS g
+      FROM land.section s CROSS JOIN LATERAL (
+        ${piece('f.land_class::text', 'land.surface f', "f.land_class IN ('open', 'private')")}
+        UNION ALL ${piece("'designation'", 'land.designation d', 'd.closes_land')}
+        UNION ALL ${piece("CASE WHEN w.effect = 'closes_nonmetallic' THEN 'withdrawn_nonmetal' ELSE 'withdrawn' END", 'land.withdrawal w', "w.is_current AND w.effect IS DISTINCT FROM 'open'")}
+        UNION ALL ${piece("'claim'", 'claims.claim c', 'c.is_open')}
+        UNION ALL SELECT 'claim', s.geom WHERE EXISTS (
+          SELECT 1 FROM claims.claim_placement q JOIN claims.claim c USING (serial_number) WHERE c.is_open AND q.section_id = s.section_id)) p
+     WHERE s.section_id = ANY ($1)
+    OFFSET 0
+  )`,
+  });
+};
+
+function sharesSql(level, { pairs, cells }) {
+  const { id } = LEVELS[level];
+  return `
+  WITH ${pairs}, per AS (
     SELECT cell_id, sum(ST_Area(g)) FILTER (WHERE kind = 'private') AS private_area,
            ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = 'open'), 3) AS open_g,
            ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = 'designation'), 3) AS designation_g,
@@ -95,7 +126,7 @@ const landSql = (level) => {
                 -- One union first: a claim on closed ground is not taken away twice.
                 ELSE ST_CollectionExtract(ST_Difference(open_g, (
                   SELECT ST_CollectionExtract(ST_Union(x, ${GRID}), 3) FROM unnest(ARRAY[designation_g, withdrawn_g, claim_g]) AS x), ${GRID}), 3) END AS free_g
-      FROM ${table} s LEFT JOIN per ON per.cell_id = s.${id} WHERE s.state = $1
+      ${cells}
   ), shares AS (
     SELECT l.*, ST_Area(free_g) AS metal,
            ST_Area(CASE WHEN nonmetal_g IS NULL OR free_g IS NULL THEN free_g ELSE ST_Difference(free_g, nonmetal_g, ${GRID}) END) AS nonmetal
@@ -104,7 +135,7 @@ const landSql = (level) => {
   SELECT '${level}', id, ${['metal', 'nonmetal', 'ST_Area(open_g)', 'private_area', 'ST_Area(designation_g)', 'ST_Area(withdrawn_g)', 'ST_Area(nonmetal_g)', 'ST_Area(claim_g)']
     .map((area) => `least(100, greatest(0, coalesce(100 * ${area} / area, 0)))::real`).join(', ')}
     FROM shares WHERE area IS NOT NULL`;
-};
+}
 
 // Cells whose availability cannot be right: more than any one closure leaves, or less than all of them together would.
 const IMPOSSIBLE = `
@@ -151,54 +182,69 @@ async function inParallel(db, jobs, cells, { sql, progress, onProgress }) {
   if (failures.length > 0) throw failures[0];
 }
 
-async function syncAvailability(db, arcgis, { date = today(), onProgress = () => {} } = {}) {
-  return recordSync(db, 'cell_land', async (source, runId, { finish, progress }) => {
-    const jobs = await stateJobs(db);
-    const cells = jobs.reduce((sum, r) => sum + r.n, 0);
-    if (cells === 0) throw new Error('load the grid first: npm run sync -- grid');
-    await requireInputs(db, LAND_INPUTS);
-    await db.query('TRUNCATE app.cell_land_stage');
-    await inParallel(db, jobs, cells, { sql: landSql, progress, onProgress });
+const syncAvailability = (db, arcgis, options) => recordSync(db, 'cell_land', (source, runId, run) => scoreLand(db, run, options));
 
-    const warnings = await staleInputs(db, LAND_INPUTS);
-    const result = await inTransaction(db, async () => {
-      // Deleted, not truncated, so that the map can go on reading.
-      await db.query('DELETE FROM app.cell_land');
-      const stored = await db.query('INSERT INTO app.cell_land SELECT * FROM app.cell_land_stage');
-      if (stored.rowCount < cells * 0.999) {
-        throw new Error('stopped: only ' + say(stored.rowCount) + ' of ' + say(cells) + ' cells were worked out. Nothing was changed.');
-      }
-      const wrong = (await db.query(`SELECT cell_id FROM app.cell_land WHERE ${IMPOSSIBLE} ORDER BY cell_id`)).rows.map((r) => r.cell_id);
-      if (wrong.length > 0) {
-        warnings.push(say(wrong.length) + ' cells have shares that contradict each other, so their availability may be wrong: ' + wrong.slice(0, 5).join(', ') + (wrong.length > 5 ? ' and others.' : '.'));
-      }
+// Takes the place of the stored rows of the cells of `states`, or of every one.
+const dropCells = (db, table, states) => db.query(
+  `DELETE FROM ${table} c WHERE $1::text[] IS NULL
+     OR (c.grid_level = 'section' AND c.cell_id IN (SELECT section_id FROM land.section WHERE state = ANY ($1)))
+     OR (c.grid_level = 'township' AND c.cell_id IN (SELECT plss_id FROM land.township WHERE state = ANY ($1)))`,
+  [states]
+);
+
+// Works out the availability of the cells of `states`, or of every one.
+async function scoreLand(db, { finish, progress }, { date = today(), onProgress = () => {}, states = null } = {}) {
+  await applyPending(db);
+  const jobs = await stateJobs(db, states);
+  const cells = jobs.reduce((sum, r) => sum + r.n, 0);
+  if (cells === 0) throw new Error('load the grid first: npm run sync -- grid');
+  await requireInputs(db, LAND_INPUTS);
+  await db.query('TRUNCATE app.cell_land_stage');
+  await inParallel(db, jobs, cells, { sql: landSql, progress, onProgress });
+
+  const warnings = await staleInputs(db, LAND_INPUTS);
+  const result = await inTransaction(db, async () => {
+    // Deleted, not truncated, so that the map can go on reading.
+    await dropCells(db, 'app.cell_land', states);
+    const stored = await db.query('INSERT INTO app.cell_land SELECT * FROM app.cell_land_stage');
+    if (stored.rowCount < cells * 0.999) {
+      throw new Error('stopped: only ' + say(stored.rowCount) + ' of ' + say(cells) + ' cells were worked out. Nothing was changed.');
+    }
+    const wrong = (await db.query(`SELECT cell_id FROM app.cell_land WHERE ${IMPOSSIBLE} ORDER BY cell_id`)).rows.map((r) => r.cell_id);
+    if (wrong.length > 0) {
+      warnings.push(say(wrong.length) + ' cells have shares that contradict each other, so their availability may be wrong: ' + wrong.slice(0, 5).join(', ') + (wrong.length > 5 ? ' and others.' : '.'));
+    }
+    await db.query(
+      `INSERT INTO app.township_score_history (scored_on, plss_id, avail_metal, avail_nonmetal)
+       SELECT $1, cell_id, avail_metal, avail_nonmetal FROM app.cell_land_stage WHERE grid_level = 'township'
+       ON CONFLICT (scored_on, plss_id) DO UPDATE SET avail_metal = EXCLUDED.avail_metal, avail_nonmetal = EXCLUDED.avail_nonmetal`,
+      [date]
+    );
+    const t = (
       await db.query(
-        `INSERT INTO app.township_score_history (scored_on, plss_id, avail_metal, avail_nonmetal)
-         SELECT $1, cell_id, avail_metal, avail_nonmetal FROM app.cell_land WHERE grid_level = 'township'
-         ON CONFLICT (scored_on, plss_id) DO UPDATE SET avail_metal = EXCLUDED.avail_metal, avail_nonmetal = EXCLUDED.avail_nonmetal`,
-        [date]
-      );
-      const t = (
-        await db.query(
-          `SELECT count(*)::int AS n, count(*) FILTER (WHERE avail_metal >= 50)::int AS half, count(*) FILTER (WHERE avail_metal < 0.05)::int AS none
-             FROM app.cell_land WHERE grid_level = 'section'`
-        )
-      ).rows[0];
-      const merged = {
-        read: cells,
-        message: 'Of ' + say(t.n) + ' sections, ' + say(t.half) + ' are likely open to metals over half their area or more, and ' + say(t.none) + ' not at all.',
-        warnings,
-      };
-      await db.query('ANALYZE app.cell_land');
-      await rebuildGround(db);
-      await finish(merged);
-      return merged;
-    });
-    await db.query('TRUNCATE app.cell_land_stage').catch(() => {});
-    await db.query('VACUUM (ANALYZE) app.cell_land').catch(() => {});
-    return result;
+        `SELECT count(*)::int AS n, count(*) FILTER (WHERE avail_metal >= 50)::int AS half, count(*) FILTER (WHERE avail_metal < 0.05)::int AS none
+           FROM app.cell_land WHERE grid_level = 'section'`
+      )
+    ).rows[0];
+    const merged = {
+      read: cells,
+      message: 'Of ' + say(t.n) + ' sections, ' + say(t.half) + ' are likely open to metals over half their area or more, and ' + say(t.none) + ' not at all.',
+      warnings,
+    };
+    await db.query('ANALYZE app.cell_land');
+    await rebuildGround(db);
+    await scoredAgain(db, 'land_states', states);
+    await finish(merged);
+    return merged;
   });
+  await db.query('TRUNCATE app.cell_land_stage').catch(() => {});
+  await db.query('VACUUM (ANALYZE) app.cell_land').catch(() => {});
+  return result;
 }
+
+// The settings of the Rules page name the states to score again; these are done.
+const scoredAgain = (db, column, states) => db.query(
+  `UPDATE app.land_rule_state SET ${column} = ARRAY(SELECT s FROM unnest(${column}) AS s WHERE $1::text[] IS NOT NULL AND s <> ALL ($1))`, [states]);
 
 // ----------------------------------------------------------- prospectivity
 
@@ -350,4 +396,4 @@ async function rescoreStaking(db) {
   });
 }
 
-module.exports = { rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildDepositPart, rebuildStakingPart, markChanged, near, scale, staleInputs, missingInputs, requireInputs, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS };
+module.exports = { scoreLand, someSectionsSql, dropCells, scoredAgain, rescoreStaking, syncAvailability, syncProspectivity, rebuildMrdsPart, rebuildDepositPart, rebuildStakingPart, markChanged, near, scale, staleInputs, missingInputs, requireInputs, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS };

@@ -8,6 +8,7 @@ const { createDownloader } = require('../download');
 const { parseCsv } = require('../companies/review-file');
 const { readSheet } = require('../xlsx');
 const { unzip } = require('../unzip');
+const { readRings } = require('../shapefile');
 const { recordSync } = require('./run');
 
 // Arizona with a margin: a place outside it is a slip of the pen.
@@ -56,31 +57,10 @@ function readTable(bytes) {
   return Array.from({ length: count }, (_, i) => Object.fromEntries(fields.map((f) => [f.name, text(bytes.toString('utf8', start + i * width + f.offset, start + i * width + f.offset + f.length))])));
 }
 
-// The rings of each polygon of a shapefile, in the order of its table.
-function readRings(bytes) {
-  if (bytes.length < 100 || bytes.readInt32BE(0) !== 9994 || bytes.readInt32LE(32) !== 5) throw broken('the districts are not a shapefile of areas');
-  const shapes = [];
-  for (let at = 100; at + 8 <= bytes.length;) {
-    const start = at + 8;
-    const end = start + bytes.readInt32BE(at + 4) * 2;
-    if (end <= start || end > bytes.length) throw broken('the shapefile of districts is damaged');
-    if (bytes.readInt32LE(start) === 0) shapes.push([]);
-    else {
-      const [parts, points] = [bytes.readInt32LE(start + 36), bytes.readInt32LE(start + 40)];
-      const first = start + 44 + parts * 4;
-      if (first + points * 16 > end) throw broken('the shapefile of districts is damaged');
-      const starts = [...Array.from({ length: parts }, (_, i) => bytes.readInt32LE(start + 44 + i * 4)), points];
-      shapes.push(starts.slice(0, -1).map((from, i) => Array.from({ length: starts[i + 1] - from }, (_, j) => [bytes.readDoubleLE(first + (from + j) * 16), bytes.readDoubleLE(first + (from + j) * 16 + 8)])));
-    }
-    at = end;
-  }
-  return shapes;
-}
-
 function readDistricts(bytes) {
   const part = (end) => unzip(bytes, new RegExp('\\.' + end + '$', 'i'), (why) => broken('of the districts, ' + why));
   if (!/GCS_WGS_1984/.test(part('prj').toString('latin1'))) throw broken('the districts are not in plain degrees any more');
-  const [table, shapes] = [readTable(part('dbf')), readRings(part('shp'))];
+  const [table, shapes] = [readTable(part('dbf')), readRings(part('shp'), (why) => broken('of the districts, ' + why))];
   if (table.length !== shapes.length) throw broken('the districts have ' + shapes.length + ' outlines and ' + table.length + ' lines of text');
   if (!table[0] || !['NAME', 'DESCRIPTIO', 'CCONF', 'Dep. Model'].every((name) => name in table[0])) throw broken('the table of districts has other columns');
   return table.map((t, i) => ({

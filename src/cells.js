@@ -251,7 +251,7 @@ const FACTS = `
       FROM land.quarter_quarter q LEFT JOIN land.township t USING (plss_id) WHERE q.qq_id = ANY ($1)
   ), pieces AS (
     SELECT c.qq_id, f.land_class::text AS kind, f.geom, NULL::text AS serial FROM cell c JOIN land.surface f ON f.land_class IN ('open', 'private') AND ST_Intersects(f.geom, c.geom)
-    UNION ALL SELECT c.qq_id, CASE WHEN d.closes_land THEN 'designation' WHEN d.plat_note IS NOT NULL THEN 'plat' ELSE 'study' END, d.geom, NULL FROM cell c JOIN land.designation d ON ST_Intersects(d.geom, c.geom)
+    UNION ALL SELECT c.qq_id, CASE WHEN d.closes_land THEN 'designation' WHEN d.plat_note IS NOT NULL THEN 'plat' ELSE 'study' END, d.geom, NULL FROM cell c JOIN land.designation d ON (d.closes_land OR d.plat_note IS NOT NULL OR d.kind = 'wilderness_study_area') AND ST_Intersects(d.geom, c.geom)
     UNION ALL SELECT c.qq_id, CASE WHEN w.effect = 'closes_nonmetallic' THEN 'nonmetal' ELSE 'withdrawn' END, w.geom, NULL
                 FROM cell c JOIN land.withdrawal w ON w.is_current AND w.effect IS DISTINCT FROM 'open' AND ST_Intersects(w.geom, c.geom)
     UNION ALL SELECT c.qq_id, CASE WHEN w.plat_effect = 'closes' THEN 'plat' ELSE 'plat_nonmetal' END, w.geom, NULL

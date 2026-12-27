@@ -17,6 +17,7 @@ const { createCells } = require('./cells');
 const { createGroundCells } = require('./ground-cells');
 const { createCandidates } = require('./candidates');
 const { exportCandidate } = require('./export');
+const { createRules } = require('./rules-page');
 const { readAlerts, setDismissed, dismissMany, openCount } = require('./alerts');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
@@ -24,9 +25,11 @@ const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 const MAPLIBRE = path.dirname(require.resolve('maplibre-gl/package.json'));
 
 // `tileDb` is the pool the map tiles are built on, kept apart from `db` so a
-// map full of tiles cannot hold up the pages. `arcgis` is asked for one thing only,
+// map full of tiles cannot hold up the pages. `mapArcgis` reads a map address the owner adds on the Rules page, once.
+// `arcgis` is asked for one thing only,
 // the 40-acre cells of a township the geologist outlines in, or zooms in to on Ground to stake, for the first time.
-function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retries: 1, timeoutMs: 25000 }) }) {
+function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retries: 1, timeoutMs: 25000 }),
+  mapArcgis = createArcgisClient({ retries: 6, retryDelayMs: 300, timeoutMs: 25000, retryNotFound: true, followRedirects: false }) }) {
   const app = express();
   const tiles = createTiles(tileDb);
   const companies = createCompanies(db);
@@ -34,6 +37,7 @@ function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retrie
   const cells = createCells(db, arcgis);
   const candidates = createCandidates(db);
   const groundCells = createGroundCells(db, cells);
+  const rules = createRules(db, { sync, arcgis: mapArcgis });
   app.disable('x-powered-by');
 
   // The app has no login, so it answers only to this PC's own address, and
@@ -240,6 +244,47 @@ function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retrie
   app.get('/api/candidates/:id/export.:format', async (req, res) => {
     const file = await exportCandidate(db, whole(req.params.id), req.params.format);
     res.set('cache-control', 'no-store').attachment(file.name).type(file.type).send(file.data);
+  });
+
+  // ---------------------------------------------------------------- Rules
+
+  app.get('/api/rules', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await rules.list());
+  });
+
+  app.get('/api/rules/find', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await rules.find(req.query.q));
+  });
+
+  const settings = express.json({ limit: '200kb' });
+  app.post('/api/rules/preview', settings, async (req, res) => {
+    res.json(await rules.preview(req.body));
+  });
+
+  // Saves the settings; the land and the scores follow in a sync of their own.
+  app.post('/api/rules', settings, async (req, res) => {
+    res.status(202).json(await rules.save(req.body));
+  });
+
+  app.post('/api/rules/undo/:id', async (req, res) => {
+    res.status(202).json(await rules.undo(whole(req.params.id)));
+  });
+
+  // An own area from a file, sent as it is with its name in the address; or from a map address, read this once.
+  app.post('/api/rules/areas/file', express.raw({ type: () => true, limit: '40mb' }), async (req, res) => {
+    res.status(201).json(await rules.addFile(req.query, req.body));
+  });
+
+  app.post('/api/rules/areas/address', body, async (req, res) => {
+    res.status(201).json(await rules.addAddress(req.body));
+  });
+
+  app.post('/api/rules/areas/:id/read', async (req, res) => {
+    res.json(await rules.readAgain(whole(req.params.id)));
+  });
+
+  app.delete('/api/rules/areas/:id', async (req, res) => {
+    res.status(202).json(await rules.removeArea(whole(req.params.id)));
   });
 
   // --------------------------------------------------------------- Alerts

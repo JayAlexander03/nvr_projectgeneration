@@ -46,6 +46,7 @@ const AGENCIES = {
 };
 const LAND = { open: 'Open land', private: 'Possible, not recommended', excluded: 'Excluded' };
 const KINDS = {
+  own_area: 'Area of your own', manager_doubt: 'Land of another manager',
   wilderness: 'Wilderness', wilderness_study_area: 'Wilderness Study Area', national_monument: 'National monument',
   conservation_area: 'National conservation area', acec: 'Area of Critical Environmental Concern',
   wild_scenic_river: 'Wild and scenic river', recreation_area: 'Recreation area', acquired_land: 'Acquired land', other: 'Other designation',
@@ -238,7 +239,7 @@ function drawFacts(c) {
   body.push(el('h3', {}, 'Land status'), c.surface.length === 0 ? note('No surface manager is on record.')
     : table(['Surface manager', 'Counts as', { text: 'Share', n: true }], c.surface.map((s) => row(AGENCIES[s.agency] || s.agency, LAND[s.class], num(percent(s.share))))));
   body.push(c.designations.length === 0 ? note('No designation covers it.')
-    : table(['Designation', 'Effect', { text: 'Share', n: true }], c.designations.map((d) => row((d.name || '(no name)') + ' (' + KINDS[d.kind] + ')', d.closes ? 'Closed' : 'Open, with stricter surface rules', num(percent(d.share))))));
+    : table(['Designation', 'Effect', { text: 'Share', n: true }], c.designations.map((d) => row((d.name || '(no name)') + ' (' + KINDS[d.kind] + ')', d.closes ? 'Closed' : d.kind === 'wilderness_study_area' ? 'Open, with stricter surface rules' : d.plat_note ? 'Open: check the Master Title Plat' : 'Open', num(percent(d.share))))));
   const unmapped = c.land.mineralsUnmapped;
   body.push(unmapped > 0.999 ? note('Mineral ownership is not mapped here: BLM publishes no usable map for this state.')
     : c.land.split >= 0.001 || c.land.unshown >= 0.001 || unmapped > 0 ? table(['Mineral ownership', 'What it means', { text: 'Share', n: true }], [

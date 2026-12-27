@@ -76,6 +76,18 @@ A 0 to 100 score for a grid cell and commodity: mineral records matching the com
 **Availability**
 The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for fluorite, and other minerals the government may not call metals, it carries a warning. Rare earths are metals (owner, 26 December 2026).
 
+**Rule**
+A setting of the owner over a land layer, made on the Rules page: Closed, Metals only, Conditional or Open. A layer without one counts as the app reads its source and the law.
+
+**National, State and Special case**
+How far a rule reaches: every state, one state, or one named area or withdrawal. A State case replaces a National one, a Special case replaces both.
+
+**Conditional**
+Counted as open, with a warning to check something before staking, usually the Master Title Plat.
+
+**Own area**
+An outline the owner added on the Rules page. It decides the ground inside it, except what a law closes for good.
+
 **Commodity**
 A mineral the company follows: it is on the Explorer and scored. Added and removed on the Commodities page, from the minerals named in the mineral records. Each is staked with a claim, leased, sold, or depends on the kind; only what can be staked has ground to stake.
 

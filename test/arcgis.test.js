@@ -176,3 +176,11 @@ test('a record too large to send is read simplified, and only that one', async (
   assert.equal(requests.filter((q) => q.maxAllowableOffset).length, 1);
   await assert.rejects(readAll(client(flaky, { retries: 1 }), { pageSize: 2 }), /500/);
 });
+
+test('a passing "not found" is tried again only when asked for', async () => {
+  let n = 0;
+  const flaky = async () => { n += 1; return new Response(JSON.stringify(n < 3 ? { error: { code: 404, message: 'Layer not found' } } : { count: 7 })); };
+  await assert.rejects(client(flaky).count(LAYER), /Layer not found/);
+  n = 0;
+  assert.equal(await client(flaky, { retryNotFound: true }).count(LAYER), 7);
+});

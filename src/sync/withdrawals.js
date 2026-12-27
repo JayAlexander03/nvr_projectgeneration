@@ -1,7 +1,7 @@
 // Copies BLM's withdrawal cases and works out which of them close land.
 'use strict';
 
-const { inTransaction } = require('../db');
+const { underRules } = require('../land-rules');
 const { recordSync, today } = require('./run');
 const { stageLayer, stopIfShrunk, coveredStates, sqlList } = require('./stage');
 
@@ -28,7 +28,7 @@ function syncWithdrawals(db, arcgis, { date = today(), onProgress = () => {} } =
     ).rows[0].n;
     if (odd > 0) throw new Error('stopped: ' + odd + ' records repeat a case number or have none. Nothing was changed.');
 
-    const result = await inTransaction(db, async () => {
+    const result = await underRules(db, async () => {
       const known = (await db.query('SELECT count(*)::int AS n FROM land.withdrawal WHERE agency = $1', [AGENCY])).rows[0].n;
       const saved = await db.query(
         `INSERT INTO land.withdrawal AS w (agency, case_number, case_name, product_code, disposition,

@@ -17,7 +17,7 @@ const AGAIN_HOURS = { often: 6, weekly: 20, cutOff: 1 };
 // The names of the steps to run now, in run order; none when nothing is due.
 async function stepsDue(db, { now = new Date(), settingsAt = tokenFileAt() } = {}) {
   const { rows } = await db.query(
-    `SELECT DISTINCT ON (source_code) source_code, started_at AS at, status = 'running' OR coalesce(status = 'failed' AND message = 'interrupted', false) AS cut
+    `SELECT DISTINCT ON (source_code) source_code, started_at AS at, status = 'running' OR coalesce(status = 'failed' AND message = 'interrupted', false) AS cut, status IN ('ok', 'warning') AS good
        FROM meta.sync_run ORDER BY source_code, id DESC`
   );
   const last = new Map(rows.map((r) => [r.source_code, r]));
@@ -30,7 +30,8 @@ async function stepsDue(db, { now = new Date(), settingsAt = tokenFileAt() } = {
   };
   const dueAt = async (time) => (await schedule(db, time)).filter((s) => s.isDueItself && isFree(s)).map((s) => s.name);
   const chosen = new Set(await dueAt(now));
-  if ([...chosen].some((name) => !STEPS[name].days)) {
+  for (const [name, step] of Object.entries(STEPS)) if (step.isWaiting && (last.get(step.source)?.good || isFree({ name, source: step.source, reloadedAt: null })) && (await step.isWaiting(db))) chosen.add(name);
+  if ([...chosen].some((name) => !STEPS[name].days && !STEPS[name].isWaiting)) {
     for (const name of await dueAt(new Date(now.getTime() + TOGETHER_HOURS * HOUR_MS))) if (!STEPS[name].days) chosen.add(name);
   }
   // STEPS is in run order, so one pass also takes the steps worked out from the chosen ones, however lately they ran.

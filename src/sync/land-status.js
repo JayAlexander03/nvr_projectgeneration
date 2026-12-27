@@ -1,7 +1,7 @@
 // Surface management and the designations that override it.
 'use strict';
 
-const { inTransaction } = require('../db');
+const { underRules } = require('../land-rules');
 const { recordSync } = require('./run');
 const { stripFrom } = require('./shape');
 const { stageLayer, stopIfShrunk, stopIfShapesLost, coveredStates, sqlList } = require('./stage');
@@ -31,7 +31,7 @@ function syncSurface(db, arcgis, { onProgress = () => {} } = {}) {
     const found = new Set((await db.query("SELECT DISTINCT props->>'ADMIN_ST' AS s FROM stage_surface")).rows.map((r) => r.s));
     const absent = offices.filter((s) => !found.has(s));
     if (absent.length > 0) throw new Error('stopped: the source has nothing for ' + absent.join(', ') + '. Nothing was changed.');
-    const result = await inTransaction(db, async () => {
+    const result = await underRules(db, async () => {
       // Deleted, not truncated: the map goes on reading the old rows until the
       // new ones are saved. Truncating would make it wait for the whole load.
       await db.query('DELETE FROM land.surface');
@@ -115,7 +115,7 @@ function syncDesignation(code) {
       const { acres } = (await db.query('SELECT coalesce(sum(ST_Area(geom::geography)) / 4046.8564224, 0) AS acres FROM stage_designation')).rows[0];
       if (acres < d.acres[0] || acres > d.acres[1]) throw new Error('stopped: the area measures ' + Math.round(acres).toLocaleString('en-US') + ' acres, not what its law describes. Nothing was changed.');
     }
-    const result = await inTransaction(db, async () => {
+    const result = await underRules(db, async () => {
       const dropped = (
         await db.query(
           `SELECT DISTINCT coalesce(name, '(no name)') AS name FROM land.designation d
@@ -178,7 +178,7 @@ function syncAreasByLaw(db, arcgis, { onProgress = () => {} } = {}) {
       onRead: async (n) => { done += n; await progress(done, expected); onProgress(done, expected); },
     });
     await stopIfShapesLost(db, code, noShape);
-    const result = await inTransaction(db, async () => {
+    const result = await underRules(db, async () => {
       const names = async (sql) => (await db.query(sql)).rows.map((r) => r.name);
       const absent = await names("SELECT title AS name FROM land.area_law l WHERE effect <> 'open' AND NOT EXISTS (SELECT 1 FROM stage_area s WHERE s.geom IS NOT NULL AND s.props->>'Unit_Nm' = l.name) ORDER BY 1");
       const unread = await names("SELECT DISTINCT props->>'Unit_Nm' AS name FROM stage_area s WHERE NOT EXISTS (SELECT 1 FROM land.area_law l WHERE l.name = s.props->>'Unit_Nm') ORDER BY 1");
@@ -237,7 +237,7 @@ function syncRivers(code) {
       onRead: async (n) => { done += n; await progress(done, expected); onProgress(done, expected); },
     });
     await stopIfShapesLost(db, code, noShape);
-    const result = await inTransaction(db, async () => {
+    const result = await underRules(db, async () => {
       const names = async (sql, values) => (await db.query(sql, values)).rows.map((r) => r.name);
       const riverClass = `lower(regexp_replace(props->>'${d.class}', '^Designated - ', ''))`;
       const unread = await names(`SELECT DISTINCT coalesce(props->>'${d.name}', '(no name)') AS name FROM stage_river

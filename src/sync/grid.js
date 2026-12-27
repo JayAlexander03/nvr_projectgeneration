@@ -1,7 +1,7 @@
 // Loads BLM's townships and sections for the covered states.
 'use strict';
 
-const { inTransaction } = require('../db');
+const { underRules } = require('../land-rules');
 const { recordSync } = require('./run');
 const { stageLayer, stopIfShrunk, stopIfShapesLost, coveredStates, sqlList } = require('./stage');
 
@@ -42,7 +42,7 @@ function syncGrid(db, arcgis, { onProgress = () => {} } = {}) {
     const read = t.read + s.read;
     const noShape = t.noShape + s.noShape;
     await stopIfShapesLost(db, SOURCE, noShape);
-    const result = await inTransaction(db, async () => {
+    const result = await underRules(db, async () => {
       // Deleted, not truncated, so the map can go on reading the old grid.
       await db.query('DELETE FROM land.section');
       await db.query('DELETE FROM land.township');

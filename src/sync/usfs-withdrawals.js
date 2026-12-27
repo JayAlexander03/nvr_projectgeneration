@@ -6,7 +6,7 @@
 // the kind. What is not recognised counts as closing.
 'use strict';
 
-const { inTransaction } = require('../db');
+const { underRules } = require('../land-rules');
 const { recordSync, today } = require('./run');
 const { shapeFrom } = require('./shape');
 const { stopIfShrunk, coveredStates, sqlList } = require('./stage');
@@ -247,6 +247,8 @@ async function followNewIds(db) {
        UPDATE land.withdrawal w SET case_number = p.new FROM pair p WHERE w.agency = $1 AND w.case_number = p.old
      ), decided AS (
        UPDATE land.withdrawal_case_rule c SET case_number = p.new FROM pair p WHERE c.agency = $1 AND c.case_number = p.old
+     ), settled AS ( -- and so does a setting on the Rules page
+       UPDATE app.land_rule r SET item = p.new FROM pair p WHERE r.layer = 'withdrawal' AND starts_with(r.category, $1 || ':') AND r.item = p.old
      )
      SELECT count(*)::int AS n FROM pair`,
     [AGENCY]
@@ -342,7 +344,7 @@ function syncUsfsWithdrawals(db, hub, { date = today(), onProgress = () => {} } 
       onProgress(done, records.length);
     });
 
-    const result = await inTransaction(db, async () => {
+    const result = await underRules(db, async () => {
       const saved = await save(db, copy.copied);
       const noShape = (await db.query('SELECT count(*)::int AS n FROM stage_usfs WHERE geom IS NULL')).rows[0].n;
       const merged = {

@@ -26,7 +26,10 @@ function createArcgisClient({
   retries = 4,
   retryDelayMs = 1000,
   timeoutMs = 60000,
+  followRedirects = true,
+  retryNotFound = false, // some of BLM's services answer "Layer not found" at random
 } = {}) {
+  const isPassing = (code) => RETRY_CODES.has(code) || (retryNotFound && code === 404);
   async function requestOnce(url, params) {
     let response;
     let text;
@@ -34,6 +37,7 @@ function createArcgisClient({
       response = await fetchFn(url, {
         method: 'POST',
         body: new URLSearchParams({ f: 'json', ...params }),
+        redirect: followRedirects ? 'follow' : 'error',
         signal: AbortSignal.timeout(timeoutMs),
       });
       text = await response.text();
@@ -45,7 +49,7 @@ function createArcgisClient({
       const seconds = Number(response.headers.get('retry-after'));
       throw new ArcgisError(url + ': HTTP ' + response.status, {
         code: response.status,
-        retryable: RETRY_CODES.has(response.status),
+        retryable: isPassing(response.status),
         retryAfterMs: seconds > 0 ? Math.min(seconds * 1000, 60000) : undefined,
       });
     }
@@ -61,7 +65,7 @@ function createArcgisClient({
       const { code, message, details } = body.error;
       throw new ArcgisError(
         url + ': ' + [code, message, ...(details || [])].filter(Boolean).join(' '),
-        { code, retryable: RETRY_CODES.has(code) }
+        { code, retryable: isPassing(code) }
       );
     }
     return body;

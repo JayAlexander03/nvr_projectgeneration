@@ -7,7 +7,8 @@
 const { inTransaction } = require('../db');
 const { recordSync } = require('./run');
 const { SOURCES } = require('./mineral-estate');
-const { requireInputs, staleInputs, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS } = require('./scores');
+const { applyPending } = require('../land-rules');
+const { requireInputs, staleInputs, dropCells, scoredAgain, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS } = require('./scores');
 
 const say = (n) => Math.round(Number(n)).toLocaleString('en-US');
 
@@ -64,48 +65,53 @@ const mineralSql = (level) => {
     FROM freed WHERE area IS NOT NULL`;
 };
 
-async function syncCellMinerals(db, arcgis, { onProgress = () => {} } = {}) {
-  return recordSync(db, 'cell_minerals', async (source, runId, { finish, progress }) => {
-    const states = await mappedStates(db);
-    if (states.length === 0) throw new Error('load the mineral ownership first: npm run sync -- ' + Object.keys(SOURCES).map((c) => c.replaceAll('_', '-')).join(' '));
-    const jobs = await stateJobs(db, states);
-    const cells = jobs.reduce((sum, r) => sum + r.n, 0);
-    if (cells === 0) throw new Error('load the grid first: npm run sync -- grid');
-    await requireInputs(db, LAND_INPUTS);
-    await db.query('TRUNCATE app.cell_minerals_stage');
-    await inParallel(db, jobs, cells, { sql: mineralSql, progress, onProgress });
+const syncCellMinerals = (db, arcgis, options) => recordSync(db, 'cell_minerals', (source, runId, run) => scoreMinerals(db, run, options));
 
-    const warnings = await staleInputs(db, [...LAND_INPUTS, ...Object.keys(SOURCES)]);
-    const missing = Object.values(SOURCES).flatMap((s) => s.states).filter((s) => !states.includes(s));
-    if (missing.length > 0) warnings.push('Mineral ownership of ' + missing.join(', ') + ' is not loaded, so it reads as not mapped.');
-    const result = await inTransaction(db, async () => {
-      // Deleted, not truncated, so that the map can go on reading.
-      await db.query('DELETE FROM app.cell_minerals');
-      const stored = await db.query('INSERT INTO app.cell_minerals SELECT * FROM app.cell_minerals_stage');
-      if (stored.rowCount < cells * 0.999) {
-        throw new Error('stopped: only ' + say(stored.rowCount) + ' of ' + say(cells) + ' cells were worked out. Nothing was changed.');
-      }
-      const t = (
-        await db.query(
-          `SELECT sum(split_share * a) AS split, sum(split_metal * a) AS free, sum(unshown_share * a) AS unshown
-             FROM app.cell_minerals m JOIN (SELECT section_id, ST_Area(geom::geography) / 4046.8564224 / 100 AS a FROM land.section) s ON s.section_id = m.cell_id
-            WHERE m.grid_level = 'section'`
-        )
-      ).rows[0];
-      const merged = {
-        read: cells,
-        message: 'In ' + states.join(', ') + ': ' + say(t.split ?? 0) + ' acres of private land lie over federal minerals, ' + say(t.free ?? 0) +
-          ' of them under no closure or open claim for metals. On ' + say(t.unshown ?? 0) + ' acres of BLM and Forest Service land no claimable federal minerals are shown.',
-        warnings,
-      };
-      await db.query('ANALYZE app.cell_minerals');
-      await finish(merged);
-      return merged;
-    });
-    await db.query('TRUNCATE app.cell_minerals_stage').catch(() => {});
-    await db.query('VACUUM (ANALYZE) app.cell_minerals').catch(() => {});
-    return result;
+// Works out the cells of the mapped states, or of those among `only`.
+async function scoreMinerals(db, { finish, progress }, { onProgress = () => {}, only = null } = {}) {
+  await applyPending(db);
+  const states = await mappedStates(db);
+  if (states.length === 0) throw new Error('load the mineral ownership first: npm run sync -- ' + Object.keys(SOURCES).map((c) => c.replaceAll('_', '-')).join(' '));
+  const chosen = only === null ? states : states.filter((s) => only.includes(s));
+  const jobs = await stateJobs(db, chosen);
+  if (only !== null && jobs.length === 0) return void (await scoredAgain(db, 'mineral_states', only));
+  const cells = jobs.reduce((sum, r) => sum + r.n, 0);
+  if (cells === 0) throw new Error('load the grid first: npm run sync -- grid');
+  await requireInputs(db, LAND_INPUTS);
+  await db.query('TRUNCATE app.cell_minerals_stage');
+  await inParallel(db, jobs, cells, { sql: mineralSql, progress, onProgress });
+
+  const warnings = await staleInputs(db, [...LAND_INPUTS, ...Object.keys(SOURCES)]);
+  const missing = Object.values(SOURCES).flatMap((s) => s.states).filter((s) => !states.includes(s));
+  if (missing.length > 0) warnings.push('Mineral ownership of ' + missing.join(', ') + ' is not loaded, so it reads as not mapped.');
+  const result = await inTransaction(db, async () => {
+    // Deleted, not truncated, so that the map can go on reading.
+    await dropCells(db, 'app.cell_minerals', only === null ? null : chosen);
+    const stored = await db.query('INSERT INTO app.cell_minerals SELECT * FROM app.cell_minerals_stage');
+    if (stored.rowCount < cells * 0.999) {
+      throw new Error('stopped: only ' + say(stored.rowCount) + ' of ' + say(cells) + ' cells were worked out. Nothing was changed.');
+    }
+    const t = (
+      await db.query(
+        `SELECT sum(split_share * a) AS split, sum(split_metal * a) AS free, sum(unshown_share * a) AS unshown
+           FROM app.cell_minerals m JOIN (SELECT section_id, ST_Area(geom::geography) / 4046.8564224 / 100 AS a FROM land.section) s ON s.section_id = m.cell_id
+          WHERE m.grid_level = 'section'`
+      )
+    ).rows[0];
+    const merged = {
+      read: cells,
+      message: 'In ' + states.join(', ') + ': ' + say(t.split ?? 0) + ' acres of private land lie over federal minerals, ' + say(t.free ?? 0) +
+        ' of them under no closure or open claim for metals. On ' + say(t.unshown ?? 0) + ' acres of BLM and Forest Service land no claimable federal minerals are shown.',
+      warnings,
+    };
+    await db.query('ANALYZE app.cell_minerals');
+    await scoredAgain(db, 'mineral_states', only);
+    await finish(merged);
+    return merged;
   });
+  await db.query('TRUNCATE app.cell_minerals_stage').catch(() => {});
+  await db.query('VACUUM (ANALYZE) app.cell_minerals').catch(() => {});
+  return result;
 }
 
-module.exports = { syncCellMinerals, mappedStates };
+module.exports = { syncCellMinerals, scoreMinerals, mappedStates };
