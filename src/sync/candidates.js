@@ -1,5 +1,5 @@
-// Checks the saved candidates again after a sync: a cell that an open claim now
-// covers, or that has closed, is marked, and an alert is raised for the
+// Checks the saved candidates again after a sync: a cell that an active claim now
+// covers, that has a new claim in its quarter section, or that has closed, is marked, and an alert is raised for the
 // candidate. The outline is never changed here.
 'use strict';
 
@@ -13,7 +13,7 @@ function syncCandidates(db) {
   return recordSync(db, 'candidate_check', async (source, runId, { finish }) => {
     // Here, since those files need the steps this file is one of.
     const { readFacts, PICKABLE } = require('../cells');
-    const { EDIT_LOCK, CLAIMS_ON, HOLDER, HOLDER_NAME, refreshLand, stateOf } = require('../candidates');
+    const { EDIT_LOCK, CLAIMS_ON, CELL_CLAIMS, HOLDER, HOLDER_NAME, refreshLand, stateOf } = require('../candidates');
     const min = Number(await getSetting(db, 'cell_min_overlap_acres'));
     const masked = await getSetting(db, 'masked_claimant_label');
     return inTransaction(db, async () => {
@@ -36,10 +36,15 @@ function syncCandidates(db) {
           )
         ).rows;
         const facts = await readFacts(db, cells.map((c) => c.id));
+        const joined = new Set((await db.query(
+          `SELECT DISTINCT n.qq_id AS id FROM (${CELL_CLAIMS('x.candidate_id = $1', '$2')}) n JOIN app.candidate_cell k ON k.candidate_id = $1 AND k.qq_id = n.qq_id WHERE n.serial_number <> ALL (k.claims_known)`,
+          [d.id, min]
+        )).rows.map((r) => r.id));
         for (const c of cells) {
           c.facts = facts.get(c.id);
           const state = stateOf(c.facts, d);
-          c.now = PICKABLE.has(state) ? null : state;
+          // Where it was saved beside claims, any other one is news.
+          c.now = !PICKABLE.has(state) ? state : state === 'part_claimed' && joined.has(c.id) ? 'part_claimed' : null;
         }
         checked += cells.length;
         await refreshLand(db, d.id, cells, d);
@@ -52,13 +57,13 @@ function syncCandidates(db) {
           );
         }
         if (cells.some((c) => c.now)) inConflict += 1;
-        const fresh = changed.filter((c) => c.now !== null);
+        const fresh = changed.filter((c) => c.now !== null && !(c.conflict === 'claimed' && c.now === 'part_claimed'));
         // A rejected candidate is marked, but is no longer news.
         if (fresh.length === 0 || d.status === 'Rejected') continue;
         await db.query(
           `INSERT INTO app.alert (kind, sync_run_id, candidate_id, n, detail, geo_state)
            SELECT 'candidate_conflict', $2, d.id, $3, jsonb_build_object('name', d.name, 'status', d.status, 'commodity', $4::text, 'cells', $5::int,
-                    'claimed', $6::int, 'closed', $7::int, 'claims', $8::jsonb,
+                    'claimed', $6::int, 'closed', $7::int, 'claims', $8::jsonb, 'partClaimed', $9::int,
                     'lon', round(ST_X(ST_PointOnSurface(d.geom))::numeric, 4), 'lat', round(ST_Y(ST_PointOnSurface(d.geom))::numeric, 4)),
                   (SELECT left(min(q.plss_id), 2) FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE x.candidate_id = d.id)
              FROM app.candidate d WHERE d.id = $1`,
@@ -71,7 +76,7 @@ function syncCandidates(db) {
                   ORDER BY c.blm_created DESC NULLS LAST, c.serial_number LIMIT 5`,
                 [d.id, min, fresh.map((c) => c.id), masked]
               )
-            ).rows)]
+            ).rows), fresh.filter((c) => c.now === 'part_claimed').length]
         );
         raised += 1;
       }
@@ -79,7 +84,7 @@ function syncCandidates(db) {
         read: checked, new: raised,
         message: candidates.length === 0 ? 'No candidate is saved yet.'
           : plural(candidates.length, 'candidate') + ' checked, ' + plural(checked, 'cell') + '. ' +
-            (inConflict === 0 ? 'None overlaps a claim or closed ground.' : inConflict + (inConflict === 1 ? ' overlaps' : ' overlap') + ' a claim or closed ground.') +
+            (inConflict === 0 ? 'None overlaps a claim or closed ground, or has a new claim beside it.' : inConflict + (inConflict === 1 ? ' overlaps' : ' overlap') + ' a claim or closed ground, or got a new claim in a quarter section.') +
             ' ' + plural(raised, 'alert') + ' raised.',
         warnings: candidates.length === 0 ? [] : await staleInputs(db, LAND_INPUTS),
       };

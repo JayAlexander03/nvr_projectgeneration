@@ -60,7 +60,7 @@ test.after(async () => {
 test.beforeEach(async () => {
   started.length = 0;
   sync.running = false;
-  await db.query(`TRUNCATE land.state, land.township, land.section, land.surface, land.designation, land.withdrawal, app.cell_land, app.cell_minerals, app.cell_mrds, app.township_score_history,
+  await db.query(`TRUNCATE land.state, land.township, land.section, land.surface, land.designation, land.withdrawal, app.cell_land, app.cell_minerals, app.cell_mrds, app.section_evidence, app.township_score_history,
                   app.land_rule, app.land_rule_batch, app.land_rule_change, app.land_area, app.land_rule_size, meta.sync_run CASCADE`);
   await db.query("UPDATE app.land_rule_state SET revision = 0, applied = 0, land_states = '{}', mineral_states = '{}'");
   await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)}), ('UT', 'Utah', ${box(-114, 37, 5, 5)})`);
@@ -81,6 +81,7 @@ test.beforeEach(async () => {
     ('BLM', 'CACA105843824', 'El Mirage', '231201', 'Authorized', 'NV', now(), now(), ${box(-117, 39.009, 0.001)})`);
   await db.query('SELECT land.apply_withdrawal_rules()');
   await db.query(`INSERT INTO app.cell_mrds SELECT 'section', section_id, 'au', 3, 90 FROM land.section`);
+  await db.query("INSERT INTO app.section_evidence SELECT section_id, 'au', 1 FROM land.section");
   for (const source of new Set([...STEPS.availability.after.map((s) => STEPS[s].source)])) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
   await syncAvailability(db);
 });
@@ -315,7 +316,7 @@ test('nothing is saved during a sync, and what was saved but not worked out is d
   assert.deepEqual(await stepsDue(db), []);
   await db.query("UPDATE meta.sync_run SET started_at = now() - interval '2 hours' WHERE source_code = 'land_rules'");
   await apply(change('designation', 'acec', 'open'));
-  assert.deepEqual(await stepsDue(db), ['rules', 'candidates']);
+  assert.deepEqual(await stepsDue(db), ['rules', 'targets', 'candidates']);
   assert.equal((await send('/api/rules/preview', 'POST', { changes: [change('surface', 'BLM', 'closed')] })).status, 409);
   await work();
   assert.deepEqual((await rows('SELECT revision, applied, land_states, mineral_states FROM app.land_rule_state'))[0], { revision: 1, applied: 1, land_states: [], mineral_states: [] });

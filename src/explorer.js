@@ -3,6 +3,8 @@
 
 const { getSetting } = require('./sync/run');
 const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
+const { isBuilt } = require('./sync/targets');
+const { readRanked, readEvidenceRules, PERIODS } = require('./ranked');
 const { mappedStates } = require('./sync/cell-minerals');
 const { near, GRID } = require('./sync/scores');
 const { labelOf } = require('./rules-page');
@@ -48,20 +50,16 @@ async function readSetup(db) {
         WHERE source_code = 'blm_claims_open' AND status IN ('ok', 'warning')`
     )
   ).rows[0].at;
+  // How much ranked ground there is per commodity: sections with evidence and open ground.
   const ground = (
-    await db.query('SELECT commodity_code AS code, sum(sections)::int AS sections, count(*)::int AS townships, sum(doubtful)::int AS doubtful FROM app.township_ground GROUP BY commodity_code')
-  ).rows;
-  // Open ground that only a known deposit nearby speaks for.
-  const byDeposit = (
-    await db.query('SELECT commodity_code AS code, sum(sections)::int AS sections, count(*)::int AS townships FROM app.township_deposit_ground GROUP BY commodity_code')
+    await db.query("SELECT substr(key, 3) AS code, count(DISTINCT section_id)::int AS sections FROM app.section_target, jsonb_each(found) WHERE key LIKE 'l\\_%' AND value::int > 0 GROUP BY 1")
   ).rows;
   // The list is of critical minerals: gold, for one, is not on it.
   const inDeposits = (await db.query('SELECT coalesce(array_agg(DISTINCT mineral_code), ARRAY[]::text[]) AS codes FROM geo.deposit_mineral')).rows[0].codes;
   return {
-    byDeposit, inDeposits,
+    inDeposits,
     commodities: commodities.rows,
-    // What counts as ground to stake, and how much there is per commodity.
-    ground: { evidence: Number(await getSetting(db, 'ground_min_evidence')), open: Number(await getSetting(db, 'ground_min_open')), found: ground },
+    ranked: { built: await isBuilt(db), found: ground, periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), rules: await readEvidenceRules(db) },
     days: Number(await getSetting(db, 'activity_window_days')),
     nearbyKm: Number(await getSetting(db, 'nearby_km')),
     states: covered,
@@ -450,6 +448,7 @@ async function readPlace(db, lon, lat) {
     claims: await withHolders(db, claims.rows),
     placedClaims: await withHolders(db, placed.rows),
     scores,
+    ranked: section ? await readRanked(db, section.section_id) : null,
     candidates,
     estate: { mapped, classes: estate, under },
     geochem: section ? await readGeochem(db, section, scores.nearbyKm) : null,
@@ -483,7 +482,7 @@ async function readClaim(db, serial) {
   return (await withHolders(db, [claim]))[0];
 }
 
-// Claims by serial number, or by the start of their name. Open claims first.
+// Claims by serial number, or by the start of their name. Active claims first.
 async function findClaims(db, text) {
   const q = String(text ?? '').trim();
   if (q.length < 2) return [];

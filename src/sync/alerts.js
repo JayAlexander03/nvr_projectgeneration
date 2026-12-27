@@ -149,7 +149,7 @@ async function raiseAlerts(db, runId) {
   );
   await db.query("INSERT INTO app.alert_item (kind, item_id) SELECT 'claim', serial_number FROM alert_claims WHERE fresh");
 
-  // ---- ground that fell open: closed claims with no open claim recorded on their ground
+  // ---- ground that fell open: closed claims with no active claim recorded on their ground
   // A claim that is open again and closes again is news again.
   await db.query(
     `DELETE FROM app.alert_item i WHERE i.kind = 'closed'

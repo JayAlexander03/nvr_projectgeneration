@@ -1,5 +1,5 @@
-// Places open claims that have no shape on the section their description
-// names, and counts open claims per township for the zoomed-out map.
+// Places active claims that have no shape on the section their description
+// names, and counts active claims per township for the zoomed-out map.
 //
 // A claim's sections come from one source only, the first of these that finds
 // a section:
@@ -17,7 +17,7 @@
 // state, and only when exactly one plain reading does.
 //
 // The order and the limits were measured on 25 December 2026 against the
-// 590,000 open claims that have a shape, by asking whether the section found
+// 590,000 active claims that have a shape, by asking whether the section found
 // touches the shape:
 //   - sections only the description names touch it for 1,994 of 2,103,
 //     sections only the listing names for 603 of 988;
@@ -199,7 +199,7 @@ async function savePlacements(db) {
 }
 
 async function countTownships(db) {
-  // One township for each open claim, for counting activity.
+  // One township for each active claim, for counting activity.
   await db.query('DELETE FROM claims.claim_township');
   await db.query(
     `INSERT INTO claims.claim_township (serial_number, plss_id, is_placed)
@@ -252,7 +252,7 @@ function syncClaimsOnGrid(db) {
       ).rows[0];
       const merged = {
         read: tally.no_shape,
-        message: count(tally.placed) + ' of ' + count(tally.no_shape) + ' open claims without a shape placed on ' +
+        message: count(tally.placed) + ' of ' + count(tally.no_shape) + ' active claims without a shape placed on ' +
           count(rows) + ' sections. Not placed in the covered states: ' + count(tally.left_covered) + '.',
       };
       await finish(merged);

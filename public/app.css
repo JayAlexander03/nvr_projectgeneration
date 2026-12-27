@@ -125,7 +125,6 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .claim-kind { white-space: nowrap; border-left: 4px solid #5f6368; padding-left: 6px; }
 .claim-kind.lode { border-color: #0b4f9e; }
 .claim-kind.placer { border-color: #9a6a00; }
-.swatch.near-deposit { background: #3fb8a5; }
 .diamond { flex: none; display: inline-block; width: 9px; height: 9px; margin: 0 3px; transform: rotate(45deg); background: #3fb8a5; border: 1.5px solid #1c2018; }
 .diamond.past { background: #fff; }
 .diamond.placer { background: #9a6a00; }
@@ -140,7 +139,11 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .swatch.withdrawn { background: rgb(91 42 134 / .5); border-color: #5b2a86; }
 .swatch.metals { background: rgb(91 42 134 / .5); border: 1px dashed #5b2a86; }
 .swatch.metals.open { background: rgb(91 42 134 / .1); }
-.swatch.staked { background: repeating-linear-gradient(135deg, #0b4f9e 0 1.5px, #fff 1.5px 5px); }
+.swatch.recent { background: #9dbbdb; border-color: #0b4f9e; }
+.swatch.partly { background: #f6c38b; border: 2px dotted #1c2018; }
+#ranked-box label:not(.layer) { display: block; margin: 12px 0 6px; }
+#ranked-box .group { margin-top: 14px; }
+#ranked-key .swatch + .swatch { margin-left: -6px; }
 .ramp { width: 44px; border: 0; background: linear-gradient(90deg, #c6dbef 0 20%, #6baed6 20% 40%, #3182bd 40% 60%, #08519c 60% 80%, #08306b 80%); }
 #panel .note { font-size: 13.5px; margin-top: 14px; }
 #panel .note:empty { display: none; }
@@ -467,3 +470,6 @@ main.candidates .actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-
 #drafts ul { list-style: none; margin: 0 0 8px; padding: 0; }
 #drafts li { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(160px, 320px) auto; gap: 4px 16px; align-items: center; padding: 4px 0; }
 @media (max-width: 700px) { #drafts li { grid-template-columns: 1fr; } }
+#evidence-form .fields { align-items: start; margin-bottom: 14px; }
+#evidence-form .check { display: flex; align-items: center; gap: 8px; }
+#evidence-form .check input { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; }

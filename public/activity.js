@@ -39,7 +39,7 @@ async function ask(url) {
 const TIERS = { large: 'Large tracked company', tracked: 'Tracked company', untracked: 'Untracked', private: 'Private Individuals', none: 'No holder known yet' };
 const HEAT = ['#fdd49e', '#fc8d59', '#e34a33', '#b30000', '#67000d'];
 const STEPS = [1, 5, 20, 50, 200];
-const SOURCE = 'claim-density'; // the townships that hold open claims
+const SOURCE = 'claim-density'; // the townships that hold active claims
 const KINDS = { notice: 'Notice', plan: 'Plan of Operations' };
 const OPS_COLOUR = { notice: '#0b62c4', plan: '#1c2018' };
 const span = (days) => (days === 365 ? 'the last 12 months' : 'the last ' + days + ' days');
@@ -249,7 +249,7 @@ function drawPanel() {
     (d.states.length > 6 ? ' and ' + (d.states.length - 6) + ' more' : '') + '.';
 
   $('undated').textContent = d.when === 'year' && d.undated > 0
-    ? plural(d.undated, 'open claim') + ' under these choices ' + (d.undated === 1 ? 'has' : 'have') + ' no location date and ' + (d.undated === 1 ? 'is' : 'are') + ' in no year.' : '';
+    ? plural(d.undated, 'active claim') + ' under these choices ' + (d.undated === 1 ? 'has' : 'have') + ' no location date and ' + (d.undated === 1 ? 'is' : 'are') + ' in no year.' : '';
   if (filters.when === 'year') drawYears();
 }
 
@@ -423,7 +423,7 @@ async function showTownship(plssId, known) {
   $('report-body').replaceChildren(...[
     el('ul', { className: 'facts' },
       el('li', {}, plural(t.total, 'claim') + ' ' + period + (narrowed ? ', under the choices on the left' : '') + '.'),
-      el('li', {}, plural(place.openClaims ?? 0, 'open claim') + ' in this township in all.')),
+      el('li', {}, plural(place.openClaims ?? 0, 'active claim') + ' in this township in all.')),
     el('p', {}, el('a', { href: '/explorer.html#11.5/' + place.lat + '/' + place.lon }, 'Open this township in the Explorer')),
     ...casesHere(plssId),
     ...(t.total === 0 ? [el('p', {}, 'No new claim here under these choices.')] : [

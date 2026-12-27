@@ -47,7 +47,7 @@
           <label>Rank by
             <select id="sort">
               <option value="new">New claims</option>
-              <option value="open">Open claims</option>
+              <option value="open">Active claims</option>
               <option value="cap">Market capitalization</option>
             </select>
           </label>
@@ -69,7 +69,7 @@
           <thead><tr>
             <th class="n" scope="col" title="Place among all stakers, by what the list is ranked by">Rank</th><th scope="col">Staker</th><th scope="col">Tier</th>
             <th class="n" scope="col">Market capitalization</th><th class="n" scope="col" id="new-head">New claims</th>
-            <th class="n" scope="col">Open claims</th>
+            <th class="n" scope="col">Active claims</th>
           </tr></thead>
           <tbody></tbody>
         </table></div>
@@ -110,33 +110,33 @@
       <section aria-labelledby="claimants-title">
         <h2 id="claimants-title">Claimant names</h2>
         <div class="scroll"><table id="claimants">
-          <thead><tr><th scope="col">Name</th><th scope="col">As written in the listings</th><th scope="col">BLM customer numbers</th><th scope="col">Linked by</th><th class="n" scope="col">Open claims</th><th scope="col"><span class="unseen">Action</span></th></tr></thead>
+          <thead><tr><th scope="col">Name</th><th scope="col">As written in the listings</th><th scope="col">BLM customer numbers</th><th scope="col">Linked by</th><th class="n" scope="col">Active claims</th><th scope="col"><span class="unseen">Action</span></th></tr></thead>
           <tbody></tbody>
         </table></div>
         <p id="claimants-note" class="note">A claim held by two of these names counts for each name here, and once in the totals above.</p>
       </section>
 
       <section aria-labelledby="states-title">
-        <h2 id="states-title">Open claims by state</h2>
+        <h2 id="states-title">Active claims by state</h2>
         <div class="scroll"><table id="by-state">
-          <thead><tr><th scope="col">State</th><th class="n" scope="col">Open claims</th><th class="n" scope="col" id="state-recent">New, 90 days</th><th class="n" scope="col" id="state-alt">New, 12 months</th><th class="n" scope="col">Holder inferred</th></tr></thead>
+          <thead><tr><th scope="col">State</th><th class="n" scope="col">Active claims</th><th class="n" scope="col" id="state-recent">New, 90 days</th><th class="n" scope="col" id="state-alt">New, 12 months</th><th class="n" scope="col">Holder inferred</th></tr></thead>
           <tbody></tbody>
         </table></div>
         <p class="note">New claims are counted by the day BLM entered them. A claim's holder is inferred where no listing names one yet.</p>
       </section>
 
       <section aria-labelledby="years-title">
-        <h2 id="years-title">Open claims by year located</h2>
+        <h2 id="years-title">Active claims by year located</h2>
         <p class="note">By location date, from the listings. Only claims still open are counted, so past years show what was kept, not all that was staked.</p>
         <div class="scroll"><table id="by-year" class="states">
-          <thead><tr><th scope="col">Year</th><th scope="col">Open claims</th></tr></thead>
+          <thead><tr><th scope="col">Year</th><th scope="col">Active claims</th></tr></thead>
           <tbody></tbody>
         </table></div>
       </section>
 
       <section aria-labelledby="latest-title">
         <h2 id="latest-title">Latest claims</h2>
-        <p class="note">The 25 open claims BLM entered most recently.</p>
+        <p class="note">The 25 active claims BLM entered most recently.</p>
         <div class="scroll"><table id="latest">
           <thead><tr><th scope="col">Serial number</th><th scope="col">Claim</th><th scope="col">Type</th><th scope="col">State</th><th scope="col">Entered by BLM</th><th scope="col">Located</th></tr></thead>
           <tbody></tbody>

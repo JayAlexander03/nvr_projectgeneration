@@ -5,6 +5,7 @@ const { inTransaction } = require('../db');
 const { applyPending, TYPE_KEY, READ_BY_NAME } = require('../land-rules');
 const { recordSync } = require('./run');
 const { scoreLand, scoredAgain, LAND_INPUTS } = require('./scores');
+const { followLand } = require('./targets');
 const { scoreMinerals, mappedStates } = require('./cell-minerals');
 
 const ACRES = (geom) => `sum(ST_Area(${geom}::geography)) / 4046.8564224`;
@@ -54,6 +55,8 @@ const syncLandRules = (db, arcgis, { onProgress = () => {}, date } = {}) => reco
   const { land_states: land, mineral_states: minerals } = await waiting(db);
   const run = { finish: async () => {}, progress };
   const warnings = [];
+  // First, as scoring takes the mark off that this is still to do.
+  if (land.length > 0) await followLand(db, land);
   if (land.length > 0) warnings.push(...((await scoreLand(db, run, { states: land, onProgress, ...(date ? { date } : {}) }))?.warnings ?? []));
   const mapped = await mappedStates(db);
   if (minerals.some((s) => mapped.includes(s))) warnings.push(...((await scoreMinerals(db, run, { only: minerals, onProgress }))?.warnings ?? []));

@@ -1,10 +1,11 @@
 // Candidates: sets of 40-acre cells the geologist saves for one commodity. A
-// cell that an open claim covers, or that is closed, is never accepted.
+// cell that active claims cover, or that is closed, is never accepted; one they leave room in is, with a warning.
 'use strict';
 
 const { getSetting } = require('./sync/run');
 const { GRID } = require('./sync/scores');
-const { scoreJoins, PROSPECTIVITY, scoredAt } = require('./scores');
+const { isBuilt } = require('./sync/targets');
+const { CANDIDATE, tell, reading, ringOf, CLAIM_ACRES } = require('./ranked');
 const { townshipName } = require('./tiles');
 const { WITHDRAWAL_COLUMNS, WITHDRAWAL_RULE, TYPE_NAME } = require('./explorer');
 const { readFacts, requireLand, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
@@ -26,13 +27,11 @@ const mean = (cells, value) => {
   return acres === 0 ? 0 : cells.reduce((sum, c) => sum + c.acres * value(c), 0) / acres;
 };
 
-// Prospectivity of a set of cells: that of their sections, weighted by acres. MRDS positions are not good to 40 acres.
-// Ground without sections has no score and is left out.
-const PROSPECT = (candidate, code) => `(
-  SELECT sum(${PROSPECTIVITY} * q.acres::float8) / nullif(sum(q.acres::float8), 0)
-    FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) JOIN land.section s USING (section_id)
-    JOIN app.commodity c ON c.code = ${code} ${scoreJoins('section', 'q.section_id')}
-   WHERE x.candidate_id = ${candidate})`;
+// What a list, a page or a file says of the ground of a candidate read with CANDIDATE: the evidence near its sections, how near
+// recent claims are to them, and how many full lode claims would fit in what is likely open.
+const ranked = ({ facts, closeMetres, ...c }, rules, availability) => ({
+  ...c, evidence: tell(facts, rules), close: closeMetres === null ? null : { metres: closeMetres, rank: ringOf(closeMetres) }, room: Math.floor((c.acres * availability) / 100 / CLAIM_ACRES),
+});
 
 // ------------------------------------------------------------------- save
 
@@ -77,7 +76,7 @@ async function judged(db, ids, commodity) {
   const bad = cells.filter((c) => !PICKABLE.has(stateOf(facts.get(c.id), commodity)));
   if (bad.length > 0) {
     const n = (state) => bad.filter((c) => stateOf(facts.get(c.id), commodity) === state).length;
-    const parts = [[n('claimed'), 'covered by an open claim'], [n('closed'), 'closed to ' + commodity.name.toLowerCase()]].filter(([k]) => k > 0).map(([k, why]) => k + ' ' + why);
+    const parts = [[n('claimed'), 'covered by active claims'], [n('closed'), 'closed to ' + commodity.name.toLowerCase()]].filter(([k]) => k > 0).map(([k, why]) => k + ' ' + why);
     throw Object.assign(refuse(409, 'Not saved: ' + parts.join(' and ') + '. Take ' + (bad.length === 1 ? 'that cell' : 'those cells') + ' out of the outline.'), { cells: bad.map((c) => ({ id: c.id, state: stateOf(facts.get(c.id), commodity) })) });
   }
   return cells.map((c) => ({ ...c, facts: facts.get(c.id) }));
@@ -85,11 +84,15 @@ async function judged(db, ids, commodity) {
 
 async function writeOutline(db, id, cells, commodity) {
   await db.query('DELETE FROM app.candidate_cell WHERE candidate_id = $1', [id]);
-  await db.query('INSERT INTO app.candidate_cell (candidate_id, qq_id) SELECT $1, unnest($2::text[])', [id, cells.map((c) => c.id)]);
-  await refreshLand(db, id, cells, commodity);
-  const prospect = (await scoredAt(db)).prospectivity === null ? 'NULL' : PROSPECT('$1', '$2');
+  await db.query('INSERT INTO app.candidate_cell (candidate_id, qq_id, claims_saved) SELECT $1, * FROM unnest($2::text[], $3::int[])', [id, cells.map((c) => c.id), cells.map((c) => c.facts.claims)]);
   await db.query(
-    `UPDATE app.candidate SET commodity_code = $2, prospectivity = ${prospect}, availability = availability_now, outlined_at = now(), updated_at = now(),
+    `UPDATE app.candidate_cell k SET claims_known = n.known FROM (SELECT qq_id, array_agg(DISTINCT serial_number) AS known FROM (${CELL_CLAIMS('x.candidate_id = $1', '$2')}) z GROUP BY qq_id) n
+      WHERE k.candidate_id = $1 AND k.qq_id = n.qq_id`,
+    [id, Number(await getSetting(db, 'cell_min_overlap_acres'))]
+  );
+  await refreshLand(db, id, cells, commodity);
+  await db.query(
+    `UPDATE app.candidate SET commodity_code = $2, prospectivity = NULL, availability = availability_now, outlined_at = now(), updated_at = now(),
             acres = (SELECT sum(q.acres) FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE x.candidate_id = $1),
             geom = (SELECT ST_Multi(ST_CollectionExtract(ST_Union(q.geom, ${GRID}), 3)) FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE x.candidate_id = $1)
       WHERE id = $1`,
@@ -111,13 +114,15 @@ async function refreshLand(db, id, cells, commodity) {
 const CONFLICTS = (id) => `
   (SELECT count(*) FROM app.candidate_cell x WHERE x.candidate_id = ${id})::int AS cells,
   (SELECT count(*) FROM app.candidate_cell x WHERE x.candidate_id = ${id} AND x.conflict = 'claimed')::int AS claimed,
+  (SELECT count(*) FROM app.candidate_cell x WHERE x.candidate_id = ${id} AND x.conflict = 'part_claimed')::int AS "newClaims",
+  EXISTS (SELECT 1 FROM app.candidate_cell x WHERE x.candidate_id = ${id} AND x.claims_saved > 0) AS "partClaimed",
   (SELECT count(*) FROM app.candidate_cell x WHERE x.candidate_id = ${id} AND x.conflict = 'closed')::int AS closed`;
 
 const COLUMNS = `
   d.id, d.name, d.status, d.status_since AS "statusSince", d.commodity_code AS commodity, k.name AS "commodityName", k.is_metal AS "isMetal", k.metals_doubt AS "metalsDoubt",
   (SELECT n.holding_note FROM app.mineral n WHERE n.code = k.code) AS "holdingNote",
   d.acres::float8 AS acres, d.created_at AS created, d.updated_at AS updated, d.outlined_at AS outlined, d.checked_at AS checked,
-  d.prospectivity::float8 AS "prospectivitySaved", d.availability::float8 AS "availabilitySaved", d.availability_now::float8 AS availability,
+  d.availability::float8 AS "availabilitySaved", d.availability_now::float8 AS availability,
   d.in_study_area AS "inStudyArea", d.has_private AS "hasPrivate", d.has_split AS "hasSplit", d.has_unshown AS "hasUnshown", d.has_metals_only AS "hasMetalsOnly", ${CONFLICTS('d.id')},
   (SELECT count(*) FROM app.candidate_comment m WHERE m.candidate_id = d.id)::int AS comments,
   round(ST_X(ST_PointOnSurface(d.geom))::numeric, 5)::float8 AS lon, round(ST_Y(ST_PointOnSurface(d.geom))::numeric, 5)::float8 AS lat,
@@ -129,15 +134,15 @@ const COLUMNS = `
       WHERE x.candidate_id = d.id GROUP BY q.plss_id, t.label) AS places) AS places`;
 
 async function list(db) {
-  const scored = await scoredAt(db);
+  const rules = await reading(db);
   const candidates = (
     await db.query(
-      `SELECT ${COLUMNS}, ${scored.prospectivity === null ? 'NULL' : PROSPECT('d.id', 'd.commodity_code')} AS prospectivity
+      `SELECT ${COLUMNS}, ${CANDIDATE('d.id', 'd.commodity_code')}
          FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code ORDER BY d.id`
     )
-  ).rows;
+  ).rows.map((c) => ranked(c, rules, c.availability));
   const commodities = (await db.query('SELECT code, name, followed FROM app.commodity_shown ORDER BY followed DESC, priority, code')).rows;
-  return { statuses: STATUSES, candidates, commodities, scored, asOf: await claimsAsOf(db) };
+  return { statuses: STATUSES, candidates, commodities, scored: await isBuilt(db), asOf: await claimsAsOf(db) };
 }
 
 const claimsAsOf = async (db) => (
@@ -154,7 +159,7 @@ async function shapes(db) {
   return { type: 'FeatureCollection', features: rows.map((r) => ({ type: 'Feature', id: r.id, geometry: r.shape, properties: { id: r.id, name: r.name, status: r.status, conflict: r.conflict } })) };
 }
 
-// Who holds an open claim `c`: the lead holder, by company where one is linked.
+// Who holds an active claim `c`: the lead holder, by company where one is linked.
 const HOLDER = `
   LEFT JOIN claims.claim_owner o ON o.serial_number = c.serial_number
   LEFT JOIN claims.claimant a ON a.id = o.claimant_id
@@ -162,10 +167,9 @@ const HOLDER = `
 const HOLDER_NAME = (label) => `CASE WHEN a.is_masked THEN ${label} ELSE coalesce(co.name, a.name_norm) END`;
 
 async function read(db, id) {
-  const scored = await scoredAt(db);
   const found = (
     await db.query(
-      `SELECT ${COLUMNS}, ${scored.prospectivity === null ? 'NULL' : PROSPECT('d.id', 'd.commodity_code')} AS prospectivity,
+      `SELECT ${COLUMNS}, ${CANDIDATE('d.id', 'd.commodity_code')},
               ST_AsGeoJSON(d.geom, 6)::jsonb AS shape, ST_XMin(d.geom) AS west, ST_YMin(d.geom) AS south, ST_XMax(d.geom) AS east, ST_YMax(d.geom) AS north
          FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code WHERE d.id = $1`,
       [id]
@@ -180,7 +184,7 @@ async function read(db, id) {
   const cells = (
     await db.query(
       `SELECT x.qq_id AS id, q.section_id AS section, s.label AS "sectionLabel", ${townshipName('t.label')} AS township, q.label, q.acres::float8 AS acres,
-              q.is_approximate AS approximate, x.conflict, x.conflict_since AS "conflictSince", ST_AsGeoJSON(q.geom, 6)::jsonb AS shape
+              q.is_approximate AS approximate, x.claims_saved AS "claimsSaved", x.conflict, x.conflict_since AS "conflictSince", ST_AsGeoJSON(q.geom, 6)::jsonb AS shape
          FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id)
          LEFT JOIN land.section s ON s.section_id = q.section_id LEFT JOIN land.township t ON t.plss_id = q.plss_id
         WHERE x.candidate_id = $1 ORDER BY t.label, s.label, q.label, x.qq_id`,
@@ -225,35 +229,37 @@ async function read(db, id) {
               count(*) FILTER (WHERE o.is_inferred)::int AS inferred, to_char(max(c.blm_created) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS newest
          FROM near JOIN claims.claim c USING (serial_number) ${HOLDER}
         GROUP BY 1, 2 ORDER BY claims DESC, holder NULLS LAST`, [id, km, masked]),
-    scored.prospectivity === null ? { rows: [] } : await db.query(
-      `SELECT y.section_id AS id, s.label, ${townshipName('t.label')} AS township, y.acres, ${PROSPECTIVITY} AS prospectivity,
-              coalesce(m.points, 0) AS records, coalesce(k.claims, 0)::float8 AS claims
+    await db.query(
+      `SELECT y.section_id AS id, s.label, ${townshipName('t.label')} AS township, y.acres, e.facts, (SELECT min(k.metres)::float8 FROM app.section_close k WHERE k.section_id = y.section_id AND k.days = 365) AS metres,
+              EXISTS (SELECT 1 FROM app.section_open o WHERE o.section_id = y.section_id) AS "closeKnown"
          FROM (SELECT q.section_id, sum(q.acres)::float8 AS acres FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE x.candidate_id = $1 GROUP BY 1) y
-         JOIN app.commodity c ON c.code = $2 ${scoreJoins('section', 'y.section_id')}
+         LEFT JOIN app.section_evidence e ON e.section_id = y.section_id AND e.commodity_code = $2
          JOIN land.section s ON s.section_id = y.section_id LEFT JOIN land.township t ON t.plss_id = s.plss_id ORDER BY t.label, s.label, y.section_id`, [id, found.commodity]),
     await db.query('SELECT id, body, created_at AS at FROM app.candidate_comment WHERE candidate_id = $1 ORDER BY created_at DESC, id DESC', [id]),
   ];
+  const rules = await reading(db);
+  const availability = 100 * mean(judgedCells, (c) => availOf(c.facts, commodity));
   return {
-    ...found, land,
-    availability: 100 * mean(judgedCells, (c) => availOf(c.facts, commodity)),
-    cellList: judgedCells.map(({ facts: f, ...c }) => ({ ...c, now: stateOf(f, commodity) })),
+    ...ranked(found, rules, availability), land, availability,
+    cellList: judgedCells.map(({ facts: f, ...c }) => ({ ...c, claims: f.claims, now: stateOf(f, commodity) })),
     surface: surface.rows, designations: designations.rows.filter((d) => !d.plat_note), withdrawals: withdrawals.rows.filter((w) => !w.plat_note), platChecks: judgedCells.some((c) => platCheck(c.facts, commodity)) 
       ? [...withdrawals.rows.filter((w) => platDoubt(w.plat_effect, commodity)), ...designations.rows.filter((d) => d.plat_note).map((d) => ({ case_number: d.name, plat_note: d.plat_note, share: d.share }))] : [], claimsOn: claims.rows, claimsOnTotal: claims.rows[0]?.total ?? 0,
     // Private individuals share one row, and so do claims with no known holder: neither is one holder.
     neighbours: { km, holders: neighbours.rows.filter((r) => r.holder !== null && !r.masked).length, listed: neighbours.rows.length,
       masked: neighbours.rows.find((r) => r.masked)?.claims ?? 0, unknown: neighbours.rows.find((r) => r.holder === null)?.claims ?? 0, claims: neighbours.rows.reduce((sum, r) => sum + r.claims, 0), rows: neighbours.rows.slice(0, 20) },
-    sections: sections.rows, commentList: comments.rows, scored, days: Number(await getSetting(db, 'activity_window_days')), asOf: await claimsAsOf(db),
+    sections: sections.rows.map(({ facts: f, ...s }) => ({ ...s, evidence: tell(f, rules) })), commentList: comments.rows, scored: await isBuilt(db), evidenceKm: Number(await getSetting(db, 'evidence_km')), asOf: await claimsAsOf(db),
   };
 }
 
-// The open claims that cover more than `min` acres of a cell of a candidate; `which` narrows app.candidate_cell x.
-const CLAIMS_ON = (which, min) => `
-  SELECT z.serial_number FROM (
-    SELECT c.serial_number, c.geom, q.geom AS cell FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id)
+// The active claims that cover more than `min` acres of a cell of a candidate; `which` narrows app.candidate_cell x.
+const CLAIMS_ON = (which, min) => `SELECT serial_number FROM (${CELL_CLAIMS(which, min)}) on_cells`;
+const CELL_CLAIMS = (which, min) => `
+  SELECT z.qq_id, z.serial_number FROM (
+    SELECT x.qq_id, c.serial_number, c.geom, q.geom AS cell FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id)
       JOIN claims.claim c ON c.is_open AND ST_Intersects(c.geom, q.geom) WHERE ${which}
     UNION ALL
-    SELECT p.serial_number, p.geom, q.geom FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id)
-      JOIN claims.claim_placement p ON ST_Intersects(p.geom, q.geom) JOIN claims.claim c ON c.serial_number = p.serial_number AND c.is_open WHERE ${which}) z
+    SELECT x.qq_id, p.serial_number, q.geom, q.geom FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id)
+      JOIN claims.claim_placement p ON p.section_id = q.section_id JOIN claims.claim c ON c.serial_number = p.serial_number AND c.is_open AND c.geom IS NULL WHERE ${which}) z
    WHERE ST_Area(ST_Intersection(z.geom, z.cell, ${GRID})::geography) >= ${min}::float8 * 4046.8564224`;
 
 // ----------------------------------------------------------------- change
@@ -336,4 +342,4 @@ function createCandidates(pool) {
   return { list: () => list(pool), shapes: () => shapes(pool), read: (id) => read(pool, known(id)), create, save, remove, comment };
 }
 
-module.exports = { createCandidates, EDIT_LOCK, PROSPECT, mean, availOf, CLAIMS_ON, HOLDER, HOLDER_NAME, refreshLand, stateOf, inDoubt, platCheck };
+module.exports = { createCandidates, EDIT_LOCK, ranked, mean, availOf, CLAIMS_ON, CELL_CLAIMS, HOLDER, HOLDER_NAME, refreshLand, stateOf, inDoubt, platCheck };

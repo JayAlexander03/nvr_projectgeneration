@@ -36,7 +36,7 @@ async function readStage(db) {
   await db.query('ANALYZE closed_new');
 }
 
-// As for open claims: from the shape, then the land description, then the
+// As for active claims: from the shape, then the land description, then the
 // serial number, whose prefix is the BLM office and not always the state.
 async function assignStates(db) {
   await db.query('DROP TABLE IF EXISTS pg_temp.state_part');
@@ -57,8 +57,8 @@ async function assignStates(db) {
   );
 }
 
-// What depends on the open claims and the grid, worked out again at every sync:
-// the township of each closed claim, how much of it open claims cover now, and
+// What depends on the active claims and the grid, worked out again at every sync:
+// the township of each closed claim, how much of it active claims cover now, and
 // the count per township. Also run on its own by tests.
 async function placeClosedClaims(db) {
   await db.query(
@@ -70,7 +70,7 @@ async function placeClosedClaims(db) {
       WHERE found.serial_number = k.serial_number AND found.plss_id IS DISTINCT FROM k.plss_id`
   );
   // Neighbouring claims share a boundary, so the measure is area, not touching.
-  // BLM maps a claim as the quarter sections it touches, so many open claims
+  // BLM maps a claim as the quarter sections it touches, so many active claims
   // have the same shape: they are joined first, or the same ground would be
   // counted once for each of them.
   await db.query(

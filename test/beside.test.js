@@ -330,14 +330,14 @@ test('the map draws them, and says what is high among enough analyses', async ()
   assert.deepEqual([Math.round(levels.cu.high), Math.round(levels.cu.top), levels.au], [30000, 38000, undefined]);
 });
 
-test('no step of a score follows them, and none of them touched a score', async () => {
+test('only ranked ground follows them, through the samples that count as evidence, and none of them touched a score', async () => {
   const beside = ['assays-emri', 'assays-nm', 'assays-or', 'reports-nv', 'potential-ut', 'mines-active-az', 'cores-az', 'districts-az'];
-  for (const [name, step] of Object.entries(STEPS)) assert.ok(!(step.after ?? []).some((s) => beside.includes(s)), name);
+  for (const [name, step] of Object.entries(STEPS)) if (name !== 'targets') assert.ok(!(step.after ?? []).some((s) => beside.includes(s)), name);
   for (const t of ['app.cell_mrds', 'app.township_geochem', 'app.section_deposit', 'geo.mrds']) assert.deepEqual(await rows('SELECT * FROM ' + t), [], t);
   const fs = require('node:fs');
   const path = require('node:path');
   const src = path.join(__dirname, '..', 'src');
-  const may = ['explorer.js', 'tiles.js', 'sync/assays.js', 'sync/reports.js', 'sync/potential.js', 'sync/arizona.js'];
+  const may = ['explorer.js', 'tiles.js', 'sync/targets.js', 'sync/assays.js', 'sync/reports.js', 'sync/potential.js', 'sync/arizona.js'];
   for (const file of fs.readdirSync(src, { recursive: true }).map((f) => f.replaceAll('\\', '/')).filter((f) => f.endsWith('.js'))) {
     const code = fs.readFileSync(path.join(src, file), 'utf8');
     if (!may.includes(file)) assert.doesNotMatch(code, /geo\.(assay|report|potential|survey_place|district)\b|geo\.assay_|app\.assay_level/, file);

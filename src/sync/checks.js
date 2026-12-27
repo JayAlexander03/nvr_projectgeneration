@@ -15,14 +15,14 @@ const FRESH_HOURS = 36;
 // BLM goes on working between the copy and the count.
 const allowed = (n) => Math.max(5, n * 0.005);
 
-// The last two whole weeks, Monday to Sunday, before the day the claims were copied; the days since; and every open claim.
+// The last two whole weeks, Monday to Sunday, before the day the claims were copied; the days since; and every active claim.
 // BLM stamps the day it entered a claim at midnight UTC.
 function windowsBefore(copiedAt) {
   const day = new Date(iso(copiedAt) + 'T00:00:00Z');
   const monday = plusDays(day, -((day.getUTCDay() + 6) % 7));
   const span = (from, to) => ({ label: iso(from) + ' to ' + iso(plusDays(to, -1)), from, to });
   return [span(plusDays(monday, -7), monday), span(plusDays(monday, -14), plusDays(monday, -7)),
-    { label: 'since ' + iso(monday), from: monday, to: null }, { label: 'all open claims', from: null, to: null }];
+    { label: 'since ' + iso(monday), from: monday, to: null }, { label: 'all active claims', from: null, to: null }];
 }
 
 async function compareWithBlm(db, arcgis, now) {
@@ -30,7 +30,7 @@ async function compareWithBlm(db, arcgis, now) {
     `SELECT s.url, r.finished_at AS at FROM meta.source s JOIN meta.sync_run r ON r.source_code = s.code AND r.status IN ('ok', 'warning')
       WHERE s.code = 'blm_claims_open' ORDER BY r.id DESC LIMIT 1`
   )).rows[0];
-  if (!claims) throw new Error('load the open claims first: npm run sync -- claims');
+  if (!claims) throw new Error('load the active claims first: npm run sync -- claims');
   const counts = [];
   const isFresh = now - claims.at <= FRESH_HOURS * 60 * 60 * 1000;
   for (const w of windowsBefore(claims.at).filter((x) => isFresh || x.to)) {
@@ -84,7 +84,7 @@ function syncChecks(db, arcgis, { now = new Date() } = {}) {
     }
     const page = await readStakers(db);
     const tally = await tallyStakers(db, page.days);
-    const wrong = [['open', 'open claims'], ['recent', 'claims of the last ' + page.days + ' days']]
+    const wrong = [['open', 'active claims'], ['recent', 'claims of the last ' + page.days + ' days']]
       .map(([field, label]) => [label, differences(page.stakers, tally, field)]).filter(([, list]) => list.length > 0);
     if (wrong.length === 0) message += ' The ' + TOP + ' largest stakers agree with a separate count, by open and by recent claims.';
     for (const [label, list] of wrong) warnings.push('The ranking of stakers by ' + label + ' does not agree with a separate count: ' + list.join(', ') + '.');

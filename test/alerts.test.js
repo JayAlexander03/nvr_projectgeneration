@@ -110,7 +110,7 @@ test.before(async () => {
   await claim('X1', 1, null, sub, { state: 'AK' }); // not a state the app covers
   await claim('X2', 1, A, sub, { open: false });
   await syncClaimOwners(db);
-  // Closed: k1 and k2 on ground likely open in A, k3 under open claims, k4 without a shape, k5 older than the first run looks.
+  // Closed: k1 and k2 on ground likely open in A, k3 under active claims, k4 without a shape, k5 older than the first run looks.
   await closedClaim('K1', 2, A, 0);
   await closedClaim('K2', 5, A, 0.05);
   await closedClaim('K3', 2, A, 0.95);

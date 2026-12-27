@@ -4,8 +4,9 @@
 
 const zlib = require('node:zlib');
 const { readFacts, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
-const { PROSPECT, mean, availOf, stateOf, inDoubt, platCheck } = require('./candidates');
-const { scoredAt } = require('./scores');
+const { ranked, mean, availOf, stateOf, inDoubt, platCheck, CLAIMS_ON, HOLDER, HOLDER_NAME } = require('./candidates');
+const { getSetting } = require('./sync/run');
+const { CANDIDATE, reading } = require('./ranked');
 
 const NOTICE = 'Likely open, never confirmed. Check the Master Title Plat and the ground before staking.';
 const FORMATS = {
@@ -19,11 +20,10 @@ const day = (at) => at.getFullYear() + '-' + String(at.getMonth() + 1).padStart(
 // The candidate and its cells, with GeoJSON polygons whose outer rings run counterclockwise. Scores and
 // conflicts are those of now, as on the page. All decimals are kept: rounding folds the thinnest cells.
 async function readForExport(db, id) {
-  const prospectivity = (await scoredAt(db)).prospectivity === null ? 'NULL' : PROSPECT('d.id', 'd.commodity_code');
-  const c = (
+  let c = (
     await db.query(
       `SELECT d.id, d.name, d.status, k.name AS commodity, k.is_metal, k.metals_doubt,
-              (SELECT n.holding_note FROM app.mineral n WHERE n.code = k.code) AS holding_note, d.acres::float8 AS acres, ${prospectivity} AS prospectivity, d.outlined_at,
+              (SELECT n.holding_note FROM app.mineral n WHERE n.code = k.code) AS holding_note, d.acres::float8 AS acres, ${CANDIDATE('d.id', 'd.commodity_code')}, d.outlined_at,
               ST_AsGeoJSON(ST_ForcePolygonCCW(d.geom), 15)::jsonb AS shape
          FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code WHERE d.id = $1`,
       [id]
@@ -46,6 +46,16 @@ async function readForExport(db, id) {
   }
   c.conflicts = c.cells.filter((x) => x.conflict).length;
   c.availability = 100 * mean(c.cells, (x) => availOf(x.facts, c));
+  c = ranked(c, await reading(db), c.availability);
+  // Who has claims somewhere in the quarter sections of its cells.
+  c.partClaimed = c.cells.filter((x) => stateOf(x.facts, c) === 'part_claimed').length;
+  c.claims = (
+    await db.query(
+      `SELECT c.serial_number AS serial, c.claim_name AS name, ${HOLDER_NAME('$3')} AS holder FROM claims.claim c ${HOLDER}
+        WHERE c.serial_number IN (${CLAIMS_ON('x.candidate_id = $1', '$2')}) ORDER BY c.serial_number`,
+      [id, Number(await getSetting(db, 'cell_min_overlap_acres')), await getSetting(db, 'masked_claimant_label')]
+    )
+  ).rows;
   c.hasPrivate = c.cells.some((x) => x.facts.private >= 0.01);
   c.inStudyArea = c.cells.some((x) => x.facts.study >= 0.01);
   c.metalsOnly = c.cells.some((x) => inDoubt(x.facts, c));
@@ -60,15 +70,25 @@ async function readForExport(db, id) {
 }
 
 // What every file says about itself.
-const warningOf = (c) => (c.platCheck ? 'Part of this ground may not be open to claims, and a claim there could be void. ' : '') + NOTICE;
+const warningOf = (c) => (c.partClaimed > 0 ? 'Partly claimed: active claims lie in its quarter sections, check the county records. ' : '') + (c.platCheck ? 'Part of this ground may not be open to claims, and a claim there could be void. ' : '') + NOTICE;
 const noticeOf = (c) => (c.holding_note ? c.holding_note + ' ' : '') + warningOf(c);
 
+const claimText = (k) => k.serial + ' ' + (k.name || '(no name)') + ', ' + (k.holder || 'holder not known');
+// As many as go whole into a field of a Shapefile, 254 bytes, and how many do not.
+function fitting(texts) {
+  for (let n = texts.length; n > 0; n -= 1) {
+    const text = texts.slice(0, n).join('; ') + (n < texts.length ? '; and ' + (texts.length - n) + ' more, see the GeoJSON or KML' : '');
+    if (Buffer.byteLength(text) <= 254) return text;
+  }
+  return texts.length === 0 ? '' : texts.length + ' claims, see the GeoJSON or KML';
+}
 const round = (n) => (n === null ? null : Math.round(n));
 const facts = (c) => ({
   name: c.name, commodity: c.commodity, status: c.status, acres: Math.round(c.acres * 100) / 100, cells: c.cells.length,
-  prospectivity: round(c.prospectivity), availability: round(c.availability), outlined: c.outlined, checked: c.checked,
+  evidence: c.evidence.rank ?? 0, recent_claims_km: c.close === null ? null : Math.round(c.close.metres / 100) / 10, room_for_claims: c.room, availability: round(c.availability), outlined: c.outlined, checked: c.checked,
   conflicts: c.conflicts, private_land: c.hasPrivate ? 'yes' : 'no', study_area: c.inStudyArea ? 'yes' : 'no',
   private_over_federal_minerals: c.split, federal_land_minerals_not_shown: c.unshown, closed_except_to_metals: c.metalsOnly ? 'yes' : 'no',
+  cells_partly_claimed: c.partClaimed, active_claims: c.claims.map(claimText).join('; '),
 });
 
 // --------------------------------------------------------------- GeoJSON
@@ -205,11 +225,11 @@ function shapefile(c) {
   const base = fileName(c);
   return zip([
     ...layer(base + '_outline', [c.shape],
-      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['PROSPECT', 'N', 4], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['HOLDING', 'C', 254], ['NOTICE', 'C', 254]],
-      [[f.name, f.commodity, f.status, f.acres, f.cells, f.prospectivity, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.outlined, f.checked, c.holding_note, warningOf(c)]]),
+      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['EVIDENCE', 'N', 4], ['RECENTKM', 'N', 6, 1], ['ROOM', 'N', 6], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['PARTCLAIM', 'N', 6], ['CLAIMS', 'C', 254], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['HOLDING', 'C', 254], ['NOTICE', 'C', 254]],
+      [[f.name, f.commodity, f.status, f.acres, f.cells, f.evidence, f.recent_claims_km, f.room_for_claims, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.cells_partly_claimed, fitting(c.claims.map(claimText)), f.outlined, f.checked, c.holding_note, warningOf(c)]]),
     ...layer(base + '_cells', c.cells.map((x) => x.shape),
-      [['CELL', 'C', 40], ['SECTION', 'C', 40], ['LABEL', 'C', 40], ['ACRES', 'N', 10, 2], ['APPROX', 'C', 3], ['CONFLICT', 'C', 10]],
-      c.cells.map((x) => [x.id, x.section, x.label, x.acres, x.approximate ? 'yes' : 'no', x.conflict])),
+      [['CELL', 'C', 40], ['SECTION', 'C', 40], ['LABEL', 'C', 40], ['ACRES', 'N', 10, 2], ['APPROX', 'C', 3], ['CONFLICT', 'C', 10], ['PARTCLAIM', 'C', 3]],
+      c.cells.map((x) => [x.id, x.section, x.label, x.acres, x.approximate ? 'yes' : 'no', x.conflict, stateOf(x.facts, c) === 'part_claimed' ? 'yes' : 'no'])),
   ]);
 }
 

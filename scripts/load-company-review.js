@@ -9,6 +9,8 @@ const path = require('node:path');
 const { connect, explain } = require('../src/db');
 const { loadReviewFile } = require('../src/companies/review-file');
 const { rescoreStaking } = require('../src/sync/scores');
+const { followClaims } = require('../src/sync/targets');
+const { inTransaction } = require('../src/db');
 const { syncClaimOwners } = require('../src/sync/claim-owners');
 
 async function main() {
@@ -32,8 +34,10 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    if (await rescoreStaking(db)) console.log('The scores follow the new tiers.');
-    else console.log('The scores were not worked out again. Run: npm run sync -- prospectivity');
+    if (await rescoreStaking(db)) {
+      await inTransaction(db, () => followClaims(db));
+      console.log('The ranks follow the new tiers.');
+    } else console.log('The ranks were not worked out again. Run: npm run sync -- prospectivity targets');
   } finally {
     await db.end();
   }

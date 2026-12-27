@@ -1,0 +1,215 @@
+// Ranked ground: evidence by kind, open ground around the claims, closeness, blocks, and the evidence settings. Needs the container: npm run db:up
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { connect, createPool, inTransaction } = require('../src/db');
+const { createApp } = require('../src/app');
+const { LAND_INPUTS } = require('../src/sync/scores');
+const targets = require('../src/sync/targets');
+const { createScratchDatabase } = require('./helpers/scratch-database');
+
+let scratch;
+let db;
+let pool;
+let server;
+let base;
+// Sections of about 640 acres, named by column and row.
+const [W, H] = [0.0186, 0.0145];
+const box = (x, y, w, h) => `ST_Multi(ST_MakeEnvelope(${x}, ${y}, ${x + w}, ${y + h}, 4326))`;
+const at = (col, row, dx = 0, dy = 0, w = 1, h = 1) => box(-117 + (col + dx) * W, 39 + (row + dy) * H, w * W, h * H);
+const rows = async (sql, args) => (await db.query(sql, args)).rows;
+const near = (actual, expected, within = 1.5) => assert.ok(Math.abs(actual - expected) <= within, actual + ' is not ' + expected);
+const run = async () => { const r = await targets.syncTargets(db); return r; };
+const point = (col, row, east = 0.5, north = 0.5) => `ST_SetSRID(ST_MakePoint(${-117 + (col + east) * W}, ${39 + (row + north) * H}), 4326)`;
+const target = async (id, part = 'free') => (await rows('SELECT found FROM app.section_target WHERE section_id = $1 AND part = $2', [id, part]))[0]?.found ?? null;
+const ground = async (id) => Object.fromEntries((await rows('SELECT part, acres::float8 AS acres, acres_nm::float8 AS nm FROM app.section_open WHERE section_id = $1', [id])).map((r) => [r.part, [r.acres, r.nm]]));
+
+async function claim(serial, geom, { type = 'lode', acres = 20.66, days = 1000, tier } = {}) {
+  await db.query(`INSERT INTO claims.claim (serial_number, claim_type, disposition, is_open, geo_state, blm_created, first_seen, last_seen, acres, geom)
+                  VALUES ($1, $2, 'Active', true, 'NV', now() - $3 * interval '1 day', now(), now(), $4, ${geom ?? 'NULL'})`, [serial, type, days, acres]);
+  if (tier) await db.query('INSERT INTO claims.claim_owner (serial_number, holders, tier) VALUES ($1, 1, $2)', [serial, tier]);
+}
+async function mine(id, name, geom, status = 'Producer', { counts = true } = {}) {
+  await db.query(`INSERT INTO geo.mrds (dep_id, site_name, dev_status, geom) VALUES ($1, $1, $2, ${geom})`, [id, status]);
+  await db.query("INSERT INTO geo.mrds_commodity (dep_id, line, name, code, importance, counts, why_not) VALUES ($1, 1, $2, 'X', 'Primary', $3, $4)", [id, name, counts, counts ? null : 'placer']);
+}
+
+test.before(async () => {
+  scratch = await createScratchDatabase('targets');
+  db = await connect({ database: scratch.name });
+  pool = createPool({ database: scratch.name });
+  server = createApp({ db: pool, sync: { running: false, start: () => true } }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  base = 'http://127.0.0.1:' + server.address().port;
+});
+test.after(async () => {
+  if (server) { server.closeAllConnections(); server.close(); }
+  await pool?.end();
+  await db?.end();
+  await scratch.drop();
+});
+
+// Two rows of six sections, S00 to S51 (column, row), all BLM land; the last column is another township.
+test.beforeEach(async () => {
+  await db.query(`TRUNCATE claims.claim, claims.claim_owner, claims.claim_placement, land.state, land.township, land.section, land.surface, land.designation, land.withdrawal, geo.mrds, geo.sample,
+                  geo.assay, geo.deposit, app.section_evidence, app.section_open, app.section_link, app.section_close, app.section_target, app.township_target, meta.sync_run CASCADE`);
+  await db.query("UPDATE meta.setting SET value = 'NV' WHERE key = 'states'");
+  await db.query("UPDATE app.commodity SET mrds_aliases = '{Gold}' WHERE code = 'au'");
+  await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)})`);
+  await db.query(`INSERT INTO land.township VALUES ('T1', 'NV', '1N 1E', ${at(0, 0, 0, 0, 5, 2)}), ('T2', 'NV', '1N 2E', ${at(5, 0, 0, 0, 1, 2)})`);
+  for (let c = 0; c < 6; c += 1) for (let r = 0; r < 2; r += 1) await db.query(`INSERT INTO land.section (section_id, plss_id, state, label, geom) VALUES ($1, $2, 'NV', $1, ${at(c, r)})`, ['S' + c + r, c === 5 ? 'T2' : 'T1']);
+  await db.query(`INSERT INTO land.surface (agency_code, admin_state, land_class, geom) VALUES ('BLM', 'NV', 'open', ${at(0, 0, 0, 0, 6, 2)})`);
+  for (const source of new Set(['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_plss', ...LAND_INPUTS])) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
+});
+
+test('each kind of evidence counts once, whatever its grade, and support alone never lifts ground', () => {
+  const rules = { records: 63, evidence: 64 | 128, support: 256 | 512 };
+  const rank = (facts, r = rules) => targets.judge(facts, r)?.rank ?? null;
+  assert.deepEqual([rank(0), rank(1), rank(1 | 2 | 8), rank(64), rank(64 | 128), rank(1024)], [null, 1, 1, 1, 1, 1]);
+  assert.deepEqual([rank(1 | 64), rank(1 | 1024), rank(1 | 64 | 1024)], [2, 2, 3]);
+  assert.deepEqual([rank(256), rank(256 | 512), rank(256 | 1), rank(256 | 1024), rank(256 | 64), rank(256 | 64 | 1)], [0, 0, 2, 2, 1, 2]);
+  assert.equal(rank(1, { ...rules, records: 2 }), null, 'a kind of record not counted');
+  assert.equal(rank(256 | 1, { ...rules, support: 0 }), 1, 'left out');
+});
+
+test('what lies within 2 km is stored by kind; nothing found, low values and records only shown do not count', async () => {
+  await mine('1', 'Gold', point(0, 0));
+  await mine('2', 'Gold', point(3, 0), 'Producer', { counts: false });
+  // One section is about 1.6 km wide: from the middle of S00, S10 and S20's edge at 2.4 km.
+  await db.query(`INSERT INTO geo.sample (sample_key, medium, au, au_rank, geom) VALUES ('a', 'soil', 0.4, 80, ${point(5, 0)}), ('b', 'rock', 0.4, 49, ${point(5, 0)}), ('c', 'sediment', -1, 99, ${point(5, 0)})`);
+  await run();
+  const facts = Object.fromEntries((await rows("SELECT section_id AS id, facts FROM app.section_evidence WHERE commodity_code = 'au'")).map((r) => [r.id, r.facts]));
+  assert.deepEqual([facts.S00, facts.S10, facts.S20, facts.S30, facts.S50], [1, 1, undefined, undefined, 128]);
+  assert.deepEqual([(await target('S00')).l_au, await target('S20')], [1, null]);
+});
+
+test('open ground: a true outline closes exactly itself, a named quarter only what its claims use', async () => {
+  const quarter = (c) => at(c, 0, 0, 0, 0.5, 0.5);
+  const acres = Number((await rows("SELECT ST_Area(geom::geography) / 4046.8564224 AS a FROM land.section WHERE section_id = 'S00'"))[0].a);
+  await claim('P', at(0, 0, 0, 0, 0.25, 0.25), { type: 'placer', acres: 40 });
+  await claim('L', quarter(1));
+  for (let i = 0; i < 4; i += 1) await claim('F' + i, quarter(2));
+  for (let i = 0; i < 8; i += 1) await claim('E' + i, quarter(3));
+  await claim('N', null);
+  await db.query(`INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, reading, geom) VALUES ('N', 'S40', '{NE}', 'listed_section', 'as_written', ${at(4, 0, 0.5, 0.5, 0.5, 0.5)})`);
+  await db.query(`INSERT INTO land.withdrawal (agency, case_number, product_code, disposition, mineral_segregation, first_seen, last_seen, geom) VALUES ('BLM', 'W', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), ${at(0, 1)})`);
+  await db.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, geom) VALUES ('wilderness', 'Quiet', 'BLM', 'blm_wilderness_wsa', true, ${at(1, 1)})`);
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  await run();
+  const s = async (id) => ground(id);
+  near((await s('S00')).free[0], acres * 15 / 16);
+  assert.equal((await s('S00')).partly, undefined);
+  let g = await s('S10');
+  near(g.free[0], acres * 0.75); near(g.partly[0], acres / 4 - 20.66);
+  g = await s('S20'); near(g.partly[0], acres / 4 - 4 * 20.66);
+  g = await s('S30'); near(g.free[0], acres * 0.75); assert.equal(g.partly, undefined, 'eight lodes fill it');
+  g = await s('S40'); assert.equal(g.free, undefined); near(g.partly[0], acres - 20.66);
+  g = await s('S01'); near(g.free[0], acres); near(g.free[1], 0);
+  assert.deepEqual(await s('S11'), {}, 'wilderness');
+  // The outline mode judges its cells by the same shares.
+  assert.equal(targets.CLAIM_ACRES, 20.66);
+});
+
+test('blocks join open ground of one rank side by side, never across a corner, a rank or a township line', async () => {
+  await db.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, geom) VALUES ('acec', 'A', 'BLM', 'blm_acec', true, ${at(1, 0)}), ('acec', 'B', 'BLM', 'blm_acec', true, ${at(0, 1)})`);
+  await targets.stageOpen(db);
+  await inTransaction(db, async () => {
+    await targets.storeOpen(db, ['NV']);
+    // S00 touches S11 at a corner only. S11, S21, S20 of rank 1; S31 of rank 2; S40 and S50 of rank 1, a township line between them.
+    for (const [id, facts] of [['S00', 1], ['S11', 1], ['S21', 2], ['S20', 64], ['S31', 65], ['S40', 1], ['S50', 1]]) await db.query("INSERT INTO app.section_evidence VALUES ($1, 'au', $2)", [id, facts]);
+    await targets.rebuildBlocks(db);
+  });
+  const acres = (await ground('S00')).free[0];
+  const room = (n) => Math.floor((n * acres) / 20.66);
+  const of = async (id) => { const f = await target(id); return [f.l_au, f.r_au]; };
+  assert.deepEqual(await of('S00'), [1, room(1)]);
+  for (const id of ['S11', 'S21', 'S20']) { const [rank, r] = await of(id); assert.equal(rank, 1); near(r, room(3), 1); }
+  assert.deepEqual([(await of('S31'))[0], (await of('S40')), (await of('S50'))], [2, [1, room(1)], [1, room(1)]]);
+  const t = (await rows("SELECT found FROM app.township_target WHERE plss_id = 'T1'"))[0].found;
+  assert.deepEqual([t.n_au_1, t.n_au_2, t.a_au], [5, 1, 2]);
+  near(t.t_au_1, room(3), 1);
+});
+
+test('closeness: touching first, by period, stronger with size; other kinds of claim and old ones do not count', async () => {
+  await claim('NEW', at(0, 0), { type: 'placer', acres: 640, days: 10, tier: 'large' });
+  await claim('OLDER', at(5, 1), { type: 'placer', acres: 640, days: 100 });
+  await claim('MILL', at(3, 0, 0.5, 0.5, 0.01, 0.01), { type: 'mill site', acres: 5, days: 3 });
+  await claim('ANCIENT', at(3, 1, 0.5, 0.5, 0.01, 0.01), { type: 'mill site', acres: 5, days: 2000 });
+  await run();
+  const c = async (id, days) => (await target(id))?.['c' + days] ?? null;
+  assert.deepEqual([await c('S10', 30), await c('S20', 30), await c('S30', 30), await c('S40', 30)], [4, 2, 1, 1]);
+  assert.deepEqual([await c('S51', 365), await c('S50', 90), await c('S50', 180)], [null, null, 4], 'the claimed section itself has no open ground left');
+  assert.equal((await target('S10')).l_au, undefined, 'evidence plays no part');
+  const weight = async () => (await rows("SELECT weight::float8 AS w FROM app.section_close WHERE section_id = 'S10' AND days = 30"))[0].w;
+  const was = await weight();
+  await db.query("UPDATE claims.claim_owner SET tier = 'untracked'");
+  await inTransaction(db, () => targets.rebuildClose(db));
+  assert.ok(Math.abs(was / await weight() - 3) < 0.01, 'a large company counts three times');
+
+  // Only the ground in reach of the claims of one holder: the same as working out everything.
+  await db.query("INSERT INTO claims.claimant (id, name_raw, name_norm, is_masked) VALUES (7, 'A', 'A', false) ON CONFLICT DO NOTHING");
+  await db.query("UPDATE claims.claim_owner SET tier = 'large', claimant_id = 7");
+  await db.query("INSERT INTO claims.claim_holder (serial_number, claimant_id, basis, source_code, first_seen, last_seen) VALUES ('NEW', 7, 'source', 'claims_nv', now(), now())");
+  const all = () => rows('SELECT section_id, part, days, round(metres::numeric, 1) AS m, round(claims::numeric, 3) AS n, round(weight::numeric, 4) AS w FROM app.section_close ORDER BY 1, 2, 3');
+  await inTransaction(db, () => targets.followClaims(db, [7]));
+  const some = await all();
+  await inTransaction(db, () => targets.rebuildClose(db));
+  assert.deepEqual(some, await all());
+});
+
+test('a section without open ground left still tells the claims entered near it', async () => {
+  await db.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, geom) VALUES ('wilderness', 'Quiet', 'BLM', 'blm_wilderness_wsa', true, ${at(0, 0)})`);
+  await claim('ALL', at(0, 0), { type: 'placer', acres: 640, days: 10 });
+  await claim('FAR', at(5, 1), { type: 'placer', acres: 640, days: 5 });
+  await claim('N', null, { days: 100 });
+  await db.query(`INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, reading, geom) VALUES ('N', 'S01', '{NE}', 'listed_section', 'as_written', ${at(0, 1)})`);
+  await run();
+  const { readRanked } = require('../src/ranked');
+  const r = await readRanked(db, 'S00');
+  assert.deepEqual([r.parts, r.close.map((c) => [c.days, c.metres, c.claims, c.rank])], [[], [[30, 0, 1, 4], [90, 0, 1, 4], [180, 0, 2, 4], [365, 0, 2, 4]]]);
+  assert.ok((await readRanked(db, 'S10')).close[0].metres < 50, 'measured the stored way where ground is open');
+});
+
+test('room for other minerals never joins across ground closed to them', async () => {
+  await db.query(`INSERT INTO land.withdrawal (agency, case_number, product_code, disposition, mineral_segregation, first_seen, last_seen, geom) VALUES ('BLM', 'W', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), ${at(2, 0, 0, 0, 1, 2)})`);
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  await claim('C', at(2, 0, 0.5, 0.5, 0.25, 0.25), { type: 'placer', acres: 40, days: 10 });
+  // Both sides in one step of distance.
+  await run();
+  await db.query("UPDATE app.section_close SET metres = 100");
+  await inTransaction(db, () => targets.rebuildBlocks(db));
+  const [west, east] = [await target('S00'), await target('S40')];
+  assert.equal(west.q30, east.q30, 'one block for metals');
+  assert.ok(Math.abs(west.qn30 - Math.floor(west.q30 * 4 / 10)) <= 3 && Math.abs(east.qn30 - west.qn30) <= 1, JSON.stringify([west, east]));
+});
+
+test('a commodity followed again has its ground at once', async () => {
+  await mine('1', 'Gold', point(0, 0));
+  await mine('2', 'Silver', point(0, 0));
+  await run();
+  const send = (method, path, body) => fetch(base + '/api/commodities' + path, { method, headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  assert.equal((await target('S00')).l_ag, 1);
+  assert.equal((await send('DELETE', '/ag')).status, 200);
+  await run();
+  assert.equal((await target('S00')).l_ag, undefined);
+  assert.ok([200, 201].includes((await send('POST', '', { code: 'ag' })).status));
+  assert.equal((await target('S00')).l_ag, 1);
+});
+
+test('the settings of what counts are saved, checked, and change the ranks at once', async () => {
+  await db.query(`INSERT INTO geo.sample (sample_key, medium, au, au_rank, geom) VALUES ('s', 'sediment', 0.4, 80, ${point(0, 0)})`);
+  await mine('9', 'Gold', point(5, 0), 'Occurrence');
+  await run();
+  const send = async (method, body) => { const r = await fetch(base + '/api/rules/evidence', { method, headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, data: await r.json() }; };
+  const { data } = await send('GET');
+  assert.deepEqual([data.samples, data.records.length, data.km], [{ rock: 'evidence', soil: 'evidence', sediment: 'support', concentrate: 'support' }, 6, 2]);
+  const l = async (id) => (await target(id))?.l_au ?? null;
+  assert.deepEqual([await l('S00'), await l('S50')], [0, 1]);
+  const samples = { ...data.samples, sediment: 'evidence' };
+  assert.equal((await send('PUT', { samples, records: ['producer'] })).status, 200);
+  assert.deepEqual([await l('S00'), await l('S50')], [1, null]);
+  for (const wrong of [{}, { samples }, { samples: { ...samples, rock: 'x' }, records: [] }, { samples, records: ['mine'] }, { samples: { rock: 'off', soil: 'off', sediment: 'support', concentrate: 'off' }, records: [] }]) assert.equal((await send('PUT', wrong)).status, 400);
+  assert.equal((await send('PUT', { samples: data.samples, records: data.records })).status, 200);
+  assert.deepEqual([await l('S00'), await l('S50')], [0, 1]);
+});

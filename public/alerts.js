@@ -81,13 +81,13 @@ function describe(a) {
   if (a.kind === 'ground_open') {
     return {
       text: place(d) + ': ' + plural(a.n, 'claim') + ' closed by BLM ' + (d.from === d.to ? 'about ' + date(d.from) : 'between about ' + date(d.from) + ' and ' + date(d.to)) +
-        ', on ground likely open: no open claim is recorded on it' + (d.acres ? ' (' + count(d.acres) + ' acres on record)' : '') + '. ' +
-        plural(d.openClaims, 'open claim') + ' in the township. Land status is not checked.',
+        ', on ground likely open: no active claim is recorded on it' + (d.acres ? ' (' + count(d.acres) + ' acres on record)' : '') + '. ' +
+        plural(d.openClaims, 'active claim') + ' in the township. Land status is not checked.',
       links: [el('a', { href: '/falling-open.html?when=alt&ground=open' + at(d) }, 'Falling open map'), explorer(d, 'Explorer, for the land status')],
     };
   }
   if (a.kind === 'candidate_conflict') {
-    const parts = [d.claimed > 0 ? plural(d.claimed, 'cell') + ' now claimed' : null, d.closed > 0 ? plural(d.closed, 'cell') + ' now closed to ' + d.commodity.toLowerCase() : null].filter(Boolean);
+    const parts = [d.claimed > 0 ? plural(d.claimed, 'cell') + ' now claimed' : null, d.partClaimed > 0 ? plural(d.partClaimed, 'cell') + ' with a new claim in the quarter section' : null, d.closed > 0 ? plural(d.closed, 'cell') + ' now closed to ' + d.commodity.toLowerCase() : null].filter(Boolean);
     const who = d.claims.map((c) => (c.name || c.serial) + (c.holder ? ', ' + c.holder + (c.inferred ? ' (inferred)' : '') : ', no holder known yet')).join('; ');
     return {
       text: d.name + ' (' + d.commodity.toLowerCase() + ', ' + a.state + '): of its ' + plural(d.cells, 'cell') + ', ' + parts.join(' and ') + '.' +

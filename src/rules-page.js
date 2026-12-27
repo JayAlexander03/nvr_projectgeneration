@@ -9,6 +9,7 @@ const { waiting } = require('./sync/land-rules');
 const { mappedStates } = require('./sync/cell-minerals');
 const { someSectionsSql } = require('./sync/scores');
 const { applyRules, liftRules, capOf, within, managerName, TYPE_KEY, SUBJECT, READ_BY_NAME, READ_CLOSED, CASE_CLOSED } = require('./land-rules');
+const { RANK } = require('./ranked');
 const { readFile, readAddress, outlineOf } = require('./area-source');
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
@@ -438,14 +439,14 @@ const readingOf = (s) => {
 
 // Compares the ground as scored with the ground under the settings now laid over it.
 async function measureChange(db) {
-  const [minEvidence, minOpen] = [Number(await getSetting(db, 'ground_min_evidence')), Number(await getSetting(db, 'ground_min_open'))];
+  const minOpen = 1; // percent: a section is ranked for whatever open ground it has
   const touches = 'EXISTS (SELECT 1 FROM pg_temp.rule_changed c WHERE ST_Intersects(c.geom, s.geom))';
   const pick = (id) => `mod(hashtext(${id}) & 2147483647, 100000)`; // the same sections at every preview
   const scored = "EXISTS (SELECT 1 FROM app.cell_land l WHERE l.grid_level = 'section' AND l.cell_id = s.section_id)";
   const all = async (rate) => (await db.query(`SELECT s.section_id AS id FROM land.section s WHERE ${pick('s.section_id')} < $1 AND ${touches} AND ${scored}`, [rate])).rows.map((r) => r.id);
   const good = async (rate) => (await db.query(
-    `SELECT s.section_id AS id FROM land.section s WHERE s.section_id IN (SELECT cell_id FROM app.cell_mrds WHERE grid_level = 'section' AND round(score::numeric) >= $2)
-        AND ${pick('s.section_id')} < $1 AND ${touches} AND ${scored}`, [rate, minEvidence])).rows.map((r) => r.id);
+    `SELECT s.section_id AS id FROM land.section s WHERE s.section_id IN (SELECT e.section_id FROM app.section_evidence e JOIN app.commodity_shown k ON k.code = e.commodity_code AND k.holding IN ('claim', 'depends') WHERE ${RANK('e.facts')} >= 1)
+        AND ${pick('s.section_id')} < $1 AND ${touches} AND ${scored}`, [rate])).rows.map((r) => r.id);
   // How many are touched, from one in a hundred, tells how many of them can be looked at.
   const choose = async (ask, most) => {
     let rate = 100000;
@@ -469,9 +470,9 @@ async function measureChange(db) {
     `SELECT c.code, c.name, count(*) FILTER (WHERE now >= $2 AND NOT was >= $2)::int AS gained, count(*) FILTER (WHERE was >= $2 AND NOT now >= $2)::int AS lost
        FROM (SELECT c.code, c.name, c.priority, round((CASE WHEN c.is_metal THEN a.metal ELSE a.nonmetal END)::numeric) AS now, round((CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END)::numeric) AS was
                FROM app.commodity c JOIN app.mineral n ON n.code = c.code AND n.holding IN ('claim', 'depends')
-               JOIN app.cell_mrds m ON m.commodity_code = c.code AND m.grid_level = 'section' AND round(m.score::numeric) >= $3 AND m.cell_id = ANY ($1)
-               JOIN pg_temp.rule_after a ON a.id = m.cell_id JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = m.cell_id) c
-      GROUP BY c.code, c.name, c.priority ORDER BY c.priority`, [ground.ids, minOpen, minEvidence]);
+               JOIN app.section_evidence m ON m.commodity_code = c.code AND m.section_id = ANY ($1) AND ${RANK('m.facts')} >= 1
+               JOIN pg_temp.rule_after a ON a.id = m.section_id JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = m.section_id) c
+      GROUP BY c.code, c.name, c.priority ORDER BY c.priority`, [ground.ids, minOpen]);
   const up = (n, by) => Math.round(Number(n) * by);
   return {
     sections: Math.round(wide.ids.length * wide.scale), exact: wide.scale === 1 && ground.scale === 1,

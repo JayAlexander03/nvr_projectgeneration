@@ -82,7 +82,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/scores.js`, `public/commodities.html`, `public/commodities.js` | Reads and blends the scores; the Commodities page: priority, weights, MRDS names |
 | `scripts/check-districts.js`, `scripts/sample-sections.js` | The Phase 3 acceptance checks: `npm run check:districts` (reads `docs/known-districts.csv`) and `npm run check:sections` (`-- --write` writes `docs/sample-sections.csv`) |
 | `db/migrations/025_candidates.sql` | `land.township_cells` (which townships have their cells) and more on `land.quarter_quarter`, `app.candidate`, `app.candidate_cell` and `app.alert`; the settings `cell_min_overlap_acres` and `cell_closed_percent` |
-| `src/ground-cells.js`, `public/ground-cells.js` | Ground to stake by 40-acre cell: which townships of a view are worth reading, each cell judged for every commodity, and drawing them on the Explorer |
+| `db/migrations/056_ranked_ground.sql`, `src/sync/targets.js`, `src/ranked.js`, `public/ranked.js` | Ranked ground: step `targets` (evidence, open ground around the claims, closeness, blocks), reading it for reports and candidates and the settings of what counts, and its colours on the map |
 | `src/cells.js` | The 40-acre cells: copies a township from BLM once, cuts ground without BLM cells, and judges each cell free, partly closed, private, closed or claimed (`readFacts`) |
 | `src/candidates.js`, `public/candidates.html`, `public/candidates.js` | Saves, lists and reads candidates; the Candidates page |
 | `public/outline.js` | The outline mode of the Explorer |
@@ -93,7 +93,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/040_market_prices.sql`, `src/bcentral.js`, `src/sync/market-prices.js`, `test/market-prices.test.js` | Daily metal prices: the table `app.market_price`, the client of the Central Bank of Chile, the step `market-prices` |
 | `db/migrations/041_monthly_prices.sql`, `src/worldbank.js`, `src/unzip.js`, `src/sync/monthly-prices.js`, `test/monthly-prices.test.js` | Monthly prices of 13 minerals: the client of the World Bank's page, one file out of a zip, the Excel reading and the step `monthly-prices`; in `app.market_price` as series `wb:...` |
 | `db/migrations/034_minerals.sql` | `app.mineral` (the 76 minerals that can be followed: names in the records, on the 2025 critical list or not, how held on federal land), `app.commodity.removed_at`, the view `app.commodity_shown` |
-| `db/migrations/032_ground_to_stake.sql`, `033_ground_counts.sql` | Ground to stake: the view `app.section_ground`, the counts `app.township_ground` with `app.rebuild_township_ground()`, and the settings `ground_min_evidence` (60) and `ground_min_open` (50) |
+| `db/migrations/032_ground_to_stake.sql`, `033_ground_counts.sql` | The former Ground to stake. The tables are still filled, but no page reads them since 27 December 2026 |
 | `src/hub.js`, `src/sync/usfs-withdrawals.js` | Reads a dated copy from ArcGIS Hub; step `usfs-withdrawals` |
 | `db/migrations/036_mines_all_minerals.sql`, `037_known_deposits.sql`, `038_more_sample_figures.sql`, `039_kind_from_repeats.sql` | Step 5 of the vision: `geo.mrds.deposit_kind` (lode, placer, both); `geo.deposit`, `app.section_deposit`, the view `app.section_deposit_ground` and its township counts; ranks of 27 more minerals in `geo.sample` |
 | `src/sync/mines.js`, `src/sync/mine-minerals.js` | Steps `mines-*`: mine records of the USGS and nine states, and `markMineRepeats`, so that a mine counts once; the words and codes for each of the 76 minerals |
@@ -102,7 +102,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
 | `src/sync/geochem.js` | Steps `geochem` and `township-geochem`: USGS samples, their ranks, and a figure per township |
 | `db/migrations/044_shown_beside_the_scores.sql`, `src/sync/assays.js`, `src/sync/reports.js`, `src/sync/potential.js`, `src/sync/oregon-text.js` | Six sources shown beside the scores, never in them: tables `geo.assay`, `geo.assay_value`, `geo.report`, `geo.potential`, `app.assay_level`, the column `geo.mrds.geology`; steps `assays-emri`, `assays-nm`, `assays-or`, `reports-nv`, `potential-ut` |
-| `src/sync/steps.js` | The 68 sync steps in running order; add new ones here |
+| `src/sync/steps.js` | The 76 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -111,7 +111,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 328 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 356 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -188,15 +188,18 @@ claimant names, so it belongs with Phase 2.
 | Geography | AZ, CA, CO, ID, MT, NV, NM, OR, UT, WA, WY |
 | Commodities at launch | Gold, silver, copper, rare earth elements, fluorite. More will follow, chosen by price, market and the government's critical minerals (owner, 26 December 2026) |
 | Sync | Weekly; the app starts it by itself, at start or while open, when a source is more than 7 days old, and Windows can start it when the app is closed (`npm run sync:schedule`). Claude has no part in it (owner, 26 December 2026); every sync keeps dated history |
-| Scores | Two separate scores per grid cell and commodity: prospectivity and availability |
-| Prospectivity (v1) | 60% MRDS points matching the commodity (commod1 to commod3), 40% recent staking within 5 km. Weights are editable |
+| Scores | Availability per grid cell; what a commodity is ranked by is evidence, kept apart from it |
+| Prospectivity (v1) | Retired on 27 December 2026 for Ranked ground (section 10). It was 60% MRDS points, 40% recent staking within 5 km |
+| Evidence | Yes or no, never a grade; three kinds within 2 km (mineral record, geochemistry, known deposit), each counted once. Rock and soil samples are evidence, stream sediment and concentrates only support; the Rules page changes that (owner, 27 December 2026) |
+| Rankings | Two, never mixed: evidence, or closeness to recent claims (owner, 27 December 2026) |
+| Claimed ground | A true outline closes exactly itself. Of a quarter section BLM only names, the acres of its claims are taken off and the rest is "partly claimed"; it can be saved with a warning (owner, 27 December 2026) |
 | MRDS points | Those in the cell or within 5 km of its edge count, for townships and sections alike (owner, 25 December 2026) |
 | Recent staking | Lode and placer claims BLM entered in the last 90 days, in the cell or within 5 km of its edge (owner, 25 December 2026) |
 | No district bias | Ground is scored blind, from the loaded evidence only (owner, 25 December 2026). No list of known districts may feed a score, a weight or a ranking. `docs/known-districts.csv` is read only by `npm run check:districts`, a test run by hand after the scores exist |
-| Competitor staking | Raises prospectivity of neighbouring ground, weighted by claimant tier: large tracked company 3, other tracked company 2, untracked company 1, Private Individuals 0.5 |
+| Competitor staking | Weighs in the closeness ranking only, by claimant tier: large tracked company 3, other tracked company 2, untracked company 1, Private Individuals 0.5 |
 | Large company | Market capitalization above US$100 million |
 | Availability | Share of the cell that is open land and not covered by an active claim |
-| Active claims | Never available; candidates must not overlap them. A quarter-quarter counts as claimed when an active claim footprint covers 0.1 acre of it or more; less is a hairline along a shared boundary (owner, 25 December 2026; before that, any touch) |
+| Active claims | The word for claims in force everywhere in the app, never "open claims" (owner, 27 December 2026). Ground a claim takes up is never available. A claim counts on a quarter-quarter from 0.1 acre; less is a hairline along a shared boundary (owner, 25 December 2026) |
 | Base map | OpenStreetMap only. The owner decided on 25 December 2026 that "never query a government server at map time" covers background tiles too, so no USGS topographic tiles |
 | Map library | MapLibre GL JS as an npm dependency, served by the app from `node_modules`; nothing is fetched from a CDN |
 | Availability | Computed in Phase 3 with prospectivity, not in Phase 1 (owner, 25 December 2026) |
@@ -238,7 +241,7 @@ claimant names, so it belongs with Phase 2.
 | Activity | Hotspot map of new claims across the 11 states, plus Notices and Plans of Operations | 90 days or 12 months, time slider, filter by claimant or claim type |
 | Companies | Stakers ranked by recent activity and market capitalization; a profile per company | Tag unmatched claimants to a parent company and ticker |
 | Candidates | Saved areas as a pipeline, each with scores, land status, neighbouring claimants | Change status, comment, export outline |
-| Falling open | Claims recently closed or past their next payment date, ranked by prospectivity of the ground | Open in Explorer, save as candidate |
+| Falling open | Claims recently closed or past their next payment date, ranked by evidence on the open ground | Open in Explorer, save as candidate |
 | Commodities | Priority list, MRDS aliases, critical-mineral status, weights | Edit weights and aliases |
 | Rules | Every land layer in three groups, National, State and Special, with what it counts as and why; own areas; history | Set a layer, one state or one area to Closed, Metals only, Conditional or Open; preview, apply, undo; add an area from a file or a map address |
 | Data health | Last sync per source, counts, snapshot dates, warnings | Run a sync, import a manual report export |
@@ -937,6 +940,19 @@ The owner asked for less text. Agreed in two steps, display only: no data, score
 - **Data health headline:** "The last sync did not finish" now only for a sync that stopped. A source that failed while the others were read is counted: "Data is up to date, but 1 source failed", with its name below.
 - **Needs attention** on Data health holds what failed or asks for a decision. Known gaps and routine notes are folded below it. `ROUTINE` in `src/health.js` lists the sentences known as routine; a warning with any other sentence stays in view, so a new one is never hidden, and a changed wording comes back into view.
 - Not started, from the same list of suggestions: notes behind an "i" on the other pages, a shorter menu, tighter tables, a list of the best ground.
+
+### Ranked ground, 27 December 2026 (migrations 056 and 057)
+
+Step 1 of five agreed with the owner for the Explorer (one view at a time, judged by eye on the map, no list or table). The next steps: 2 Recent staking, 3 Open ground and lands, 4 Geology with geophysics (needs GDAL: ask before installing), 5 Closed claims by company. The owner looks after each before the next starts. Activity and Falling open go into the Explorer once its views do all they do.
+
+- **Evidence** (`app.section_evidence`): bits of what lies within `evidence_km` (2) of each section, whatever the settings count, so that a change on the Rules page only ranks again (about 15 seconds) and never searches again. `judge` in `src/sync/targets.js` and `RANK` in `src/ranked.js` read them the same way.
+- **Open ground** (`app.section_open`): the shape and acres of each section, `free` and `partly` (partly claimed). A claim shape is a true outline when it is at most 1.3 times the acres recorded (`claim_exact_ratio`): the two groups are far apart. True outlines are 96% of the lode claims of New Mexico, 43% of Utah, 11% of Wyoming and 0.1% of Nevada. One lode in a quarter section leaves about 87% of it, four 48%, eight nothing. A claim without a shape is spread over the sections named for it.
+- **Closeness** (`app.section_close`) and **blocks** (`app.section_target`, `app.township_target`): see the glossary. The least room is applied in the browser, so it changes at once.
+- **On the map**: up to four commodities; the strongest fills, stripes mark a second. Ground that is not open can be shown hatched; it is never ranked and cannot be saved. The 40-acre cells are no longer coloured, since open ground is now cut exactly; they are used for outlining.
+- **New claim beside a candidate**: the serial numbers on each cell are kept when it is saved (`claims_known`); any other one there raises an alert.
+- **Time**: `npm run sync -- targets` takes about 6 minutes.
+- **Checked**: 24 of 25 known districts have two or three kinds of evidence, which 5% (gold, silver) or fewer of all sections have. The 25th, the Zuni Mountains, lies 9.5 km from its nearest mapped fluorite record: the point in the list is rough.
+- **To know**: rock samples are mostly but not always in place (some are float, dumps or drill core). No open source of heavy mineral concentrates for the whole West answers programs; the setting works on the 434 held (Oregon 412, Earth MRI 18, New Mexico 4). The USGS concentrate file could be downloaded by hand in a browser and loaded later.
 
 ### Closed land the app still misses (not built)
 

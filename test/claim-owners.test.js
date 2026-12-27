@@ -245,7 +245,7 @@ test('a claim counts once, at the highest tier among its holders', async () => {
 
   const r = await syncClaimOwners(db);
   assert.equal(r.status, 'ok');
-  assert.equal(r.message, 'Open claims by tier of their lead holder: large company 3, tracked company 2, untracked 5, ' +
+  assert.equal(r.message, 'Active claims by tier of their lead holder: large company 3, tracked company 2, untracked 5, ' +
     'Private Individuals 1, no holder known 0.');
   const got = Object.fromEntries((await owners()).map((o) => [o.serial, o]));
   assert.deepEqual(got.NV1, { serial: 'NV1', lead: 'MAJOR SUB', tier: 'large', holders: 3, inferred: false, masked: true,

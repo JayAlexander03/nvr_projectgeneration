@@ -178,8 +178,8 @@ async function readMarket(db, ready, now) {
        FROM (SELECT DISTINCT ON (series) series, day, value FROM app.market_price ORDER BY series, day DESC) l`,
     [SPANS.map(([key]) => key), SPANS.map(([, , span]) => span), SPANS.map(([, , , gap]) => gap), now, OLD_DAYS, OLD_MONTH_DAYS]
   );
-  // Sections with ground to stake, of every commodity followed, whether or not it has a price here.
-  const ground = Object.fromEntries((await db.query('SELECT commodity_code AS code, sum(sections)::int AS n FROM app.township_ground GROUP BY 1')).rows.map((r) => [r.code, r.n]));
+  // Sections with ranked ground, of every commodity followed, whether or not it has a price here.
+  const ground = !(await require('./sync/targets').isBuilt(db)) ? null : Object.fromEntries((await db.query("SELECT substr(key, 3) AS code, count(DISTINCT section_id)::int AS n FROM app.section_target, jsonb_each(found) WHERE key LIKE 'l\\_%' AND value::int > 0 GROUP BY 1")).rows.map((r) => [r.code, r.n]));
   // How the last reading of a source went, and when it last went well.
   const reading = async (source) => {
     const last = (await db.query("SELECT status, message FROM meta.sync_run WHERE source_code = $1 AND status <> 'running' ORDER BY id DESC LIMIT 1", [source])).rows[0];

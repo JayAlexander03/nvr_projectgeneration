@@ -44,8 +44,8 @@
           <label class="layer"><input type="radio" name="when" value="all"> <span id="when-all">All that is stored</span></label>
         </fieldset>
         <div id="month-bars" aria-hidden="true"></div>
-        <label class="layer"><input type="checkbox" id="ground"> Only ground with no open claim recorded on it now</label>
-        <p class="note">BLM publishes no closing date and no reason. The date used is the day BLM last changed the record, which arrives in large batches, so it is approximate. BLM maps a claim as the quarter sections it touches, so the ground compared is those quarter sections, not the claim's own outline; open claims BLM gives no shape are not compared. <span id="closed-note"></span></p>
+        <label class="layer"><input type="checkbox" id="ground"> Only ground with no active claim recorded on it now</label>
+        <p class="note">BLM publishes no closing date and no reason. The date used is the day BLM last changed the record, which arrives in large batches, so it is approximate. BLM maps a claim as the quarter sections it touches, so the ground compared is those quarter sections, not the claim's own outline; active claims BLM gives no shape are not compared. <span id="closed-note"></span></p>
       </div>
 
       <div id="overdue-box" hidden>
@@ -57,7 +57,7 @@
           <option value="untracked">Untracked</option>
           <option value="private">Private Individuals</option>
         </select>
-        <p class="note">Open claims whose maintenance fee date, as the state listing gives it, has passed. BLM has not closed them, and a listing can be weeks behind a payment, so these may lapse, not will. <span id="overdue-note"></span></p>
+        <p class="note">Active claims whose maintenance fee date, as the state listing gives it, has passed. BLM has not closed them, and a listing can be weeks behind a payment, so these may lapse, not will. <span id="overdue-note"></span></p>
       </div>
 
       <label for="type">Claim type</label>
@@ -81,7 +81,7 @@
     <p id="rank-note" class="note"></p>
     <ol id="hotspots"></ol>
     <p id="mix" class="note"></p>
-    <p class="note">Likely open, on this page, means that no open claim is recorded on the ground. Whether the land itself is open to location (withdrawals, wilderness, surface manager) is shown section by section in the Explorer.</p>
+    <p class="note">Likely open, on this page, means that no active claim is recorded on the ground. Whether the land itself is open to location (withdrawals, wilderness, surface manager) is shown section by section in the Explorer.</p>
   </aside>
 
   <div id="map-wrap">

@@ -1,4 +1,4 @@
-// The Falling open map: claims BLM has closed, and open claims whose payment
+// The Falling open map: claims BLM has closed, and active claims whose payment
 // is overdue, per township. Everything comes from this PC's database; only the
 // background is OpenStreetMap.
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
@@ -38,10 +38,10 @@ async function ask(url) {
 
 const TIERS = { large: 'Large tracked company', tracked: 'Tracked company', untracked: 'Untracked', private: 'Private Individuals', none: 'No holder known' };
 const GROUND = {
-  open: ['Likely open', 'No open claim is recorded on the quarter sections this claim was mapped on. Land status is not checked here.'],
-  partly: ['Open claims on part', 'Open claims are recorded on part of the quarter sections this claim was mapped on.'],
-  claimed: ['Open claims on it', 'Open claims are recorded on all the quarter sections this claim was mapped on.'],
-  unknown: ['No shape', 'BLM gave this claim no shape, so it cannot be compared with the open claims.'],
+  open: ['Likely open', 'No active claim is recorded on the quarter sections this claim was mapped on. Land status is not checked here.'],
+  partly: ['Active claims on part', 'Active claims are recorded on part of the quarter sections this claim was mapped on.'],
+  claimed: ['Active claims on it', 'Active claims are recorded on all the quarter sections this claim was mapped on.'],
+  unknown: ['No shape', 'BLM gave this claim no shape, so it cannot be compared with the active claims.'],
 };
 const HEAT = ['#fdd49e', '#fc8d59', '#e34a33', '#b30000', '#67000d'];
 const STEPS = [1, 5, 20, 50, 200];
@@ -209,15 +209,15 @@ function drawPanel() {
   if (d.list === 'closed') {
     const period = d.when === 'all' ? '' : ' in ' + span(d.days) + ' (since about ' + date(d.since) + ')';
     $('summary').textContent = plural(d.total, 'claim') + ' closed by BLM' + period +
-      (filters.ground ? ', on ground with no open claim recorded on it now' : '') + (what ? ' (' + what + ')' : '') + ', ' + placed +
+      (filters.ground ? ', on ground with no active claim recorded on it now' : '') + (what ? ' (' + what + ')' : '') + ', ' + placed +
       (d.unmapped > 0 ? ' ' + count(d.unmapped) + ' cannot be put in a township: BLM gave no shape, or they lie outside the township grid.' : '');
     const g = d.ground;
     $('mix').textContent = d.total === 0 ? '' :
-      'Likely open, no open claim recorded on the ground: ' + count(g.open ?? 0) + '. Open claims on part of it: ' + count(g.partly ?? 0) +
-      '. Open claims on all of it: ' + count(g.claimed ?? 0) + '. No shape to compare: ' + count(g.unknown ?? 0) + '. ' + byState;
+      'Likely open, no active claim recorded on the ground: ' + count(g.open ?? 0) + '. Active claims on part of it: ' + count(g.partly ?? 0) +
+      '. Active claims on all of it: ' + count(g.claimed ?? 0) + '. No shape to compare: ' + count(g.unknown ?? 0) + '. ' + byState;
     drawMonths(d);
   } else {
-    $('summary').textContent = plural(d.total, 'open claim') + ' with a payment date that has passed' +
+    $('summary').textContent = plural(d.total, 'active claim') + ' with a payment date that has passed' +
       (filters.tier ? ' (tier: ' + TIERS[filters.tier].toLowerCase() + ')' : '') + (what ? ' (' + what + ')' : '') + ', ' + placed +
       (d.unmapped > 0 ? ' ' + count(d.unmapped) + ' cannot be put in a township.' : '');
     const dues = d.buckets.slice(0, 3).map(([due, n]) => 'due ' + date(due) + ': ' + count(n));
@@ -228,11 +228,11 @@ function drawPanel() {
 
   $('hotspots').replaceChildren(...d.top.map((t) => el('li', {},
     el('button', { type: 'button', className: 'plain', onclick: () => showTownship(t.plss_id, t) },
-      el('span', {}, t.label + ', ' + t.state), el('span', { className: 'n' }, (d.commodity && t.prospectivity !== null ? t.prospectivity + ' · ' : '') + plural(t.n, 'claim'))))));
+      el('span', {}, t.label + ', ' + t.state), el('span', { className: 'n' }, (d.commodity && t.evidence !== null ? t.evidence + ' of 3 · ' : '') + plural(t.n, 'claim'))))));
   const ranked = setup.commodities.find((c) => c.code === d.commodity);
   $('rank-note').textContent = ranked
-    ? 'The first figure is the prospectivity of the township for ' + ranked.name.toLowerCase() + ', 0 to 100, from mineral records and recent staking nearby. The map colours still count claims.'
-    : setup.commodities.length === 0 ? 'Ground has not been scored yet, so townships cannot be ranked by prospectivity: run a sync from Data health.' : '';
+    ? 'The first figure is how many of the 3 kinds of evidence of ' + ranked.name.toLowerCase() + ' agree on the best open ground of the township. The map colours still count claims.'
+    : setup.commodities.length === 0 ? 'Ground has not been scored yet, so townships cannot be ranked by evidence: run a sync from Data health.' : '';
   if (d.top.length === 0) $('hotspots').replaceChildren(el('li', { className: 'note' }, 'No township has a claim under these choices.'));
 }
 
@@ -299,7 +299,7 @@ function closedTable(t) {
       el('td', {}, c.serial),
       el('td', {}, (c.name || '') + (c.type ? ' (' + c.type + ')' : '')),
       el('td', { className: 'when' }, date(c.closed),
-        c.basis === 'seen' ? tag('seen', 'The sync that first found this claim gone from the open claims; BLM\'s closed list does not hold it') : null),
+        c.basis === 'seen' ? tag('seen', 'The sync that first found this claim gone from the active claims; BLM\'s closed list does not hold it') : null),
       el('td', { title: GROUND[c.ground][1] }, GROUND[c.ground][0],
         // Only where some of the ground may be free.
         ['open', 'partly'].includes(c.ground) ? el('small', {}, el('a', { href: outlineLink('&closed=' + encodeURIComponent(c.serial)), 'aria-label': 'Outline a candidate on the ground of ' + c.serial }, 'Outline a candidate')) : ''),
@@ -342,24 +342,24 @@ async function showTownship(plssId, known) {
   const narrowed = sent.type || sent.state || (closed ? sent.ground : sent.tier);
   const first = closed
     ? plural(t.total, 'claim') + ' closed by BLM' + (sent.when === 'all' ? '' : ' in ' + span(sent.days))
-    : plural(t.total, 'open claim') + ' with a payment date that has passed';
+    : plural(t.total, 'active claim') + ' with a payment date that has passed';
   $('report-body').replaceChildren(...[
     el('ul', { className: 'facts' },
       el('li', {}, first + (narrowed ? ', under the choices on the left' : '') + '.'),
-      closed && t.total > 0 ? el('li', {}, t.uncovered === 0 ? 'Open claims are recorded on the ground of all of them now, at least in part.'
-        : count(t.uncovered) + ' of them on ground likely open: no open claim is recorded on it now.') : null,
-      el('li', {}, plural(place.openClaims, 'open claim') + ' in this township in all.'),
-      t.scores ? el('li', {}, 'Prospectivity for ' + t.scores.name.toLowerCase() + ': ' + t.scores.prospectivity + ' of 100, with ' + plural(t.scores.points, 'mineral record') + ' in or near the township.' +
+      closed && t.total > 0 ? el('li', {}, t.uncovered === 0 ? 'Active claims are recorded on the ground of all of them now, at least in part.'
+        : count(t.uncovered) + ' of them on ground likely open: no active claim is recorded on it now.') : null,
+      el('li', {}, plural(place.openClaims, 'active claim') + ' in this township in all.'),
+      t.scores ? el('li', {}, 'Evidence of ' + t.scores.name.toLowerCase() + ' on open ground: ' + (t.scores.evidence ?? 0) + ' of 3 kinds, with ' + plural(t.scores.points, 'mineral record') + ' in or near the township.' +
         (t.scores.availability === null ? '' : ' About ' + t.scores.availability + '% of the township is likely open.' +
           (t.scores.metalsOnly >= 1 ? ' That includes ' + t.scores.metalsOnly + '% closed except to metals. ' + t.scores.metalsDoubt : '')) + (t.scores.holdingNote ? ' ' + t.scores.holdingNote : '')) : null),
     el('p', {}, el('a', { href: '/explorer.html#11.5/' + place.lat + '/' + place.lon }, 'Open this township in the Explorer'),
-      ' to see the open claims and the land status, or ', el('a', { href: outlineLink('', '#12/' + place.lat + '/' + place.lon) }, 'outline a candidate here'), '.'),
+      ' to see the active claims and the land status, or ', el('a', { href: outlineLink('', '#12/' + place.lat + '/' + place.lon) }, 'outline a candidate here'), '.'),
     ...(t.total === 0 ? [el('p', {}, 'No claim here under these choices.')] : [
       el('h3', {}, t.total > t.claims.length
         ? (closed ? 'The latest ' : 'The first ') + t.claims.length + ' of ' + count(t.total) + ' claims' : 'The claims'),
       el('div', { className: 'scroll' }, closed ? closedTable(t) : overdueTable(t)),
       el('p', { className: 'foot note' }, closed
-        ? 'Likely open means only that no open claim is recorded on the quarter sections the claim was mapped on; the land may still be withdrawn or closed to location, and an open claim BLM gives no shape is not seen here. The last holder is known only where a state listing still named the claim when this app first read it.'
+        ? 'Likely open means only that no active claim is recorded on the quarter sections the claim was mapped on; the land may still be withdrawn or closed to location, and an active claim BLM gives no shape is not seen here. The last holder is known only where a state listing still named the claim when this app first read it.'
         : 'The payment date is the one the state listing gives. The holder shown is the lead holder: the highest tier among those named for the claim.'),
     ]),
   ].filter(Boolean));
@@ -390,7 +390,7 @@ async function showTownship(plssId, known) {
       (setup.stored.elsewhere === 1 ? 'is' : 'are') + ' stored and not shown.' : '');
   $('overdue-note').textContent = setup.synced.listings ? 'The listings were last copied on ' + date(setup.synced.listings) + '.' : '';
   $('type').append(...setup.types.map((t) => el('option', { value: t }, t[0].toUpperCase() + t.slice(1))));
-  $('rank').prepend(...setup.commodities.map((c) => el('option', { value: c.code }, 'Prospectivity for ' + c.name.toLowerCase())));
+  $('rank').prepend(...setup.commodities.map((c) => el('option', { value: c.code }, 'Evidence of ' + c.name.toLowerCase())));
   $('state').append(...setup.states.map((s) => el('option', { value: s }, s)));
   const form = $('filters');
   form.elements.list.value = filters.list;

@@ -11,6 +11,7 @@
 
 const { getSetting, LOCK_KEY } = require('../sync/run');
 const { nameKey } = require('./review-file');
+const { followClaims, PERIODS } = require('../sync/targets');
 const { rebuildStakingPart, markChanged } = require('../sync/scores');
 const { rebuildClaimOwners } = require('../sync/claim-owners');
 
@@ -81,7 +82,7 @@ async function readStakers(db) {
       marketCapUsd: co.marketCapUsd, marketCapAsof: co.marketCapAsof, isPrivate: co.isPrivate,
       tier: tierOf(co, w.largeUsd), reviewStatus: co.reviewStatus, names: co.names, ...counts('c' + co.id),
     })),
-    // A name that holds no open claim is of no interest until it is tagged.
+    // A name that holds no active claim is of no interest until it is tagged.
     ...names.filter((n) => tally.has('n' + n.name)).map((n) => ({
       key: 'n' + n.name, companyId: null, name: n.name, tier: 'untracked', ruled: n.ruled, ...counts('n' + n.name),
     })),
@@ -286,13 +287,13 @@ function createCompanies(pool) {
       const { result, claimantIds } = await work(db);
       if (claimantIds.length > 0) {
         await rebuildClaimOwners(db, { claimantIds });
-        // A tier weighs in the staking part of the scores, through recent claims only.
+        // A tier weighs in the closeness to recent claims, through recent claims only.
         const weighs = await db.query(
           `SELECT 1 FROM claims.claim_holder h JOIN claims.claim c USING (serial_number)
             WHERE h.claimant_id = ANY ($1) AND ${CURRENT} AND c.is_open AND ${ENTERED} >= ${TODAY} - $2::int LIMIT 1`,
-          [claimantIds, Number(await getSetting(db, 'activity_window_days'))]
+          [claimantIds, Math.max(Number(await getSetting(db, 'activity_window_days')), ...PERIODS)]
         );
-        if (weighs.rowCount > 0) await rebuildStakingPart(db);
+        if (weighs.rowCount > 0) { await rebuildStakingPart(db); await followClaims(db, claimantIds); }
         // The map can colour every claim by tier, old ones too, so its tiles are drawn anew.
         await markChanged(db);
       }

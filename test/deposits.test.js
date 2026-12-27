@@ -102,11 +102,10 @@ test('deposits are read, and mark likely open ground only near one with a resour
   // Fluorite only if it counts as a metal; no uranium: that one has no resource left.
   assert.deepEqual(await rows('SELECT section_id, commodity_code, doubtful FROM app.section_deposit_ground ORDER BY 2'), [
     { section_id: 'NEAR', commodity_code: 'f', doubtful: true }, { section_id: 'NEAR', commodity_code: 'li', doubtful: false }]);
-  assert.deepEqual((await readSetup(db)).byDeposit.sort((a, b) => a.code.localeCompare(b.code)), [{ code: 'f', sections: 1, townships: 1 }, { code: 'li', sections: 1, townships: 1 }]);
   // No score moved.
   assert.deepEqual(await rows('SELECT * FROM app.cell_mrds'), []);
   const li = (await readCellScores(db, 'section', 'NEAR')).commodities.find((c) => c.code === 'li');
-  assert.deepEqual([li.prospectivity, li.ground, li.depositGround], [0, null, { doubtful: false, staked: false }]);
+  assert.deepEqual([li.points, li.claims], [0, 0]);
   const place = await readPlace(db, -116.995, 39.005);
   assert.deepEqual(place.deposits.map((d) => [d.name, d.hasResource, d.codes]), [['Thacker', true, ['f', 'li']], ['Old pit', false, ['ag', 'u']]]);
 });

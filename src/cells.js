@@ -10,7 +10,8 @@ const { getSetting } = require('./sync/run');
 const { shapeFrom } = require('./sync/shape');
 const { GRID, LAND_INPUTS, missingInputs } = require('./sync/scores');
 const { mappedStates } = require('./sync/cell-minerals');
-const { scoreJoins, PROSPECTIVITY, scoredAt } = require('./scores');
+const { isExact, FULL_FROM } = require('./sync/targets');
+const { RANK } = require('./ranked');
 const { townshipName } = require('./tiles');
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
@@ -241,33 +242,40 @@ async function whichTownships(db, { lon, lat, closed, candidate }) {
 // Shares are of the cell, 0 to 1. `usable` is open or private land under no closure; `avail` leaves out
 // private land and whatever a claim covers. `split` is private land over federal minerals that include
 // hardrock, `metals_only` usable ground that is closed except to metals, `unshown` open land where no such minerals are mapped; null where they are not mapped ($3: states that are).
+// `exact` counts the claims whose true outline is known. Of the others BLM only names the quarter section: `used` is the share of the
+// cell they take up if spread evenly over it, and "avail" leaves that out.
 // `plat` is ground nothing closes that may not be open to claims all the same, `plat_nonmetal` the same except to metals.
 // What is left of shape `a` without shape `b`, either missing; and the share of the cell a shape covers.
 const left = (a, b) => `CASE WHEN ${b} IS NULL THEN ${a} ELSE ST_CollectionExtract(ST_Difference(${a}, ${b}, ${GRID}), 3) END`;
 const part = (g) => `least(1, coalesce(ST_Area(${g}) / area, 0))::float8`;
 const FACTS = `
   WITH cell AS MATERIALIZED (
-    SELECT q.qq_id, q.geom, nullif(ST_Area(q.geom), 0) AS area, coalesce(t.state, left(q.plss_id, 2)) = ANY ($3) AS mapped
+    SELECT q.qq_id, q.section_id, q.acres::float8 AS acres, q.geom, nullif(ST_Area(q.geom), 0) AS area, coalesce(t.state, left(q.plss_id, 2)) = ANY ($3) AS mapped
       FROM land.quarter_quarter q LEFT JOIN land.township t USING (plss_id) WHERE q.qq_id = ANY ($1)
   ), pieces AS (
-    SELECT c.qq_id, f.land_class::text AS kind, f.geom, NULL::text AS serial FROM cell c JOIN land.surface f ON f.land_class IN ('open', 'private') AND ST_Intersects(f.geom, c.geom)
-    UNION ALL SELECT c.qq_id, CASE WHEN d.closes_land THEN 'designation' WHEN d.plat_note IS NOT NULL THEN 'plat' ELSE 'study' END, d.geom, NULL FROM cell c JOIN land.designation d ON (d.closes_land OR d.plat_note IS NOT NULL OR d.kind = 'wilderness_study_area') AND ST_Intersects(d.geom, c.geom)
-    UNION ALL SELECT c.qq_id, CASE WHEN w.effect = 'closes_nonmetallic' THEN 'nonmetal' ELSE 'withdrawn' END, w.geom, NULL
+    SELECT c.qq_id, f.land_class::text AS kind, f.geom, NULL::text AS serial, false AS exact, NULL::float8 AS takes FROM cell c JOIN land.surface f ON f.land_class IN ('open', 'private') AND ST_Intersects(f.geom, c.geom)
+    UNION ALL SELECT c.qq_id, CASE WHEN d.closes_land THEN 'designation' WHEN d.plat_note IS NOT NULL THEN 'plat' ELSE 'study' END, d.geom, NULL, false, NULL FROM cell c JOIN land.designation d ON (d.closes_land OR d.plat_note IS NOT NULL OR d.kind = 'wilderness_study_area') AND ST_Intersects(d.geom, c.geom)
+    UNION ALL SELECT c.qq_id, CASE WHEN w.effect = 'closes_nonmetallic' THEN 'nonmetal' ELSE 'withdrawn' END, w.geom, NULL, false, NULL
                 FROM cell c JOIN land.withdrawal w ON w.is_current AND w.effect IS DISTINCT FROM 'open' AND ST_Intersects(w.geom, c.geom)
-    UNION ALL SELECT c.qq_id, CASE WHEN w.plat_effect = 'closes' THEN 'plat' ELSE 'plat_nonmetal' END, w.geom, NULL
+    UNION ALL SELECT c.qq_id, CASE WHEN w.plat_effect = 'closes' THEN 'plat' ELSE 'plat_nonmetal' END, w.geom, NULL, false, NULL
                 FROM cell c JOIN land.withdrawal w ON w.is_current AND w.plat_effect IS NOT NULL AND ST_Intersects(w.geom, c.geom)
-    UNION ALL SELECT c.qq_id, 'hardrock', e.geom, NULL FROM cell c JOIN land.mineral_estate e ON c.mapped AND e.class = 'hardrock' AND ST_Intersects(e.geom, c.geom)
-    UNION ALL SELECT c.qq_id, 'claim', k.geom, k.serial_number FROM cell c JOIN claims.claim k ON k.is_open AND ST_Intersects(k.geom, c.geom)
-    UNION ALL SELECT c.qq_id, 'claim', p.geom, p.serial_number
-                FROM cell c JOIN claims.claim_placement p ON ST_Intersects(p.geom, c.geom) JOIN claims.claim k ON k.serial_number = p.serial_number AND k.is_open
+    UNION ALL SELECT c.qq_id, 'hardrock', e.geom, NULL, false, NULL FROM cell c JOIN land.mineral_estate e ON c.mapped AND e.class = 'hardrock' AND ST_Intersects(e.geom, c.geom)
+    UNION ALL SELECT c.qq_id, 'claim', k.geom, k.serial_number, ${isExact('k')}, claims.acres_taken(k.claim_type, k.acres) / nullif(ST_Area(k.geom), 0) FROM cell c JOIN claims.claim k ON k.is_open AND ST_Intersects(k.geom, c.geom)
+    -- A claim without a shape can lie anywhere in the sections named for it.
+    UNION ALL SELECT c.qq_id, 'claim', c.geom, p.serial_number, false, claims.acres_taken(k.claim_type, k.acres) / nullif(ST_Area(s.geom), 0)
+                     / (SELECT count(*) FROM claims.claim_placement o WHERE o.serial_number = p.serial_number)
+                FROM cell c JOIN land.section s USING (section_id) JOIN claims.claim_placement p USING (section_id) JOIN claims.claim k ON k.serial_number = p.serial_number AND k.is_open AND k.geom IS NULL
   ), cut AS MATERIALIZED (
-    SELECT p.qq_id, p.kind, p.serial,
+    SELECT p.qq_id, p.kind, p.serial, p.exact, p.takes, c.acres,
            CASE WHEN ST_Covers(p.geom, c.geom) THEN c.geom ELSE ST_CollectionExtract(ST_Intersection(p.geom, c.geom, ${GRID}), 3) END AS g
       FROM pieces p JOIN cell c USING (qq_id)
   ), kinds AS (
-    SELECT qq_id, ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'claim', 'study', 'hardrock', 'plat', 'plat_nonmetal']
+    SELECT qq_id, ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study', 'hardrock', 'plat', 'plat_nonmetal']
     .map((kind) => `ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE kind = '${kind}'), 3) AS ${kind}_g`).join(', ')},
-           count(DISTINCT serial) FILTER (WHERE kind = 'claim' AND ST_Area(g::geography) >= $2::float8 * ${ACRE})::int AS claims
+           ST_CollectionExtract(ST_Union(g, ${GRID}) FILTER (WHERE exact), 3) AS claim_g,
+           count(DISTINCT serial) FILTER (WHERE kind = 'claim' AND ST_Area(g::geography) >= $2::float8 * ${ACRE})::int AS claims,
+           count(DISTINCT serial) FILTER (WHERE exact AND ST_Area(g::geography) >= $2::float8 * ${ACRE})::int AS exact,
+           least(1, coalesce(sum(takes * ST_Area(g)) FILTER (WHERE kind = 'claim' AND NOT exact) / nullif(max(acres), 0), 0)) AS used
       FROM cut WHERE NOT ST_IsEmpty(g) GROUP BY qq_id
   ), shut AS (
     SELECT c.qq_id AS id, c.area, c.mapped, k.*,
@@ -279,14 +287,14 @@ const FACTS = `
            ${left('open_g', 'shut_nonmetal')} AS open_nonmetal, ${left('private_g', 'shut_nonmetal')} AS private_nonmetal
       FROM shut s
   )
-  SELECT id, coalesce(claims, 0) AS claims,
+  SELECT id, coalesce(claims, 0) AS claims, coalesce(exact, 0) AS exact, coalesce(used, 0)::float8 AS used,
          CASE WHEN mapped THEN greatest(0, ${part('private_g')} - ${part(left('private_g', 'hardrock_g'))}) END AS split,
          CASE WHEN mapped THEN ${part(left('open_g', 'hardrock_g'))} END AS unshown,
          ${['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study'].map((kind) => part(kind + '_g') + ' AS ' + kind).join(', ')},
          ${part(left('plat_g', 'shut_metal'))} AS plat, ${part(left('plat_nonmetal_g', 'shut_metal'))} AS plat_nonmetal,
          greatest(0, ${part('open_metal')} + ${part('private_metal')} - ${part('open_nonmetal')} - ${part('private_nonmetal')}) AS metals_only,
          ${['metal', 'nonmetal'].map((kind) => `least(1, ${part('open_' + kind)} + ${part('private_' + kind)}) AS usable_${kind},
-         ${part(left('open_' + kind, 'claim_g'))} AS avail_${kind}`).join(',\n         ')}
+         ${part(left('open_' + kind, 'claim_g'))} * CASE WHEN claims > 0 THEN 1 - used ELSE 1 END AS avail_${kind}`).join(',\n         ')}
     FROM freed`;
 
 // A cell looks free while the claims or closures that say otherwise were never loaded.
@@ -302,15 +310,17 @@ async function readFacts(db, ids) {
   return new Map(rows.map((r) => [r.id, { ...r, metal: judge(r, 'metal', closedFrom), nonMetal: judge(r, 'nonmetal', closedFrom) }]));
 }
 
-// free, partly (a part is closed), split (private land, mostly over federal minerals), private, closed or claimed. The last two cannot be picked.
+// free, partly (a part is closed), split (private land, mostly over federal minerals), private, part_claimed (claims lie somewhere in its
+// quarter section and leave room), closed or claimed. The last two cannot be picked.
 function judge(f, kind, closedFrom) {
   const closed = 1 - f['usable_' + kind];
-  if (f.claims > 0) return 'claimed';
+  if (f.exact > 0 || (f.claims > 0 && 1 - f.used < FULL_FROM)) return 'claimed';
   if (closed >= closedFrom) return 'closed';
+  if (f.claims > 0) return 'part_claimed';
   if (f.private >= 0.5) return f.split >= f.private / 2 ? 'split' : 'private';
   return closed >= 0.01 ? 'partly' : 'free';
 }
-const PICKABLE = new Set(['free', 'partly', 'split', 'private']);
+const PICKABLE = new Set(['free', 'partly', 'split', 'private', 'part_claimed']);
 
 async function readTownshipCells(db, plss) {
   const cells = (
@@ -321,10 +331,9 @@ async function readTownshipCells(db, plss) {
     )
   ).rows;
   const facts = await readFacts(db, cells.map((c) => c.qq_id));
-  const scored = (await scoredAt(db)).prospectivity !== null;
   const sections = (
     await db.query(
-      `SELECT s.section_id AS id, s.label${scored ? `, (SELECT jsonb_object_agg(c.code, round(${PROSPECTIVITY}::numeric, 1)) FROM app.commodity c ${scoreJoins('section', 's.section_id')}) AS scores` : ', NULL AS scores'}
+      `SELECT s.section_id AS id, s.label, (SELECT jsonb_object_agg(e.commodity_code, ${RANK('e.facts')}) FROM app.section_evidence e WHERE e.section_id = s.section_id) AS evidence
          FROM land.section s WHERE s.plss_id = $1 ORDER BY s.label, s.section_id`,
       [plss]
     )
@@ -337,7 +346,7 @@ async function readTownshipCells(db, plss) {
       return {
         id: c.qq_id, section: c.section_id, label: c.label, acres: c.acres, approximate: c.is_approximate, shape: c.shape,
         metal: f.metal, nonMetal: f.nonMetal, availMetal: f.avail_metal, availNonMetal: f.avail_nonmetal,
-        claims: f.claims, private: f.private, split: f.split, unshown: f.unshown, study: f.study, designation: f.designation, withdrawn: f.withdrawn, nonmetal: f.nonmetal, metalsOnly: f.metals_only, open: f.open, plat: f.plat, platNonMetal: f.plat_nonmetal,
+        claims: f.claims, used: f.used, private: f.private, split: f.split, unshown: f.unshown, study: f.study, designation: f.designation, withdrawn: f.withdrawn, nonmetal: f.nonmetal, metalsOnly: f.metals_only, open: f.open, plat: f.plat, platNonMetal: f.plat_nonmetal,
       };
     }),
   };

@@ -7,7 +7,7 @@
 //   year    - claims located in one year (location date, from the listings).
 //             It reaches back decades, but the latest months are thin: a
 //             claim reaches a listing months after it is located.
-// Only open claims are counted: a claim located in 2012 and since closed is
+// Only active claims are counted: a claim located in 2012 and since closed is
 // in no source the app reads.
 //
 // A claim's township is claims.claim_township (one per claim). A claim with

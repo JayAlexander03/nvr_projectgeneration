@@ -3,28 +3,32 @@
 // Two lists, kept apart:
 //   closed  - claims BLM has closed (claims.closed_claim). BLM gives no closing
 //             date, so the day it last changed the record stands in for it.
-//             Each is measured against the open claims: ground no open claim
+//             Each is measured against the active claims: ground no active claim
 //             covers now is likely open, as far as claims go.
-//   overdue - open claims whose maintenance fee date, as the state listing
+//   overdue - active claims whose maintenance fee date, as the state listing
 //             gives it, has passed. BLM has not closed them; they may lapse.
 // Only the states the app covers are shown. Townships are ranked by the
-// prospectivity of their ground; whether a closed claim's own ground is open is
+// evidence of their ground; whether a closed claim's own ground is open is
 // judged by claims alone, and the availability shown is the whole township's.
 'use strict';
 
 const { getSetting } = require('./sync/run');
 const { townshipName } = require('./tiles');
-const { PROSPECTIVITY, scoreJoins, scoredAt } = require('./scores');
+const { isBuilt } = require('./sync/targets');
+const { scoreJoins } = require('./scores');
 const { TIERS, TYPES } = require('./activity');
 
 const TODAY = "(now() AT TIME ZONE 'UTC')::date";
 const LISTS = ['closed', 'overdue'];
-// Share of a closed claim's shape under open claims: below the first it counts
+// Share of a closed claim's shape under active claims: below the first it counts
 // as uncovered, from the second as covered again.
 const OPEN_BELOW = 0.1;
 const CLAIMED_FROM = 0.9;
 const GROUND = `CASE WHEN k.open_share IS NULL THEN 'unknown' WHEN k.open_share < ${OPEN_BELOW} THEN 'open'
                      WHEN k.open_share < ${CLAIMED_FROM} THEN 'partly' ELSE 'claimed' END`;
+
+// The best evidence of a commodity on open ground of a township: how many of the three kinds agree. Null: none.
+const EVIDENCE = (code, plss) => `(SELECT CASE ${[3, 2, 1].map((n) => `WHEN g.found ? ('t_' || ${code} || '_${n}') THEN ${n}`).join(' ')} END FROM app.township_target g WHERE g.plss_id = ${plss})`;
 
 const refuse = (message) => Object.assign(new Error(message), { status: 400 });
 
@@ -34,8 +38,7 @@ async function context(db) {
   const states = (await getSetting(db, 'states')).split(',').map((s) => s.trim());
   const today = (await db.query(`SELECT to_char(${TODAY}, 'YYYY-MM-DD') AS today`)).rows[0].today;
   // Until ground is scored there is nothing to rank by but the claims.
-  const scored = (await scoredAt(db)).prospectivity !== null;
-  const commodities = !scored ? [] : (await db.query(
+  const commodities = !(await isBuilt(db)) ? [] : (await db.query(
     // Leased or sold ground is not staked, so nothing falls open there.
     `SELECT c.code, c.name, c.is_metal AS "isMetal" FROM app.commodity c JOIN app.mineral m USING (code)
       WHERE c.removed_at IS NULL AND m.holding IN ('claim', 'depends') ORDER BY c.priority, c.code`)).rows;
@@ -55,7 +58,7 @@ function readFilters(query, { days, altDays, states, commodities = [] }) {
   if (f.state !== null && !states.includes(f.state)) throw refuse('That is not a state the app covers.');
   if (f.tier !== null && !TIERS.includes(f.tier)) throw refuse('That is not a tier.');
   if (f.ground !== null && f.ground !== 'open') throw refuse('That is not a choice the page offers.');
-  // What townships are ranked by: a commodity's prospectivity, the first in priority if none is named, or the number of claims.
+  // What townships are ranked by: how many kinds of evidence of a commodity agree on open ground there, the first in priority if none is named, or the number of claims.
   const rank = one('rank') ?? commodities[0]?.code ?? 'claims';
   if (rank !== 'claims' && !commodities.some((c) => c.code === rank)) throw refuse('That is not a ranking the page offers.');
   f.commodity = rank === 'claims' ? null : rank;
@@ -114,17 +117,17 @@ async function readFallingOpen(db, query) {
        SELECT (SELECT count(*)::int FROM base) AS total,
               (SELECT count(*)::int FROM base WHERE plss_id IS NULL) AS unmapped,
               (SELECT coalesce(json_agg(json_build_array(plss_id, n)), '[]') FROM per) AS townships,
-              (SELECT coalesce(json_agg(x ORDER BY x.prospectivity DESC NULLS LAST, x.n DESC, x.plss_id), '[]')
-                 FROM (SELECT per.plss_id, per.n, per.prospectivity, per.availability, ${townshipName('w.label')} AS label, w.state,
+              (SELECT coalesce(json_agg(x ORDER BY x.evidence DESC NULLS LAST, x.n DESC, x.plss_id), '[]')
+                 FROM (SELECT per.plss_id, per.n, per.evidence, per.availability, ${townshipName('w.label')} AS label, w.state,
                               round(ST_X(ST_PointOnSurface(w.geom))::numeric, 4)::float8 AS lon,
                               round(ST_Y(ST_PointOnSurface(w.geom))::numeric, 4)::float8 AS lat
-                         FROM (SELECT per.*, round(p.score)::int AS prospectivity, round(p.available)::int AS availability
+                         FROM (SELECT per.*, p.evidence, round(p.available)::int AS availability
                                  FROM per LEFT JOIN LATERAL (
-                                   SELECT ${PROSPECTIVITY} AS score, CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END AS available
-                                     FROM app.commodity c ${scoreJoins('township', 'per.plss_id')}
+                                   SELECT ${EVIDENCE('c.code', 'per.plss_id')} AS evidence, CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END AS available
+                                     FROM app.commodity c
                                      LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = per.plss_id
                                     WHERE c.code = ${commodity}::text) p ON true
-                                ORDER BY prospectivity DESC NULLS LAST, n DESC, plss_id LIMIT 20) per
+                                ORDER BY evidence DESC NULLS LAST, n DESC, plss_id LIMIT 20) per
                          JOIN land.township w USING (plss_id)) x) AS top,
               (SELECT coalesce(json_agg(x ORDER BY x.n DESC, x.state), '[]')
                  FROM (SELECT state, count(*)::int AS n FROM base GROUP BY state) x) AS states,
@@ -205,7 +208,7 @@ async function readFallingTownship(db, plssId, query) {
   // The scores of the ground, for the commodity ranked by.
   const scores = f.commodity === null ? null : (
     await db.query(
-      `SELECT c.name, round(${PROSPECTIVITY})::int AS prospectivity, coalesce(m.points, 0) AS points,
+      `SELECT c.name, ${EVIDENCE('c.code', '$2')} AS evidence, coalesce(m.points, 0) AS points,
               round(CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END)::int AS availability,
               (SELECT n.holding_note FROM app.mineral n WHERE n.code = c.code) AS "holdingNote",
               c.metals_doubt AS "metalsDoubt", CASE WHEN c.metals_doubt IS NOT NULL THEN round(l.avail_metal - l.avail_nonmetal)::int END AS "metalsOnly"

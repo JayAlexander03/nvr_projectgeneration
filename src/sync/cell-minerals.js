@@ -101,7 +101,7 @@ async function scoreMinerals(db, { finish, progress }, { onProgress = () => {}, 
     const merged = {
       read: cells,
       message: 'In ' + states.join(', ') + ': ' + say(t.split ?? 0) + ' acres of private land lie over federal minerals, ' + say(t.free ?? 0) +
-        ' of them under no closure or open claim for metals. On ' + say(t.unshown ?? 0) + ' acres of BLM and Forest Service land no claimable federal minerals are shown.',
+        ' of them under no closure or active claim for metals. On ' + say(t.unshown ?? 0) + ' acres of BLM and Forest Service land no claimable federal minerals are shown.',
       warnings,
     };
     await db.query('ANALYZE app.cell_minerals');

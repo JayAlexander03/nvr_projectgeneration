@@ -13,7 +13,7 @@ const percent = (part, whole) => {
   if (share === 0) return '0%';
   return share < 0.1 ? 'under 0.1%' : share.toFixed(1) + '%';
 };
-const claims = (n) => count(n) + (n === 1 ? ' open claim' : ' open claims');
+const claims = (n) => count(n) + (n === 1 ? ' active claim' : ' active claims');
 
 // Source text is always set as text, never as markup.
 function el(tag, { className, scope } = {}, ...children) {
@@ -75,13 +75,13 @@ function drawStatus() {
   $('headline').textContent = running ? 'Sync running'
     : stopped ? 'The last sync did not finish'
     : !lastGood ? 'No claims loaded yet'
-    : failed.includes(claimsSource) ? 'The open claims could not be updated'
+    : failed.includes(claimsSource) ? 'The active claims could not be updated'
     : built.some((s) => !s.lastGood) ? 'Some sources are not loaded yet'
     : (isDue ? 'A sync is overdue' : 'Data is up to date') + except;
   $('summary').textContent = !lastGood && running
-    ? 'Copying the open claims from BLM for the first time. It takes a few minutes.'
+    ? 'Copying the active claims from BLM for the first time. It takes a few minutes.'
     : !lastGood
-    ? 'Run a sync to copy the open claims from BLM. It takes a few minutes.'
+    ? 'Run a sync to copy the active claims from BLM. It takes a few minutes.'
     : claims(health.states.reduce((sum, s) => sum + s.open, 0)) + ', copied from BLM on ' +
       dateTime(lastGood.finished_at) + '. ' +
       (isDue ? 'A sync is due. ' : 'The next sync is due ' + date(due) + '. ') + 'It starts by itself, within half an hour, while the app is open.' +

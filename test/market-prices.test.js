@@ -162,7 +162,7 @@ test('each price is compared with the last one on or before the day asked for', 
   const at = (key) => [cu.changes[key].day, Math.round(cu.changes[key].percent * 10) / 10];
   assert.deepEqual(['w1', 'w2', 'm1', 'm3', 'm6'].map(at), [['2026-12-13', -9.1], ['2026-12-09', -9.1], ['2026-11-24', 0], ['2026-09-23', -37.5], ['2026-06-24', 25]]);
   assert.deepEqual(market.prices.find((p) => p.code === 'li').changes, {});
-  assert.deepEqual([market.daily.ready, market.daily.problem, market.ground], [true, null, {}]);
+  assert.deepEqual([market.daily.ready, market.daily.problem, market.ground], [true, null, null]);
 });
 
 test('prices are read twice a day while the app is open, not again at once after a failure, and never without a token', async (t) => {

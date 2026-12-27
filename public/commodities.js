@@ -140,10 +140,11 @@ function groundOf(code) {
   if (!c) return null;
   if (['lease', 'sale'].includes(c.holding)) return el('span', { className: 'note' }, c.holding === 'lease' ? 'Leased, not staked' : 'Sold, not staked');
   if (!followed) return null;
+  if (!prices.market.ground) return el('span', { className: 'note' }, 'Not ranked yet');
   const n = prices.market.ground[code] ?? 0;
-  if (n === 0) return el('span', { className: 'note' }, 'No ground to stake found');
+  if (n === 0) return el('span', { className: 'note' }, 'No ranked ground found');
   const text = count(n) + (n === 1 ? ' section' : ' sections');
-  return el('a', { href: '/explorer.html?colour=ground&commodity=' + code, ariaLabel: text + ' to stake for ' + c.name + ', on the map' }, text);
+  return el('a', { href: '/explorer.html?colour=ranked&commodity=' + code, ariaLabel: text + ' of ranked ground for ' + c.name + ', on the map' }, text);
 }
 
 function drawMarket() {
@@ -187,7 +188,7 @@ function drawMarket() {
   const others = sorted.filter((p) => !isFollowed(p.code)).map(rowOf);
   $('market-table').replaceChildren(el('table', {},
     el('thead', {}, el('tr', {}, el('th', {}, 'Mineral'), el('th', { className: 'n' }, 'Newest price'),
-      ...m.spans.map((s) => el('th', { className: 'n', ariaSort: has && s.key === span ? 'descending' : null }, 'Against ' + s.label + ' before')), el('th', {}, '6 months'), el('th', {}, 'Ground to stake'))),
+      ...m.spans.map((s) => el('th', { className: 'n', ariaSort: has && s.key === span ? 'descending' : null }, 'Against ' + s.label + ' before')), el('th', {}, '6 months'), el('th', {}, 'Ranked ground'))),
     el('tbody', {}, ...sorted.filter((p) => isFollowed(p.code)).map(rowOf), ...yearly,
       ...(others.length > 0 ? [el('tr', {}, el('th', { colSpan: m.spans.length + 4 }, 'Not followed. The ground of one that is staked shows once you add it below')), ...others] : []))));
 
@@ -204,7 +205,7 @@ function drawMarket() {
       el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', rel: 'noreferrer', target: '_blank' }, 'CC BY 4.0'), readOn(m.monthly) + '; metals sold by the pound are converted from metric tons. A month is out in the first days of the next. ') : null,
     hasDaily ? 'Daily prices: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named' + readOn(m.daily) + '. It can date a price to its next working day. '
       : m.daily.ready ? null : 'Daily prices of copper, gold, silver and lithium need a free account at the Central Bank of Chile: see docs/setup.md, "Daily metal prices". ',
-    'The changes are worked out here. Ground to stake counts the sections with good records and likely open ground; the link shows them on the map. A price changes no score.'].filter(Boolean));
+    'The changes are worked out here. Ranked ground counts the sections with evidence and likely open ground; the link shows them on the map. A price ranks nothing.'].filter(Boolean));
 }
 
 function drawPrices() {
@@ -217,7 +218,7 @@ function drawPrices() {
   }
   const years = [...new Set(minerals.flatMap((m) => m.series.flatMap((s) => s.years.map((y) => y.year))))].sort().slice(-5);
   $('prices-note').replaceChildren('Yearly averages in U.S. dollars from the ', el('a', { href: release.url, rel: 'noreferrer', target: '_blank' }, 'USGS Mineral Commodity Summaries ' + release.year),
-    ', the last year mostly an estimate (e). A new release comes about each February; these are not prices of today. They do not change any score.');
+    ', the last year mostly an estimate (e). A new release comes about each February; these are not prices of today. They rank nothing.');
   const followed = data.commodities.map((c) => minerals.find((m) => m.code === c.code));
   const others = $('prices-all').checked ? minerals.filter((m) => !followed.includes(m) && m.series.length > 0) : [];
   const rowsOf = (m) => (m.series.length === 0
@@ -278,7 +279,7 @@ function addForm() {
     el('div', { className: 'actions wide' }, button), el('p', { className: 'said', role: 'status' }));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    change('add', 'Adding. Every township and section is scored for it, which can take half a minute.', async () => {
+    change('add', 'Adding. The ground is ranked for it, which can take a minute.', async () => {
       const r = await ask('/api/commodities', 'POST', { code: pick.value });
       return r.name + (r.returned ? ' is followed again, last in the list.' : ' added, last in the list.');
     });
@@ -297,13 +298,7 @@ function card(c, place) {
       onclick: () => { names.splice(names.indexOf(name), 1); drawChips(); keep(); } }, 'Remove'))));
   drawChips();
 
-  const percent = el('input', { type: 'number', min: 0, max: 100, step: 1, value: draft?.percent ?? Math.round(c.wMrds * 100), required: true });
-  const rest = el('small', {});
-  const showRest = () => { rest.textContent = percent.value === '' ? '' : 'Recent staking counts for the other ' + (100 - percent.value) + '%.'; };
-  percent.addEventListener('input', showRest);
-  showRest();
-  const full = el('input', { type: 'number', min: 1, max: 10000, step: 1, value: draft?.full ?? c.mrdsFull, required: true });
-  const keep = () => { drafts.set(c.code, { percent: percent.value, full: full.value, names: [...names] }); unsaved.hidden = false; };
+  const keep = () => { drafts.set(c.code, { names: [...names] }); unsaved.hidden = false; };
   const unsaved = el('p', { className: 'note wide', hidden: !draft }, 'Changed, not saved yet.');
   const said = el('p', { className: 'said', role: 'status' });
   const adder = el('input', { list: 'mrds-names', autocomplete: 'off', placeholder: 'Start typing a name' });
@@ -326,11 +321,7 @@ function card(c, place) {
     change(c.code, 'Saving.', async () => { await ask('/api/commodities/order', 'PUT', { codes }); return 'Moved.'; });
   };
 
-  for (const input of [percent, full]) input.addEventListener('input', keep);
-
   const form = el('form', { className: 'company-form' },
-    el('label', {}, 'Mineral records count for, in %', percent, rest),
-    el('label', {}, 'Records nearby for a full mineral score', full, el('small', {}, 'Fewer records give part of the score; the first ones count most.')),
     el('div', { className: 'wide' }, el('strong', {}, 'Names in the mineral records that count'), chips),
     el('label', {}, 'Add a name', adder),
     el('div', { className: 'actions wide' },
@@ -339,10 +330,10 @@ function card(c, place) {
     unsaved);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    change(c.code, 'Saving. New names or a new number of records are scored again, which can take half a minute.', async () => {
-      const r = await ask('/api/commodities/' + c.code, 'PUT', { mrdsPercent: Number(percent.value), mrdsFull: Number(full.value), aliases: names });
+    change(c.code, 'Saving. The ground is ranked again, which can take a minute.', async () => {
+      const r = await ask('/api/commodities/' + c.code, 'PUT', { aliases: names });
       drafts.delete(c.code);
-      return r.rescored ? 'Saved, and every township and section was scored again.' : 'Saved.';
+      return r.rescored ? 'Saved, and the ground was ranked again.' : 'Saved.';
     });
   });
 
@@ -359,20 +350,16 @@ function card(c, place) {
     el('p', { className: 'note' }, count(c.records) + ' mineral records. ' + (c.holdingNote ? c.holdingNote + ' ' : '') + (['lease', 'sale'].includes(c.holding) ? '' : c.metalsDoubt ? 'Land closed except to metals counts as open to it, with a warning. ' + c.metalsDoubt : c.isMetal
       ? 'A metal: land closed except to metals is open to it.' : 'Not a metal: land closed except to metals is closed to it.')),
     said,
-    el('details', { open: opened.has(c.code) || Boolean(draft), ontoggle: (event) => { if (event.target.open) opened.add(c.code); else opened.delete(c.code); } }, el('summary', {}, 'How it is scored'), form));
+    el('details', { open: opened.has(c.code) || Boolean(draft), ontoggle: (event) => { if (event.target.open) opened.add(c.code); else opened.delete(c.code); } }, el('summary', {}, 'Names that count'), form));
 }
 
 function draw() {
   const d = data;
   $('summary').textContent = d.commodities.length + ' commodities, in order of priority. ' + (d.at.prospectivity
     ? 'Ground was last scored in the sync of ' + dateFormat.format(new Date(d.at.prospectivity)) + '.' : 'Ground has not been scored yet: run a sync from Data health.');
-  $('how-prospect').textContent = 'Prospectivity, 0 to 100, blends two parts: mineral records of the commodity, and claims BLM entered in the last ' + d.days +
-    ' days, both in the township or section or within ' + d.nearbyKm + ' km of its edge. A claim counts ' + d.tiers.large + ' for a large tracked company, ' +
-    d.tiers.tracked + ' for another tracked company, ' + d.tiers.untracked + ' for an untracked claimant and ' + d.tiers.private +
-    ' for private individuals; ' + d.stakingFull + ' or more nearby gives the full staking part. Claims name no commodity, so that part is the same for all. ' +
-    'Ground to stake on the Explorer goes by the mineral records alone, so the shares set below do not change it.';
-  $('how-available').textContent = 'Availability, 0 to 100, is the share of the ground that is BLM or Forest Service land and under no closing designation, withdrawal or open claim. ' +
-    'It is a separate score: prospective ground can be fully claimed. The mineral records are USGS MRDS, which stopped being updated in 2011, and the newer USGS and state lists; Arizona and California have no list of their own. ' +
+  $('how-prospect').textContent = 'Ranked ground on the Explorer goes by evidence within ' + d.evidenceKm + ' km: a mineral record, geochemistry and a known deposit each count once, yes or no. What counts is set on the Rules page. ' +
+    'The other ranking, closeness to recent claims, is the same for every commodity, since claims name none.';
+  $('how-available').textContent = 'The mineral records are USGS MRDS, which stopped being updated in 2011, and the newer USGS and state lists; Arizona and California have no list of their own. ' +
     'Records that are shown but do not count, such as the black sands of Idaho\'s own list, fluorine in phosphate rock and samples of ordinary ground, are left out of the numbers below.';
   $('mrds-names').replaceChildren(...d.names.map((n) => el('option', { value: n.name })));
   drawMarket();

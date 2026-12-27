@@ -29,7 +29,7 @@ const ELEMENTS = {
 const RANKED = ['au', 'ag', 'cu', 'la', 'ce', 'y'];
 const CODES = Object.keys(ELEMENTS);
 
-// More minerals, for the township figure alone: only their ranks are kept, and only of sediment and soil. The
+// More minerals: only their ranks are kept, for the township figure (of sediment and soil) and as evidence of ranked ground. The
 // limit is twice the middle value found. Each passed a test on 26 December 2026: squares of about 9.5 km with
 // a mine record of the mineral stand higher than the others, in the eleven states together and within regions,
 // by more than chance explains, with at least 40 such squares. The order is that of geo.sample.other_rank.
@@ -53,7 +53,7 @@ const FAILED = ['v', 'ti', 'zr', 'pge', 'k'];
 const UNTESTED = ['se', 're', 'rb', 'tl', 'hf', 'ga', 'sc', 'cs', 'in', 'ge'];
 
 const SOURCES = { ...ELEMENTS, ...OTHERS };
-const codesOf = (medium) => (medium === 'rock' ? CODES : [...CODES, ...OTHER_CODES]);
+const codesOf = () => [...CODES, ...OTHER_CODES];
 const methodOf = (code) => SOURCES[code].column.split('_')[0] + '_AM';
 const fieldsOf = (medium) => [
   'OBJECTID', 'lab_id', 'group_id', 'nure_rec_no', 'reanalysis', 'state', 'latitude', 'longitude', 'coords_comment', 'date_collect',
@@ -64,7 +64,7 @@ const fieldsOf = (medium) => [
 // than this, one of them carries another sample's number and stands by itself.
 const SAME_PLACE_M = 1000;
 // Raise this when the rules below change, so that the next sync works everything out again.
-const RULES = 3;
+const RULES = 4;
 
 const say = (n) => Number(n).toLocaleString('en-US');
 const text = (value) => {
@@ -272,7 +272,7 @@ async function workOut(db, minGroup) {
             coalesce(w.more_than, '{}') AS more_than, w.au_rank, w.ag_rank, w.cu_rank, (w.la_rank + w.ce_rank + w.y_rank) / 3 AS ree_rank,
             w.au_blank, w.ag_blank, w.cu_blank, CASE WHEN w.la_rank + w.ce_rank + w.y_rank IS NULL
               THEN (coalesce(w.la_rank, w.la_blank) + coalesce(w.ce_rank, w.ce_blank) + coalesce(w.y_rank, w.y_blank)) / 3 END AS ree_blank,
-            CASE WHEN p.medium <> 'rock' THEN w.other_rank END AS other_rank, CASE WHEN p.medium <> 'rock' THEN w.other_blank END AS other_blank,
+            w.other_rank, w.other_blank,
             ST_SetSRID(ST_MakePoint(p.lon, p.lat), 4326)::geometry(Point, 4326) AS geom
        FROM place p LEFT JOIN wide w USING (medium, sample)`,
     [Object.keys(SOURCES), Object.values(SOURCES).map((s) => s.limit), minGroup, CODES]
@@ -462,4 +462,4 @@ function syncTownshipGeochem(db) {
   });
 }
 
-module.exports = { syncGeochem, syncTownshipGeochem, TESTED, FAILED, UNTESTED };
+module.exports = { syncGeochem, syncTownshipGeochem, OTHER_CODES, TESTED, FAILED, UNTESTED };

@@ -235,7 +235,7 @@ test('prospectivity counts matching records and recent claims within 5 km of the
 
   const place = (await send('/api/explorer/place?lon=-116.997&lat=39.003')).data;
   const au = place.scores.commodities.find((c) => c.code === 'au');
-  near(au.prospectivity, 0.6 * 50 + 0.4 * staking.score);
+  assert.deepEqual([au.points, place.ranked], [1, null], 'not ranked before the targets step ran');
   assert.equal(place.scores.land, null, 'availability has not been worked out');
   assert.deepEqual(place.minerals.map((m) => [m.commodity, m.id]), [['ag', '10000001'], ['au', '10000001'], ['cu', '10000004']]);
   assert.ok(Math.abs(place.minerals[0].km - 4.95) < 0.05);
@@ -270,10 +270,6 @@ test('ground to stake is strong evidence on ground likely open, and staking is o
   await syncProspectivity(db);
   assert.deepEqual((await good()).map((g) => [g.code, g.doubtful, g.staked]), [['au', false, true], ['f', true, true]]);
   assert.deepEqual(await townships(), [{ code: 'au', sections: 1, doubtful: 0, staked: 1 }, { code: 'f', sections: 1, doubtful: 1, staked: 1 }]);
-  const place = (await send('/api/explorer/place?lon=-116.985&lat=39.005')).data;
-  assert.deepEqual(place.scores.commodities.map((c) => [c.code, c.ground]).filter(([, g]) => g),
-    [['au', { open: 100, staked: true, doubtful: false }], ['f', { open: 100, staked: true, doubtful: true }]]);
-
   // Ground the grid holds twice counts once; a section of a township the grid does not hold counts where it lies.
   await db.query("INSERT INTO land.section (section_id, plss_id, state, label, division_type, is_surveyed, geom) SELECT 'TWICE', 'NOT-HELD', state, label, 'UP', is_surveyed, geom FROM land.section WHERE section_id = $1", [S2]);
   for (const table of ['cell_mrds', 'cell_land', 'cell_staking']) {
@@ -306,8 +302,6 @@ test('ground to stake is strong evidence on ground likely open, and staking is o
     await db.query("UPDATE app.commodity SET is_metal = true, metals_doubt = $1 WHERE code = 'f'", [doubt]);
   }
   assert.deepEqual((await townships()).map((t) => t.code), ['au', 'f']);
-  assert.equal((await send('/api/commodities/au', 'PUT', { mrdsPercent: 60, mrdsFull: 1000, aliases: ['Gold'] })).status, 200);
-  assert.deepEqual((await townships()).map((t) => t.code), ['f']);
 });
 
 // Stands in for the USGS service.
@@ -349,7 +343,7 @@ test('the MRDS sync keeps the covered states and their border, and marks repeats
   assert.equal((await rows('SELECT count(*)::int AS n FROM geo.mrds'))[0].n, 14);
 });
 
-test('the Commodities page edits weights, names and order, and the map follows', async () => {
+test('the Commodities page edits names and order, and the map follows', async () => {
   await mineral('10000001', -116.95, 39.005, ['Gold']);
   await mineral('10000002', -116.95, 39.005, ['Silver']);
   await syncProspectivity(db);
@@ -361,16 +355,15 @@ test('the Commodities page edits weights, names and order, and the map follows',
 
   const page = (await send('/api/commodities')).data;
   assert.deepEqual([page.commodities[0].code, page.commodities[0].records, page.names.length], ['au', 1, 2]);
-  const good = { mrdsPercent: 70, mrdsFull: 3, aliases: ['Gold'] };
+  const good = { aliases: ['Gold'] };
   assert.deepEqual((await send('/api/commodities/au', 'PUT', good)).data, { code: 'au', rescored: false });
-  assert.deepEqual((await rows("SELECT w_mrds::float8 AS m, w_staking::float8 AS s FROM app.commodity WHERE code = 'au'"))[0], { m: 0.7, s: 0.3 });
   await tiles.get('states', 0, 0, 0);
   assert.notEqual(tiles.version, before, 'kept tiles are dropped');
 
   assert.equal((await send('/api/commodities/au', 'PUT', { ...good, aliases: ['Gold', ' Silver '] })).data.rescored, true);
   assert.equal((await score()).points, 2);
 
-  for (const wrong of [{ mrdsPercent: 101 }, { mrdsPercent: 50.5 }, { mrdsFull: 0 }, { aliases: [] }, { aliases: ['Goold'] }, { aliases: 'Gold' }]) {
+  for (const wrong of [{ aliases: [] }, { aliases: ['Goold'] }, { aliases: 'Gold' }]) {
     assert.equal((await send('/api/commodities/au', 'PUT', { ...good, ...wrong })).status, 400, JSON.stringify(wrong));
   }
   assert.equal((await send('/api/commodities/zz', 'PUT', good)).status, 404);
@@ -434,13 +427,15 @@ test('a record that is only shown never counts, nor hides one that does', async 
   assert.deepEqual(place.minerals.map((m) => m.id), ['10'], 'shown once');
 });
 
-test('Falling open ranks townships by prospectivity, or by number of claims', async () => {
+test('Falling open ranks townships by the evidence on their open ground, or by number of claims', async () => {
   const other = 'NV210270N0480E0';
   await db.query(`INSERT INTO land.township VALUES ('${other}', 'NV', '27N 48E', ${box(-117, 39.5, 0.1)})`);
   await mineral('10000001', -116.95, 39.55, ['Gold']);
   await mineral('10000002', -116.95, 39.05, ['Silver']);
   await syncAvailability(db);
   await syncProspectivity(db);
+  await db.query('INSERT INTO app.township_target VALUES ($1, $2), ($3, $4)', [other, { t_au_1: 90, t_au_3: 4, a_au: 3 }, T, { t_ag_1: 9, a_au: 2 }]);
+  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('cell_targets', 'ok', now())");
   await db.query('TRUNCATE claims.closed_claim');
   for (const [serial, plss] of [['K1', T], ['K2', T], ['K3', other]]) {
     await db.query(
@@ -449,13 +444,13 @@ test('Falling open ranks townships by prospectivity, or by number of claims', as
       [serial, plss]
     );
   }
-  const top = async (q) => (await send('/api/falling-open?' + q)).data.top.map((t) => [t.plss_id, t.n, t.prospectivity]);
-  assert.deepEqual(await top(''), [[other, 1, 30], [T, 2, 0]]);
-  assert.deepEqual(await top('rank=ag'), [[T, 2, 30], [other, 1, 0]]);
+  const top = async (q) => (await send('/api/falling-open?' + q)).data.top.map((t) => [t.plss_id, t.n, t.evidence]);
+  assert.deepEqual(await top(''), [[other, 1, 3], [T, 2, null]]);
+  assert.deepEqual(await top('rank=ag'), [[T, 2, 1], [other, 1, null]]);
   assert.deepEqual(await top('rank=claims'), [[T, 2, null], [other, 1, null]]);
   assert.equal((await send('/api/falling-open?rank=lead')).status, 400);
   const township = (await send('/api/falling-open/township/' + T + '?rank=ag')).data;
-  assert.deepEqual(township.scores, { name: 'Silver', prospectivity: 30, points: 1, availability: 1, holdingNote: null, metalsDoubt: null, metalsOnly: null });
+  assert.deepEqual(township.scores, { name: 'Silver', evidence: 1, points: 1, availability: 1, holdingNote: null, metalsDoubt: null, metalsOnly: null });
   const fluorite = (await send('/api/falling-open/township/' + T + '?rank=f')).data.scores;
   const land = (await rows("SELECT avail_metal AS metal, avail_nonmetal AS nonmetal FROM app.cell_land WHERE grid_level = 'township' AND cell_id = $1", [T]))[0];
   assert.deepEqual([fluorite.availability, fluorite.metalsOnly, /nonmetallic/.test(fluorite.metalsDoubt)], [Math.round(land.metal), Math.round(land.metal - land.nonmetal), true]);

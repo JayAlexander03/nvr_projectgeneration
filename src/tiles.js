@@ -1,7 +1,9 @@
 // Vector tiles for the Explorer map, built from the local database only.
 'use strict';
 
-const { scoreJoins, PROSPECTIVITY, countsFor, showsUncounted } = require('./scores');
+const { countsFor, showsUncounted } = require('./scores');
+
+const { RANK } = require('./ranked');
 
 const EXTENT = 4096;
 const BUFFER = 64;
@@ -11,33 +13,19 @@ const BUFFER = 64;
 const townshipName = (column) => `CASE WHEN ${column} ~ '^T' THEN regexp_replace(${column}, '(T|R)0+(?=[0-9])', '\\1', 'g')
                                       ELSE 'T' || replace(${column}, ' ', ' R') END`;
 
-// The scores of a cell as tile attributes: p_au, p_ag ... for prospectivity, a_metal and a_nonmetal for availability,
+// The scores of a cell as tile attributes: a_metal and a_nonmetal for availability,
 // s_metal and s_nonmetal for private land over federal minerals (missing where minerals are not mapped).
 const scoreColumns = (level, id) => `
-  (SELECT jsonb_object_agg('p_' || c.code, round(${PROSPECTIVITY}::numeric)::int) FROM app.commodity_shown c ${scoreJoins(level, id)}) AS scores,
   round(l.avail_metal)::int AS a_metal, round(l.avail_nonmetal)::int AS a_nonmetal,
   (SELECT jsonb_build_object('s_metal', round(e.split_metal)::int, 's_nonmetal', round(e.split_nonmetal)::int)
      FROM app.cell_minerals e WHERE e.grid_level = '${level}' AND e.cell_id = ${id}) AS minerals`;
-
-// Ground to stake: w_au ... is the evidence of a section, or the number of good sections in a township;
-// x_au ... marks what is open only if the commodity counts as a metal, k_au ... recent staking here or nearby.
-const groundColumns = (from, value, doubtful, staked) => `
-  (SELECT jsonb_object_agg('w_' || w.commodity_code, ${value})
-          || coalesce(jsonb_object_agg('x_' || w.commodity_code, true) FILTER (WHERE ${doubtful}), '{}')
-          || coalesce(jsonb_object_agg('k_' || w.commodity_code, true) FILTER (WHERE ${staked}), '{}')
-     FROM ${from})`;
-// Open ground that only a known deposit nearby speaks for: d_li ..., e_li ... where it is open only to a metal, k_li ... as above.
-const depositColumns = (from, doubtful) => `
-  (SELECT jsonb_object_agg('d_' || w.commodity_code, true)
-          || coalesce(jsonb_object_agg('e_' || w.commodity_code, true) FILTER (WHERE ${doubtful}), '{}')
-          || coalesce(jsonb_object_agg('k_' || w.commodity_code, true) FILTER (WHERE w.staked::int > 0), '{}')
-     FROM ${from})`;
-const bothGrounds = (ground, deposit) => `nullif(coalesce(${ground}, '{}') || coalesce(${deposit}, '{}'), '{}') AS ground`;
 
 // Each layer: the zoom levels it is served at, and SQL giving its rows for one
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and
 // `shape(x)` cuts the stored shape `x` to the tile. Below `detailFrom`, shapes
 // are simplified to about half a pixel first.
+// The day BLM entered an active claim `c`, in days since 1970, for the claims of the last year.
+const ENTERED = "CASE WHEN c.blm_created > now() - interval '370 days' THEN (c.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' END AS entered";
 const LAYERS = {
   states: {
     minzoom: 0, detailFrom: 10,
@@ -45,7 +33,7 @@ const LAYERS = {
                             s.code = ANY (string_to_array((SELECT value FROM meta.setting WHERE key = 'states'), ',')) AS covered
                        FROM land.state s, tile WHERE s.geom && tile.box`,
   },
-  // Open claims per township, for zoom levels where single claims are too many.
+  // Active claims per township, for zoom levels where single claims are too many.
   'claim-density': {
     minzoom: 3, maxzoom: 9, detailFrom: 10,
     sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${townshipName('t.label')} AS label, n.open_claims, n.placed_claims
@@ -63,13 +51,13 @@ const LAYERS = {
   },
   claims: {
     minzoom: 10, detailFrom: 10,
-    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.serial_number, c.claim_name, c.claim_type, coalesce(o.tier, 'none') AS tier
+    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.serial_number, c.claim_name, c.claim_type, coalesce(o.tier, 'none') AS tier, ${ENTERED}
                        FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number), tile WHERE c.is_open AND c.geom && tile.box`,
   },
   // Claims without a shape of their own, on the section their description names.
   'placed-claims': {
     minzoom: 10, detailFrom: 10,
-    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.serial_number, p.section_id, p.basis, c.claim_name, c.claim_type, coalesce(o.tier, 'none') AS tier
+    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.serial_number, p.section_id, p.basis, c.claim_name, c.claim_type, coalesce(o.tier, 'none') AS tier, ${ENTERED}
                        FROM claims.claim_placement p JOIN claims.claim c USING (serial_number) LEFT JOIN claims.claim_owner o USING (serial_number), tile
                       WHERE c.is_open AND p.geom && tile.box`,
   },
@@ -133,22 +121,29 @@ const LAYERS = {
                        FROM land.section s LEFT JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = s.section_id, tile
                       WHERE s.geom && tile.box`,
   },
-  // Only the cells that hold ground to stake, so that the map opens quickly.
-  'township-ground': {
-    minzoom: 3, maxzoom: 10, detailFrom: 11,
-    sql: (shape) => `SELECT * FROM (
-                       SELECT ${shape('t.geom')} AS geom, t.plss_id,
-                              ${bothGrounds(groundColumns('app.township_ground w WHERE w.plss_id = t.plss_id', 'w.sections', 'w.doubtful * 2 >= w.sections', 'w.staked > 0'),
-                                depositColumns('app.township_deposit_ground w WHERE w.plss_id = t.plss_id', 'w.doubtful * 2 >= w.sections'))}
-                         FROM land.township t, tile WHERE t.geom && tile.box) x WHERE x.ground IS NOT NULL`,
+  // Ranked ground, zoomed out: the attributes of app.township_target.
+  'township-target': {
+    minzoom: 3, maxzoom: 9, detailFrom: 11,
+    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, g.found
+                       FROM app.township_target g JOIN land.township t USING (plss_id), tile WHERE t.geom && tile.box`,
   },
-  'section-ground': {
-    minzoom: 11, detailFrom: 11,
-    sql: (shape) => `SELECT * FROM (
-                       SELECT ${shape('s.geom')} AS geom, s.section_id, s.plss_id,
-                              ${bothGrounds(groundColumns('app.section_ground w WHERE w.section_id = s.section_id', 'w.evidence', 'w.doubtful', 'w.staked'),
-                                depositColumns('app.section_deposit_ground w WHERE w.section_id = s.section_id', 'w.doubtful'))}
-                         FROM land.section s, tile WHERE s.geom && tile.box) x WHERE x.ground IS NOT NULL`,
+  // The open ground itself, with the attributes of app.section_target. `holds`: open to metals only, to the rest only, or to both.
+  'section-target': {
+    minzoom: 10, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('o.geom')} AS geom, o.section_id, o.part, CASE WHEN o.geom_nm IS NULL AND o.acres_nm > 0 THEN 'both' ELSE 'metal' END AS holds, g.found
+                       FROM app.section_open o JOIN app.section_target g USING (section_id, part), tile WHERE o.geom && tile.box
+                     UNION ALL
+                     SELECT ${shape('o.geom_nm')}, o.section_id, o.part, 'other', g.found
+                       FROM app.section_open o JOIN app.section_target g USING (section_id, part), tile WHERE o.geom_nm IS NOT NULL AND o.geom && tile.box`,
+  },
+  // Every section with evidence, open or not: a_au ... is how many kinds agree.
+  'section-evidence': {
+    minzoom: 10, detailFrom: 11,
+    sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.section_id, x.found
+                       FROM land.section s CROSS JOIN tile CROSS JOIN LATERAL (
+                         SELECT jsonb_object_agg('a_' || y.code, y.rank) AS found FROM (
+                           SELECT e.commodity_code AS code, ${RANK('e.facts')} AS rank FROM app.section_evidence e WHERE e.section_id = s.section_id) y WHERE y.rank IS NOT NULL) x
+                      WHERE s.geom && tile.box AND x.found IS NOT NULL`,
   },
   // Mineral records, with an attribute c_au, c_ag ... for each commodity it counts for, and n_ree ... where it is only shown.
   mrds: {

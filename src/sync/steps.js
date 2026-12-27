@@ -17,6 +17,7 @@ const { syncChecks } = require('./checks');
 const { syncMrds } = require('./mrds');
 const { syncCandidates } = require('./candidates');
 const { syncAvailability, syncProspectivity } = require('./scores');
+const { syncTargets } = require('./targets');
 const { createHubClient } = require('../hub');
 const { syncUsfsWithdrawals } = require('./usfs-withdrawals');
 const { SOURCES: MINE_SOURCES, ONCE: MINES_ONCE, syncMines } = require('./mines');
@@ -108,7 +109,7 @@ const STEPS = {
   'districts-az': { source: 'districts_az', once: true, run: syncDistricts() },
   // Reads only what the claims, names and grid steps stored, so it follows them.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
-  // After the open claims and the grid: it measures each closed claim against both.
+  // After the active claims and the grid: it measures each closed claim against both.
   'closed-claims': { source: 'blm_claims_closed', after: ['claims', 'grid'], run: syncClosedClaims },
   // Notices and Plans of Operations; after the grid, which gives each its township.
   notices: { source: 'blm_notices', after: ['grid'], run: syncOperations('blm_notices') },
@@ -123,6 +124,11 @@ const STEPS = {
   // The settings of the Rules page: laid over the land by every step that stores land, and by this one when one was changed.
   // `isWaiting`: due at once when a change was saved and not worked out, because the PC went off, say.
   rules: { source: 'land_rules', after: CLOSURES, run: syncLandRules, isWaiting: async (db) => (await waiting(db)).waits },
+  // Ranked ground: evidence, open ground around the claims, closeness to recent ones, and the blocks of both rankings.
+  targets: {
+    source: 'cell_targets', run: syncTargets,
+    after: ['mrds', ...MINES, 'deposits', 'geochem', 'assays-emri', 'assays-nm', 'assays-or', 'claims', 'claim-owners', 'claims-on-grid', ...CLOSURES, 'grid', 'rules'],
+  },
   // Saved candidates against the new claims and closures; the holders, to name who claimed.
   candidates: {
     source: 'candidate_check', run: syncCandidates,

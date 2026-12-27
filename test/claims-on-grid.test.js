@@ -99,7 +99,7 @@ test('places a claim on the quarters its listing names, or on the whole section'
 
   const r = await syncClaimsOnGrid(db);
   assert.equal(r.status, 'ok');
-  assert.match(r.message, /^2 of 3 open claims without a shape placed on 3 sections\. Not placed in the covered states: 1\./);
+  assert.match(r.message, /^2 of 3 active claims without a shape placed on 3 sections\. Not placed in the covered states: 1\./);
   assert.deepEqual(await placements(), [
     { serial: 'NV1', section: 'NV210260N0480E0SN010', quarters: ['NW'], basis: 'listed_section', reading: 'as_written', share: 0.25 },
     { serial: 'NV1', section: 'NV210260N0480E0SN020', quarters: ['NE', 'SE'], basis: 'listed_section', reading: 'as_written', share: 0.5 },
@@ -243,7 +243,7 @@ test("the listing's point places a claim only when its text finds nothing, insid
   ]);
 });
 
-test('counts open claims per township, and starts over on each run', async () => {
+test('counts active claims per township, and starts over on each run', async () => {
   await township('NV210260N0480E0', -117, 39, [1]);
   await township('NV210270N0480E0', -117, 39.1, [1, 2]);
   await claim('NV1', { shape: true });
@@ -262,7 +262,7 @@ test('counts open claims per township, and starts over on each run', async () =>
     { id: 'NV210260N0480E0', open: 4, placed: 2 },
     { id: 'NV210270N0480E0', open: 2, placed: 2 },
   ]);
-  // Each open claim has one township: a claim placed in two is given the one
+  // Each active claim has one township: a claim placed in two is given the one
   // holding more of its sections, and between equals the first.
   const townships = () => rows('SELECT serial_number AS s, plss_id AS id, is_placed AS placed FROM claims.claim_township ORDER BY 1');
   assert.deepEqual(await townships(), [
@@ -277,7 +277,7 @@ test('counts open claims per township, and starts over on each run', async () =>
   // The claim gains a shape: its placement goes.
   await db.query("UPDATE claims.claim SET geom = ST_Multi(ST_MakeEnvelope(-117, 39.1, -116.995, 39.105, 4326)) WHERE serial_number = 'NV4'");
   const r = await syncClaimsOnGrid(db);
-  assert.match(r.message, /^0 of 0 open claims/);
+  assert.match(r.message, /^0 of 0 active claims/);
   assert.deepEqual(await placements(), []);
   assert.deepEqual(await counts(), [
     { id: 'NV210260N0480E0', open: 2, placed: 0 },

@@ -56,22 +56,25 @@ A mineral record that is shown and does not enter the score: black sand of Idaho
 The two kinds of mining claim. A lode claim holds minerals in solid rock, a placer claim those in loose sand and gravel. A mineral record is called one or the other only where its source says so.
 
 **Known deposit**
-A deposit on the USGS list of critical mineral deposits. Shown as a diamond; never part of a score.
-
-**Near a known deposit**
-Likely open ground within 5 km of a known deposit with a documented resource, where the mineral records alone are too few for Ground to stake. It has a colour of its own.
+A deposit on the USGS list of critical mineral deposits. Shown as a diamond, and one of the three kinds of evidence.
 
 **Geochemistry**
-A 0 to 100 figure for a township: where its sediment and soil samples stand among all samples of the same kind and method. About 50 is ordinary. Shown beside prospectivity, never part of it.
+The samples of rock, soil, stream sediment and heavy mineral concentrates. A good one near a section can count as evidence. The 0 to 100 figure of a township, where its sediment and soil samples stand among all of the same kind and method, is only shown.
 
 **Analysis**
-A laboratory result of one sample from Earth MRI, New Mexico or Oregon, shown beside the scores and never in them. Unlike a geochemical sample of the USGS it feeds no township figure.
+A laboratory result of one sample from Earth MRI, New Mexico or Oregon. It counts as evidence like a sample of the USGS, and feeds no township figure.
 
 **Grid**
 Township, section, and quarter-quarter section (40 acres). The map shows larger cells when zoomed out and smaller cells when zoomed in.
 
-**Prospectivity**
-A 0 to 100 score for a grid cell and commodity: mineral records matching the commodity (60%) plus claims BLM entered in the last 90 days, weighted by claimant size (40%), both in the cell or within 5 km of its edge. The weights are editable per commodity.
+**Evidence**
+What lies within 2 km of a section, for one commodity, as yes or no and never by grade, since good ground can show little at the surface. Three kinds, each counted once: a mineral record, geochemistry (a real value in the upper half of its kind; not detected never counts) and a known deposit. The Rules page says which samples and records count.
+
+**Support**
+A kind of sample that adds to ground which has other evidence, and lifts nothing on its own: by default stream sediment and heavy mineral concentrates, which water carried.
+
+**Closeness to recent claims**
+How near open ground lies to claims BLM entered in the last 30, 90, 180 or 365 days: touching, then up to 1, 2.5 and 5 km. Many claims, new ones and larger companies count more within a step. A ranking of its own, never mixed with evidence.
 
 **Availability**
 The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for fluorite, and other minerals the government may not call metals, it carries a warning. Rare earths are metals (owner, 26 December 2026).
@@ -89,19 +92,28 @@ Counted as open, with a warning to check something before staking, usually the M
 An outline the owner added on the Rules page. It decides the ground inside it, except what a law closes for good.
 
 **Commodity**
-A mineral the company follows: it is on the Explorer and scored. Added and removed on the Commodities page, from the minerals named in the mineral records. Each is staked with a claim, leased, sold, or depends on the kind; only what can be staked has ground to stake.
+A mineral the company follows: it is on the Explorer and ranked. Added and removed on the Commodities page, from the minerals named in the mineral records. Each is staked with a claim, leased, sold, or depends on the kind; only what can be staked is ranked.
 
-**Ground to stake**
-Sections with strong evidence of a commodity (mineral score 60 or more) that are at least 50% likely open. What the map opens on. Recent staking is marked on it and never ranks it. A township is coloured by how many such sections it holds; from zoom 13 each 40-acre cell is judged on its own.
+**Ranked ground**
+What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims.
+
+**Block**
+Likely open ground of one rank, side by side within one township. Its room is the number of full lode claims of 20.66 acres it could hold; blocks with less room than asked for, 20 at first, are not shown.
+
+**True outline**
+The shape of a claim that is as large as the claim itself. It closes exactly that ground. Most shapes are the whole quarter section BLM names instead.
+
+**Partly claimed**
+Ground in a quarter section that BLM only names for its claims. The acres of the claims are taken off and the rest counts as likely open, in blocks of its own with a dotted edge. The county records say where the claims lie. It can be saved in a candidate, with a warning.
 
 **Candidate**
 A set of quarter-quarter sections saved by the geologist for one commodity. It cannot be saved over an active claim or closed ground.
 
 **Conflict**
-A cell of a saved candidate that has since been claimed or closed. The candidate is marked and an alert raised; the outline changes only when the geologist changes it.
+A cell of a saved candidate that has since been claimed or closed, or has one more claim in its quarter section. The candidate is marked and an alert raised; the outline changes only when the geologist changes it.
 
 **Cell**
-A quarter-quarter section, or a lot, as BLM draws it; approximate where BLM has none. Free, free in part, private, closed or claimed; the last two cannot be picked.
+A quarter-quarter section, or a lot, as BLM draws it; approximate where BLM has none. Free, free in part, partly claimed, private, closed or claimed; the last two cannot be picked.
 
 **Candidate status**
 Candidate, Reviewing, then Project or Rejected. Changed manually. Comments can be added.
@@ -110,7 +122,7 @@ Candidate, Reviewing, then Project or Rejected. Changed manually. Comments can b
 New claims, Notices and Plans of Operations across the 11 states, shown as a hotspot map over the last 90 days or 12 months.
 
 **Falling open**
-Claims recently closed or past their next payment date, ranked by the prospectivity of the ground beneath.
+Claims recently closed or past their next payment date, ranked by the evidence on the open ground of the township.
 
 **Sync**
 The weekly copy of every source into the local database. The app starts it by itself when a source is more than 7 days old, and it keeps dated history.

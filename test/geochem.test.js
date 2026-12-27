@@ -273,7 +273,7 @@ test('places where a crude method found nothing temper the average, but never gi
   assert.deepEqual(got, [{ t: 'T1', sites: 5, blanks: 5, score: 74 }, { t: 'T2', sites: 4, blanks: 9, score: null }]);
 });
 
-test('more minerals give a township figure, from sediment and soil only, and no column of their own', async () => {
+test('more minerals give a township figure, from sediment and soil only', async () => {
   const { TESTED, FAILED, UNTESTED } = require('../src/sync/geochem');
   const known = (await rows('SELECT code FROM app.mineral')).map((r) => r.code);
   assert.deepEqual([...Object.keys(TESTED), ...FAILED, ...UNTESTED].filter((c) => !known.includes(c)), []);
@@ -282,11 +282,11 @@ test('more minerals give a township figure, from sediment and soil only, and no 
   const lines = [1, 2, 3, 4, 5].map((n, i) => at(i, { U_ppm: n, U_AM: 'NA', Mn_pct: 0.05, Mn_AM: 'ES' }));
   const layers = source({ ...others(), Geochem_Sediment: [...lines, at(6, { U_ppm: -100, U_AM: 'ES' })], Geochem_Rock: [at(7, { U_ppm: 500, U_AM: 'NA' })] });
   await syncGeochem(db, layers);
-  assert.deepEqual(layers.reads.map((r) => r.fields.includes('U_ppm')), [true, false, true], 'not asked for rock');
+  assert.deepEqual(layers.reads.map((r) => r.fields.includes('U_ppm')), [true, true, true], 'rock too: it counts as evidence');
   await syncTownshipGeochem(db);
   assert.deepEqual(await rows("SELECT commodity_code AS c, sites, blank_sites AS blanks, score FROM app.township_geochem WHERE plss_id = 'T1' ORDER BY 1"),
     [{ c: 'mn', sites: 5, blanks: 0, score: 50 }, { c: 'u', sites: 5, blanks: 0, score: 50 }]);
-  assert.deepEqual(await rows("SELECT count(other_rank)::int AS n FROM geo.sample WHERE medium = 'rock'"), [{ n: 0 }]);
+  assert.deepEqual(await rows("SELECT count(other_rank)::int AS n FROM geo.sample WHERE medium = 'rock'"), [{ n: 1 }]);
 });
 
 test('replacing the samples marks anew which analyses beside the scores are among them', async () => {

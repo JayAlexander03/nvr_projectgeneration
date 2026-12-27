@@ -5,7 +5,7 @@ const number = new Intl.NumberFormat('en-US');
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const count = (n) => number.format(n);
 const date = (iso) => (iso ? dateFormat.format(new Date(iso + 'T00:00:00Z')) : '');
-const claims = (n) => count(n) + (n === 1 ? ' open claim' : ' open claims');
+const claims = (n) => count(n) + (n === 1 ? ' active claim' : ' active claims');
 
 // Text from the sources is always set as text, never as markup.
 function el(tag, attrs = {}, ...children) {

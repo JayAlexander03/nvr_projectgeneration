@@ -1,4 +1,4 @@
-// Gives a probable owner to open claims that no listing names yet, stored in
+// Gives a probable owner to active claims that no listing names yet, stored in
 // claims.claim_holder with basis 'inferred'.
 //
 // Two methods, the stronger first:
@@ -167,8 +167,8 @@ function syncInferredOwners(db, arcgis, { date = today() } = {}) {
         `SELECT count(*)::int AS open, count(*) FILTER (WHERE known)::int AS known FROM infer_claim`
       )
     ).rows[0];
-    if (claims.open === 0) throw new Error('load the open claims first: npm run sync -- claims');
-    if (claims.known === 0) throw new Error('load the claimant names first: no open claim has a listed holder');
+    if (claims.open === 0) throw new Error('load the active claims first: npm run sync -- claims');
+    if (claims.known === 0) throw new Error('load the claimant names first: no active claim has a listed holder');
 
     await inferFromNameStem(db, { minShare, minSupport: stemSupport });
     if (neighbourSupport > 0) await inferFromNeighbours(db, { minShare, minSupport: neighbourSupport });
@@ -183,7 +183,7 @@ function syncInferredOwners(db, arcgis, { date = today() } = {}) {
     const result = await inTransaction(db, async () => {
       const merged = await mergeResult(db, date);
       const notes = [
-        count(unnamed) + ' open claims have no listed holder: ' + count(found.by_name) +
+        count(unnamed) + ' active claims have no listed holder: ' + count(found.by_name) +
         ' inferred from the claim name, ' + count(found.by_neighbours) + ' from adjoining claims, ' +
         count(unnamed - found.by_name - found.by_neighbours) + ' left unknown.',
       ];

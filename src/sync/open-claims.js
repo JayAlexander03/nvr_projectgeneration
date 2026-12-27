@@ -1,4 +1,4 @@
-// Copies BLM's open claims into claims.claim and records what changed since
+// Copies BLM's active claims into claims.claim and records what changed since
 // the last sync in claims.claim_event.
 'use strict';
 
@@ -247,7 +247,7 @@ function syncOpenClaims(db, arcgis, { date = today(), onProgress = () => {} } = 
     const stopIfTooFew = (count) => {
       if (count < openBefore * (1 - maxDropPercent / 100)) {
         throw new Error(
-          'stopped: the source has ' + count + ' open claims, more than ' + maxDropPercent +
+          'stopped: the source has ' + count + ' active claims, more than ' + maxDropPercent +
           '% fewer than the ' + openBefore + ' already stored. Nothing was changed.'
         );
       }
@@ -309,7 +309,7 @@ function syncOpenClaims(db, arcgis, { date = today(), onProgress = () => {} } = 
       if (counts.reopened > 0) notes.push(counts.reopened + ' claims reopened.');
       if (summary.no_shape > 0) {
         const percent = ((summary.no_shape / summary.total) * 100).toFixed(1);
-        notes.push(summary.no_shape.toLocaleString('en-US') + ' open claims (' + percent + '%) have no shape and cannot be mapped.');
+        notes.push(summary.no_shape.toLocaleString('en-US') + ' active claims (' + percent + '%) have no shape and cannot be mapped.');
       }
       if (keptShapes > 0) notes.push(keptShapes + ' claims lost their shape at the source; the last known one was kept.');
       const merged = {

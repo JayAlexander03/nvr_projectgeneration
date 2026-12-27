@@ -35,7 +35,7 @@ const blm = (answers) => {
 
 test('the weeks compared are whole ones, Monday to Sunday, before the copy', () => {
   const labels = (at) => windowsBefore(new Date(at)).map((w) => w.label);
-  assert.deepEqual(labels('2026-12-31T13:00:00Z'), ['2026-12-21 to 2026-12-27', '2026-12-14 to 2026-12-20', 'since 2026-12-28', 'all open claims']);
+  assert.deepEqual(labels('2026-12-31T13:00:00Z'), ['2026-12-21 to 2026-12-27', '2026-12-14 to 2026-12-20', 'since 2026-12-28', 'all active claims']);
   assert.equal(labels('2026-12-28T00:10:00Z')[0], '2026-12-21 to 2026-12-27'); // a Monday
   assert.equal(labels('2026-12-27T23:00:00Z')[0], '2026-12-14 to 2026-12-20'); // a Sunday
 });
@@ -44,7 +44,7 @@ test('a copy that agrees passes, and says its figures', async () => {
   const service = blm([60, 31, 10, 101]);
   const r = await syncChecks(db, service, AT);
   assert.equal(r.status, 'ok', r.message);
-  assert.match(r.message, /2026-12-21 to 2026-12-27 60 and 60; 2026-12-14 to 2026-12-20 30 and 31; since 2026-12-28 10 and 10; all open claims 100 and 101/);
+  assert.match(r.message, /2026-12-21 to 2026-12-27 60 and 60; 2026-12-14 to 2026-12-20 30 and 31; since 2026-12-28 10 and 10; all active claims 100 and 101/);
   assert.match(r.message, /20 largest stakers agree/);
   assert.equal(service.asked[0], "Created >= DATE '2026-12-21' AND Created < DATE '2026-12-28'");
   assert.equal(service.asked[3], '1=1');
@@ -53,7 +53,7 @@ test('a copy that agrees passes, and says its figures', async () => {
 test('a copy that is short is a warning, a service that does not answer is a failure, and of an old copy only whole weeks are compared', async () => {
   const short = await syncChecks(db, blm([90, 30, 10, 130]), AT);
   assert.equal(short.status, 'warning');
-  assert.match(short.message, /differ by more than expected for 2026-12-21 to 2026-12-27, all open claims/);
+  assert.match(short.message, /differ by more than expected for 2026-12-21 to 2026-12-27, all active claims/);
   await assert.rejects(syncChecks(db, blm([new Error('HTTP 503')]), AT), /could not be compared with BLM: HTTP 503 The 20 largest stakers agree/); // failed, so asked again soon
   const old = blm([60, 30]);
   const late = await syncChecks(db, old, { now: new Date('2027-01-08T13:00:00Z') });

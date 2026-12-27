@@ -1,17 +1,14 @@
-// Reading the scores, and the Commodities page: priority, weights and the MRDS
-// names that count for each commodity. The parts are worked out by
-// src/sync/scores.js; the two are blended here, so an edited weight counts at once.
+// Reading what lies on and near a cell, and the Commodities page: priority and the names in the mineral records that
+// count for each commodity.
 'use strict';
 
 const { LOCK_KEY, getSetting } = require('./sync/run');
 const { rebuildMrdsPart, markChanged } = require('./sync/scores');
+const { rebuildEvidence, rebuildBlocks, isBuilt } = require('./sync/targets');
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 
-// Prospectivity, 0 to 100: `c` is an app.commodity row, `m` a cell_mrds row, `k` a cell_staking row, either missing.
-const PROSPECTIVITY = '(c.w_mrds * coalesce(m.score, 0) + c.w_staking * coalesce(k.score, 0))::float8';
-
-// Joins what PROSPECTIVITY needs for the cell `id` of `level`, after `app.commodity c`.
+// Joins the records (`m`) and recent claims (`k`) counted for the cell `id` of `level`, after `app.commodity c`.
 const scoreJoins = (level, id) => `
   LEFT JOIN app.cell_mrds m ON m.grid_level = '${level}' AND m.cell_id = ${id} AND m.commodity_code = c.code
   LEFT JOIN app.cell_staking k ON k.grid_level = '${level}' AND k.cell_id = ${id}`;
@@ -58,14 +55,7 @@ async function readCellScores(db, level, id) {
   ).rows[0] ?? null;
   const commodities = (
     await db.query(
-      `SELECT c.code, ${PROSPECTIVITY} AS prospectivity, coalesce(m.score, 0)::float8 AS mrds, coalesce(m.points, 0) AS points,
-              coalesce(k.score, 0)::float8 AS staking, coalesce(k.claims, 0)::float8 AS claims,
-              c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
-              ${level === 'section' ? `(SELECT jsonb_build_object('open', g.open, 'doubtful', g.doubtful, 'staked', g.staked) FROM app.section_ground g
-                WHERE g.section_id = $1 AND g.commodity_code = c.code)` : 'NULL::jsonb'} AS ground,
-              -- Open ground that only a known deposit nearby speaks for: beside the scores.
-              ${level === 'section' ? `(SELECT jsonb_build_object('doubtful', g.doubtful, 'staked', g.staked) FROM app.section_deposit_ground g
-                WHERE g.section_id = $1 AND g.commodity_code = c.code)` : 'NULL::jsonb'} AS "depositGround"
+      `SELECT c.code, coalesce(m.points, 0) AS points, coalesce(k.claims, 0)::float8 AS claims
          FROM app.commodity_shown c ${scoreJoins(level, '$1')} ORDER BY c.priority, c.code`,
       [id]
     )
@@ -88,8 +78,8 @@ async function readCommodities(db) {
   const commodities = (
     await db.query(
       `SELECT c.code, c.name, c.is_metal AS "isMetal", c.metals_doubt AS "metalsDoubt", c.is_critical AS "isCritical", n.holding, n.holding_note AS "holdingNote",
-              (SELECT count(*)::int FROM app.candidate d WHERE d.commodity_code = c.code) AS candidates, c.w_mrds::float8 AS "wMrds", c.w_staking::float8 AS "wStaking",
-              c.mrds_aliases AS aliases, c.mrds_full AS "mrdsFull",
+              (SELECT count(*)::int FROM app.candidate d WHERE d.commodity_code = c.code) AS candidates,
+              c.mrds_aliases AS aliases,
               coalesce(r.records, 0) AS records
          FROM app.commodity c JOIN app.mineral n USING (code) LEFT JOIN (
            -- The rule of countsFor, written to be read from the names: far quicker than testing every record.
@@ -116,25 +106,27 @@ async function readCommodities(db) {
   const setting = async (key) => Number(await getSetting(db, key));
   return {
     commodities, offered, maxFollowed: MAX_FOLLOWED, names, at: await scoredAt(db),
-    nearbyKm: await setting('nearby_km'), days: await setting('activity_window_days'), stakingFull: await setting('staking_full_weight'),
-    tiers: {
-      large: await setting('tier_weight_large'), tracked: await setting('tier_weight_tracked'),
-      untracked: await setting('tier_weight_untracked'), private: await setting('tier_weight_private'),
-    },
+    evidenceKm: await setting('evidence_km'),
   };
 }
 
 // What the owner sent for one commodity, checked.
 function commodityFields(body) {
   if (!body || typeof body !== 'object') throw refuse(400, 'Nothing was sent.');
-  const { mrdsPercent, mrdsFull, aliases } = body;
-  if (!Number.isInteger(mrdsPercent) || mrdsPercent < 0 || mrdsPercent > 100) throw refuse(400, 'The share of mineral records is a whole number from 0 to 100.');
-  if (!Number.isInteger(mrdsFull) || mrdsFull < 1 || mrdsFull > 10000) throw refuse(400, 'The number of records for a full score is a whole number from 1 to 10,000.');
+  const { aliases } = body;
   if (!Array.isArray(aliases) || aliases.some((a) => typeof a !== 'string')) throw refuse(400, 'The MRDS names could not be read.');
   const names = [...new Set(aliases.map((a) => a.trim()).filter(Boolean))];
   if (names.length === 0) throw refuse(400, 'At least one MRDS name is needed.');
   if (names.length > 50) throw refuse(400, 'That is more than 50 MRDS names.');
-  return { mrdsPercent, mrdsFull, names };
+  return { names };
+}
+
+// The records of a commodity counted anew, and with them its evidence and its ranked ground.
+async function rework(db, code) {
+  await rebuildMrdsPart(db, [code]);
+  if (!(await isBuilt(db))) return;
+  await rebuildEvidence(db, [code]);
+  await rebuildBlocks(db);
 }
 
 function createCommodities(pool) {
@@ -161,18 +153,18 @@ function createCommodities(pool) {
   function save(code, body) {
     const f = commodityFields(body);
     return edit(async (db) => {
-      const old = (await db.query('SELECT mrds_aliases, mrds_full FROM app.commodity WHERE code = $1 AND removed_at IS NULL', [code])).rows[0];
+      const old = (await db.query('SELECT mrds_aliases FROM app.commodity WHERE code = $1 AND removed_at IS NULL', [code])).rows[0];
       if (!old) throw refuse(404, 'There is no such commodity.');
       // A name the USGS does not use would count for nothing, without a word.
       const known = new Set((await db.query('SELECT DISTINCT name FROM geo.mrds_commodity WHERE name = ANY ($1)', [f.names])).rows.map((r) => r.name));
       const strange = f.names.filter((n) => !known.has(n) && !old.mrds_aliases.includes(n));
       if (strange.length > 0) throw refuse(400, 'No mineral record uses the name ' + strange.join(', ') + '. Pick one from the list.');
       await db.query(
-        'UPDATE app.commodity SET w_mrds = $2::numeric / 100, w_staking = 1 - $2::numeric / 100, mrds_full = $3, mrds_aliases = $4 WHERE code = $1',
-        [code, f.mrdsPercent, f.mrdsFull, f.names]
+        'UPDATE app.commodity SET mrds_aliases = $2 WHERE code = $1',
+        [code, f.names]
       );
-      const same = f.mrdsFull === old.mrds_full && f.names.length === old.mrds_aliases.length && f.names.every((n) => old.mrds_aliases.includes(n));
-      if (!same) await rebuildMrdsPart(db, [code]);
+      const same = f.names.length === old.mrds_aliases.length && f.names.every((n) => old.mrds_aliases.includes(n));
+      if (!same) await rework(db, code);
       return { code, rescored: !same };
     });
   }
@@ -189,8 +181,9 @@ function createCommodities(pool) {
       const { n, last } = (await db.query('SELECT count(*)::int AS n, coalesce(max(priority), 0) AS last FROM app.commodity WHERE removed_at IS NULL')).rows[0];
       if (n >= MAX_FOLLOWED) throw refuse(409, 'No more than ' + MAX_FOLLOWED + ' commodities can be followed. Remove one first.');
       if (old) {
-        // Its scores were kept up to date by every sync.
         await db.query('UPDATE app.commodity SET removed_at = NULL, priority = $2 WHERE code = $1', [code, last + 1]);
+        // Its evidence and ranks were dropped while it was not followed.
+        await rework(db, code);
         return { code, name: mineral.name, returned: true };
       }
       const { names, records } = (
@@ -205,7 +198,7 @@ function createCommodities(pool) {
         `INSERT INTO app.commodity (code, name, mrds_aliases, is_critical, priority, is_metal, metals_doubt, mrds_full) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [code, mineral.name, names, mineral.is_critical, last + 1, mineral.is_metal, mineral.metals_doubt, fullFor(records)]
       );
-      await rebuildMrdsPart(db, [code]);
+      await rework(db, code);
       return { code, name: mineral.name, returned: false };
     });
   }
@@ -239,4 +232,4 @@ function createCommodities(pool) {
   return { list: () => readCommodities(pool), save, reorder, add, remove };
 }
 
-module.exports = { createCommodities, commodityFields, readCellScores, countsFor, whyNotFor, showsUncounted, scoreJoins, PROSPECTIVITY, scoredAt };
+module.exports = { createCommodities, commodityFields, readCellScores, countsFor, whyNotFor, showsUncounted, scoreJoins, scoredAt };

@@ -104,7 +104,7 @@ function syncClaimOwners(db) {
       const t = await rebuildClaimOwners(db);
       const merged = {
         read: t.claims,
-        message: 'Open claims by tier of their lead holder: large company ' + count(t.large) + ', tracked company ' +
+        message: 'Active claims by tier of their lead holder: large company ' + count(t.large) + ', tracked company ' +
           count(t.tracked) + ', untracked ' + count(t.untracked) + ', Private Individuals ' + count(t.private) +
           ', no holder known ' + count(t.unheld) + '.',
       };

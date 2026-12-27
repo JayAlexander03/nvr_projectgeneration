@@ -32,7 +32,7 @@ test.beforeEach(async () => {
 
 const rows = async (sql, args) => (await db.query(sql, args)).rows;
 
-// An open claim. `at` picks its footprint: claims at the same place share one,
+// An active claim. `at` picks its footprint: claims at the same place share one,
 // as BLM's do, and places are far apart.
 async function claim(serial, name, { township = T1, at = 0, open = true } = {}) {
   await db.query(
@@ -88,7 +88,7 @@ test('a claim takes the owner of claims with the same name stem in its township'
   const r = await infer();
   assert.equal(r.status, 'ok');
   assert.deepEqual([r.read, r.new, r.changed, r.closed], [4, 1, 0, 0]);
-  assert.match(r.message, /4 open claims have no listed holder: 1 inferred from the claim name, 0 from adjoining claims, 3 left unknown/);
+  assert.match(r.message, /4 active claims have no listed holder: 1 inferred from the claim name, 0 from adjoining claims, 3 left unknown/);
   assert.deepEqual(await inferred(), [
     { s: 'NV1', owner: 'A GOLD INC', how: 'name_stem', support: 3, compared: 3, cur: true },
   ]);
@@ -270,7 +270,7 @@ test('running it again changes nothing', async () => {
 });
 
 test('it needs the claims and the claimant names first, and a failure changes nothing', async () => {
-  await assert.rejects(infer(), /load the open claims first/);
+  await assert.rejects(infer(), /load the active claims first/);
   await claim('NV1', 'WR 4', { at: 1 });
   await assert.rejects(infer(), /load the claimant names first/);
   await block('WR', 3, 'A GOLD INC');

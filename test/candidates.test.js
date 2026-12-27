@@ -56,11 +56,12 @@ async function send(path, method = 'GET', body, headers = { 'x-nvr-app': '1' }) 
 }
 const open = (body = { lon: -116.99, lat: 39.01 }) => send('/api/cells', 'POST', body);
 const save = (cells, over = {}) => send('/api/candidates', 'POST', { name: 'Pequop North', commodity: 'au', cells: cells.map((c) => (c.startsWith(T) ? c : cellId(c))), ...over });
-async function claim(serial, geom, { open: isOpen = true } = {}) {
+// A placer claim of 40 acres, so that the shape of one cell is its true outline.
+async function claim(serial, geom, { open: isOpen = true, type = 'placer', acres = 40 } = {}) {
   await db.query(
-    `INSERT INTO claims.claim (serial_number, claim_name, claim_type, disposition, is_open, geo_state, blm_created, first_seen, last_seen, geom)
-     VALUES ($1, 'BAR ' || $1, 'lode', 'Active', $2, 'NV', now(), now(), now(), ${geom ?? 'NULL'})`,
-    [serial, isOpen]
+    `INSERT INTO claims.claim (serial_number, claim_name, claim_type, disposition, is_open, geo_state, blm_created, first_seen, last_seen, acres, geom)
+     VALUES ($1, 'BAR ' || $1, $3, 'Active', $2, 'NV', now(), now(), now(), $4, ${geom ?? 'NULL'})`,
+    [serial, isOpen, type, acres]
   );
 }
 
@@ -82,8 +83,8 @@ test.after(async () => {
 // Section 1 has BLM cells: 15 aliquots and, in its NENE, a lot in two pieces. Section 2, to its east, has none
 // (one untyped piece). Section 3, further east, has one aliquot and a mineral survey. BLM land throughout, but the
 // west column of section 1 is private from the top down to half way. A wilderness closes the SESE of section 1 and
-// 40 percent of the cell west of it. A withdrawal that spares metals covers NWNE. Claims lie on SENE and, without
-// a shape, on the SW quarter.
+// 40 percent of the cell west of it. A withdrawal that spares metals covers NWNE. Claims of known outline lie on SENE
+// and on the SW quarter.
 test.beforeEach(async () => {
   Object.assign(blm, { asked: [], fail: null, vanished: [] });
   blm.features = NAMES.flatMap((row, r) => row.map((name, c) => [name, c, r])).filter(([name]) => name !== 'NENE')
@@ -96,9 +97,8 @@ test.beforeEach(async () => {
     feature('NV999999N9999E9SN010', 'A', 'NENE', ring(-100, 39, w, h)),
   );
   await db.query(`TRUNCATE claims.claim, claims.closed_claim, claims.claim_owner, claims.claim_holder, claims.claimant, claims.company, claims.claim_placement, land.state, land.township,
-                  land.section, land.surface, land.designation, land.withdrawal, land.mineral_estate, land.quarter_quarter, land.township_cells, app.candidate, app.alert, app.cell_mrds, app.cell_staking, meta.sync_run CASCADE`);
+                  land.section, land.surface, land.designation, land.withdrawal, land.mineral_estate, land.quarter_quarter, land.township_cells, app.candidate, app.alert, app.cell_mrds, app.cell_staking, app.section_evidence, app.section_close, meta.sync_run CASCADE`);
   await db.query("UPDATE meta.setting SET value = 'NV' WHERE key = 'states'");
-  await db.query("UPDATE app.commodity SET w_mrds = 0.6, w_staking = 0.4");
   await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)})`);
   await db.query(`INSERT INTO land.township VALUES ('${T}', 'NV', '26N 48E', ${box(-117, 39, 3 * W, H)})`);
   for (const [i, id] of [S1, S2, S3].entries()) {
@@ -115,80 +115,16 @@ test.beforeEach(async () => {
   for (const source of LAND_INPUTS) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
   // Overlaps the cell west of it, SWNE, by a hair: about 0.05 of an acre.
   await claim('NV1', box(-117 + 3 * w - 0.000006, 39 + 2 * h, w, h));
-  await claim('NV2', null);
-  await db.query(`INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, reading, geom) VALUES ('NV2', '${S1}', '{SW}', 'listed_section', 'as_written', ${box(-117, 39, 2 * w, 2 * h)})`);
+  await claim('NV2', box(-117, 39, 2 * w, 2 * h), { acres: 160 });
   await claim('GONE', box(-117 + w, 39 + 2 * h, w, h), { open: false });
 });
 
 const scoreSections = async () => {
-  for (const source of ['cell_land', 'cell_prospectivity', 'blm_claims_open']) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
-  await db.query(`INSERT INTO app.cell_mrds (grid_level, cell_id, commodity_code, points, score) VALUES ('section', '${S1}', 'au', 3, 100), ('section', '${S2}', 'au', 1, 50)`);
+  for (const source of ['cell_land', 'cell_prospectivity', 'cell_targets', 'blm_claims_open']) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
+  // Near section 1 a producer and rock samples, near section 2 a known deposit and stream sediment.
+  await db.query(`INSERT INTO app.section_evidence VALUES ('${S1}', 'au', 65), ('${S2}', 'au', ${1024 + 256})`);
+  await db.query(`INSERT INTO app.section_close VALUES ('${S1}', 'free', 365, 2000, 3, 1), ('${S2}', 'free', 365, 900, 3, 1)`);
 };
-
-// Ground to stake by 40-acre cell. Gold records at the west edge of section 1, one of them repeated.
-const VIEW = '/api/explorer/ground-cells?west=-117.01&south=38.99&east=-116.98&north=39.02&commodity=';
-const readCells = (plss = T) => send('/api/explorer/ground-cells', 'POST', { plss });
-async function goodGround() {
-  await scoreSections();
-  await db.query("UPDATE app.commodity SET mrds_full = 3, mrds_aliases = CASE code WHEN 'au' THEN '{Gold}'::text[] WHEN 'f' THEN '{Fluorine-Fluorite}' ELSE mrds_aliases END");
-  await db.query('TRUNCATE geo.mrds CASCADE');
-  for (const [id, lon, twin] of [['1', -117.001], ['2', -117.002], ['3', -117.0545], ['4', -117.003, '1'], ['5', -117.2]]) {
-    await db.query('INSERT INTO geo.mrds (dep_id, site_name, geom, duplicate_of) VALUES ($1, $1, ST_SetSRID(ST_MakePoint($2, 39.005), 4326), $3)', [id, lon, twin ?? null]);
-    for (const [n, name] of ['Gold', 'Fluorine-Fluorite'].entries()) await db.query("INSERT INTO geo.mrds_commodity VALUES ($1, $2, $3, 'X', 'Primary')", [id, n + 1, name]);
-  }
-  await db.query(`INSERT INTO app.cell_land (grid_level, cell_id, avail_metal, avail_nonmetal, open_share, private_share, designation_share, withdrawn_share, withdrawn_nonmetal_share, claimed_share)
-    VALUES ('section', '${S1}', 40, 40, 80, 20, 0, 0, 0, 40), ('section', '${S2}', 0, 0, 0, 0, 0, 0, 0, 0) ON CONFLICT (grid_level, cell_id) DO UPDATE SET avail_metal = EXCLUDED.avail_metal`);
-}
-
-test('ground to stake by 40-acre cell: only townships with a good section in view, each copied once', async () => {
-  assert.equal((await readCells()).status, 409, 'not before the ground is scored');
-  assert.equal(blm.asked.length, 0);
-  await goodGround();
-  assert.deepEqual((await send(VIEW + 'au')).data, { townships: [{ plss: T, label: 'T26N R48E', stored: false }] });
-  assert.deepEqual((await send(VIEW + 'ag')).data, { townships: [] }, 'no evidence of silver');
-  assert.deepEqual((await send(VIEW.replace('-117.01', '-116.98').replace('east=-116.98', 'east=-116.97') + 'au')).data, { townships: [] }, 'section 2 has no open ground');
-  assert.equal(blm.asked.length, 0, 'asking what is worth reading copies nothing');
-  for (const wrong of ['?west=-117', VIEW.replace('-117.01', '-100').slice(26) + 'au', VIEW.replace('-117.01', '-160').slice(26) + 'au', '?west=&south=&east=&north=']) {
-    assert.equal((await send('/api/explorer/ground-cells' + wrong)).status, 400, wrong);
-  }
-  assert.equal((await readCells('NV999999N9999E9')).status, 404);
-  assert.equal((await readCells({ a: 1 })).status, 404);
-  assert.equal((await send('/api/explorer/ground-cells', 'POST', { plss: T }, {})).status, 403);
-  blm.fail = 'offline';
-  assert.equal((await readCells()).status, 424);
-  blm.fail = null;
-  blm.asked = [];
-
-  const [first, again] = await Promise.all([readCells(), readCells()]);
-  assert.deepEqual([first.status, again.status, blm.asked.length], [200, 200, 1]);
-  assert.deepEqual(first.data.cells, again.data.cells);
-  assert.equal((await readCells()).data.copied, false);
-  assert.equal((await send(VIEW + 'au')).data.townships[0].stored, true);
-  // A claim without a shape closes its whole section here, as in the section's score.
-  assert.ok(first.data.cells.filter((c) => c.section === '01').every((c) => c.placed === 1 && Object.keys(c.ground).length === 0));
-  await db.query('DELETE FROM claims.claim_placement');
-  await claim('NV2B', box(-117, 39, 2 * w, 2 * h));
-  const newSync = () => db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('blm_claims_open', 'ok', now())");
-  await newSync();
-  const { data: now } = await readCells();
-  const cells = new Map(now.cells.filter((c) => c.section === '01').map((c) => [c.label, c]));
-  assert.equal(first.data.cells.filter((c) => c.approximate).length, first.data.approximate);
-  // Record 3 is 5 km from the west edge only: the west column has it, the east one does not. The repeat never counts twice.
-  assert.deepEqual([cells.get('SWSW').evidence.au, cells.get('SESE').evidence.au], [{ points: 3, score: 100 }, { points: 2, score: 79 }]);
-  const good = (code) => [...cells.values()].filter((c) => c.ground[code]).map((c) => c.label + (c.ground[code] === 'doubt' ? '?' : '')).sort();
-  // Not the west column's top (private), the south west quarter and SENE (claimed), SESE (wilderness). SWSE is 60 percent open.
-  assert.deepEqual(good('au'), ['Lot 1', 'NENW', 'NESE', 'NWNE', 'NWSE', 'SENW', 'SWNE', 'SWSE']);
-  assert.deepEqual(good('f'), ['Lot 1', 'NENW', 'NESE', 'NWNE?', 'NWSE', 'SENW', 'SWNE', 'SWSE'], 'open only if fluorite counts as a metal');
-  assert.deepEqual(good('ag'), []);
-  assert.deepEqual([cells.get('SENE').claims, cells.get('SENE').state.metal, cells.get('NWNW').shares.private, cells.get('SWSE').open.metal], [1, 'claimed', 100, 60]);
-  // What can be picked for a candidate and what is coloured agree.
-  assert.equal((await save(good('au').filter((n) => n !== 'Lot 1'))).status, 201);
-
-  // A new claim shows once a sync has finished.
-  await claim('NV9', box(-117 + 2 * w, 39 + h, w, h));
-  await newSync();
-  assert.deepEqual((await readCells()).data.cells.find((c) => c.label === 'NWSE' && c.section === '01').ground, {});
-});
 
 test('a township is copied from BLM once, and ground without cells is cut into approximate ones', async () => {
   const [first, again] = await Promise.all([open(), open()]); // at the same time: one copy
@@ -233,7 +169,7 @@ test('each cell is free, partly closed, private, closed or claimed', async () =>
   const state = (name, key = 'metal') => cells.find((c) => c.id === cellId(name))[key];
   assert.equal(state('SENE'), 'claimed');
   assert.equal(state('SWNE'), 'free', 'a hairline overlap does not count');
-  for (const name of ['SWSW', 'SESW', 'NWSW', 'NESW']) assert.equal(state(name), 'claimed', 'a claim without a shape covers the quarter it names');
+  for (const name of ['SWSW', 'SESW', 'NWSW', 'NESW']) assert.equal(state(name), 'claimed', 'the outline covers them');
   assert.equal(state('SENW'), 'free', 'the claim there is closed');
   assert.equal(state('SESE'), 'closed');
   assert.equal(state('SWSE'), 'partly');
@@ -282,13 +218,13 @@ test('a candidate is saved, listed, read, changed and deleted', async () => {
   const [c] = (await send('/api/candidates')).data.candidates;
   assert.deepEqual([c.id, c.name, c.status, c.commodity, c.cells, c.claimed, c.closed, c.hasPrivate, c.inStudyArea], [id, 'Pequop North', 'Candidate', 'au', 4, 0, 0, true, false]);
   assert.ok(Math.abs(c.acres - 160) < 2);
-  assert.ok(Math.abs(c.prospectivity - (3 * 60 + 30) / 4) < 0.3, 'weighted by acres over the sections: ' + c.prospectivity);
+  assert.deepEqual([c.evidence.rank, c.close, c.room, c.newClaims, c.partClaimed], [3, { metres: 900, rank: 3 }, 5, 0, false], 'the best of its sections; 120 open acres');
   assert.ok(Math.abs(c.availability - 75) < 0.3, 'private land is not open land: ' + c.availability);
   assert.deepEqual(c.places, [{ plss: T, township: 'T26N R48E', state: 'NV', sections: ['01', '02'] }]);
 
   const full = (await send('/api/candidates/' + id)).data;
   assert.equal(full.cellList.length, 4);
-  assert.equal(full.sections.length, 2);
+  assert.deepEqual(full.sections.map((x) => [x.label, x.evidence.rank, x.metres]), [['01', 2, 2000], ['02', 2, 900]], 'stream sediment beside a deposit counts');
   assert.deepEqual(full.surface.map((s) => s.agency), ['BLM', 'PVT']);
   assert.deepEqual(full.claimsOn, [], 'the hairline overlap is no claim on it');
   assert.deepEqual([full.neighbours.claims, full.neighbours.holders, full.neighbours.unknown], [2, 0, 2]);
@@ -373,7 +309,7 @@ test('a claimed or closed cell is never saved, whatever the page sends', async (
   await open();
   const refused = await save(['SWNE', 'SENE', 'SWSW', 'SESE']);
   assert.equal(refused.status, 409);
-  assert.match(refused.data.error, /2 covered by an open claim and 1 closed to gold/);
+  assert.match(refused.data.error, /2 covered by active claims and 1 closed to gold/);
   assert.deepEqual(refused.data.cells.map((c) => c.id + ' ' + c.state).sort(), [cellId('SENE') + ' claimed', cellId('SESE') + ' closed', cellId('SWSW') + ' claimed'].sort());
   await db.query("UPDATE app.commodity SET is_metal = false WHERE code = 'f'");
   t.after(() => db.query("UPDATE app.commodity SET is_metal = true WHERE code = 'f'"));
@@ -428,6 +364,53 @@ test('after a sync, new claims and closures mark the candidate and alert once', 
   assert.equal((await send('/api/alerts?kind=candidate_conflict')).data.alerts.length, 2, 'alerts outlive the candidate');
 });
 
+test('beside a claim whose place BLM only names, ground stays pickable, with the warning everywhere', async () => {
+  // Two lodes named for the north east quarter: 41.3 of its 160 acres. One without a shape: 20.66 acres somewhere in section 1.
+  await db.query("UPDATE claims.claim SET is_open = false WHERE serial_number = 'NV1'");
+  for (const n of ['L1', 'L2']) await claim(n, box(-117 + 2 * w, 39 + 2 * h, 2 * w, 2 * h), { type: 'lode', acres: 20.66 });
+  const cell = async (name) => (await open()).data.townships[0].cells.find((c) => c.id === cellId(name));
+  let c = await cell('SWNE');
+  assert.equal(c.metal, 'part_claimed');
+  assert.ok(Math.abs(c.used - 41.32 / 160) < 0.01 && Math.abs(c.availMetal - (1 - c.used)) < 0.01, 'what two lodes leave: ' + c.availMetal);
+  assert.equal((await cell('SENW')).metal, 'free');
+  await claim('P1', null, { type: 'lode', acres: 20.66 });
+  await db.query(`INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, reading, geom) VALUES ('P1', '${S1}', '{SW}', 'listed_section', 'as_written', ${box(-117, 39, 2 * w, 2 * h)})`);
+  c = await cell('SENW');
+  assert.deepEqual([c.metal, c.claims, Math.round(100 * c.used)], ['part_claimed', 1, 3], 'the quarter listed for it is not sure');
+
+  const { id } = (await save(['SWNE', 'SENW'])).data;
+  const read = async () => (await send('/api/candidates/' + id)).data;
+  let full = await read();
+  assert.deepEqual([full.partClaimed, full.claimed, full.newClaims, full.cellList.map((x) => [x.label, x.now, x.claims, x.claimsSaved])], [true, 0, 0, [['SENW', 'part_claimed', 1, 1], ['SWNE', 'part_claimed', 3, 3]]]);
+  assert.deepEqual(full.claimsOn.map((x) => x.serial).sort(), ['L1', 'L2', 'P1']);
+  const p = (await fetch(base + '/api/candidates/' + id + '/export.geojson').then((r) => r.json())).features[0].properties;
+  assert.equal(p.cells_partly_claimed, 2);
+  assert.match(p.active_claims, /L1 BAR L1, holder not known; L2/);
+  assert.match(await fetch(base + '/api/candidates/' + id + '/export.kml').then((r) => r.text()), /Partly claimed: .*county records/);
+  assert.equal((await fetch(base + '/api/candidates/' + id + '/export.zip')).status, 200);
+  await syncCandidates(db);
+  assert.equal((await rows('SELECT count(*)::int AS n FROM app.alert'))[0].n, 0, 'the claims it was saved beside are no news');
+
+  // One more claim named for the quarter is news, once; five more fill it.
+  await claim('L3', box(-117 + 2 * w, 39 + 2 * h, 2 * w, 2 * h), { type: 'lode', acres: 20.66 });
+  await syncCandidates(db);
+  await syncCandidates(db);
+  full = await read();
+  assert.deepEqual([full.claimed, full.newClaims, (await rows('SELECT count(*)::int AS n FROM app.alert'))[0].n], [0, 1, 1]);
+  assert.equal((await send('/api/candidates/' + id, 'PUT', { cells: [cellId('SWNE'), cellId('SENW')] })).status, 200, 'saved again with the claim known');
+  assert.equal((await read()).newClaims, 0);
+  // One closes and another takes its place: their number stays, and it is news all the same.
+  await db.query("UPDATE claims.claim SET is_open = false WHERE serial_number = 'L3'");
+  await claim('L9', box(-117 + 2 * w, 39 + 2 * h, 2 * w, 2 * h), { type: 'lode', acres: 20.66 });
+  await syncCandidates(db);
+  assert.equal((await read()).newClaims, 1);
+  const last = (await rows('SELECT detail FROM app.alert ORDER BY id DESC LIMIT 1'))[0].detail;
+  assert.deepEqual([last.claimed, last.partClaimed, last.closed], [0, 1, 0], 'partly claimed is not told as claimed');
+  for (const n of ['L4', 'L5', 'L6', 'L7', 'L8']) await claim(n, box(-117 + 2 * w, 39 + 2 * h, 2 * w, 2 * h), { type: 'lode', acres: 20.66 });
+  assert.equal((await cell('SWNE')).metal, 'claimed');
+  assert.equal((await save(['SWNE'], { name: 'Full' })).status, 409);
+});
+
 test('the ground of a closed claim is offered as a first outline', async () => {
   await db.query(`INSERT INTO claims.closed_claim (serial_number, claim_name, geo_state, closed_about, closed_basis, first_seen, last_seen, is_listed, plss_id, geom) VALUES
     ('OLD1', 'OLD BAR', 'NV', now(), 'blm_modified', now(), now(), true, '${T}', ${box(-117 + w, 39 + 2 * h, 2 * w, 1.3 * h)}), ('OLD2', 'NO SHAPE', 'NV', now(), 'blm_modified', now(), now(), true, NULL, NULL)`);
@@ -464,7 +447,7 @@ test('ground without sections, slivers, and land that was never loaded', async (
   await scoreSections();
   const { id } = (await save([free.id])).data;
   const saved = (await send('/api/candidates/' + id)).data;
-  assert.deepEqual([saved.places[0].sections, saved.prospectivity, saved.sections], [[], null, []]);
+  assert.deepEqual([saved.places[0].sections, saved.evidence.rank, saved.sections], [[], null, []]);
   // A block far larger than a township is refused, and nothing is kept of it.
   await db.query('TRUNCATE land.quarter_quarter, land.township_cells CASCADE');
   await db.query(`UPDATE land.township SET geom = ${box(-117, 39, 1, 1)}`);

@@ -281,8 +281,9 @@ function effect(p) {
   const same = JSON.stringify(p.acres.metal) === JSON.stringify(p.acres.nonMetal);
   const ground = p.ground.filter((g) => g.gained > 0 || g.lost > 0);
   return el('div', { className: 'effect', tabIndex: -1 }, el('p', {}, el('strong', {}, 'Likely open ground: '), same ? moved(p.acres.metal) : moved(p.acres.metal) + ' for metals; ' + moved(p.acres.nonMetal) + ' for other minerals', '.'),
-    el('p', {}, el('strong', {}, 'Ground to stake: '), ground.length === 0 ? 'no section gained or lost.' : ground.map((g) => g.name + ' ' + [g.gained > 0 ? '+' + number.format(g.gained) : null, g.lost > 0 ? '−' + number.format(g.lost) : null].filter(Boolean).join(' and ') + ' sections').join('; ') + '.'),
+    el('p', {}, el('strong', {}, 'Ranked ground, roughly: '), ground.length === 0 ? 'no section gained or lost.' : ground.map((g) => g.name + ' ' + [g.gained > 0 ? '+' + number.format(g.gained) : null, g.lost > 0 ? '−' + number.format(g.lost) : null].filter(Boolean).join(' and ') + ' sections').join('; ') + '.'),
     [...drafts.values()].some((d) => d.layer !== 'area' && !d.whole && ['open', 'conditional'].includes(d.setting)) ? el('p', { className: 'note' }, 'Ground that another layer also closes stays closed.') : null,
+    ground.length > 0 || p.sections > 0 ? el('p', { className: 'note' }, 'Ranked ground that is only partly claimed is not in these figures.') : null,
     p.exact ? null : el('p', { className: 'note' }, 'Worked out from a sample, so these figures are rounded.'));
 }
 
@@ -364,6 +365,46 @@ function drawForms() {
   };
 }
 
+// --------------------------------------------------------------- evidence
+
+const MEDIA = {
+  rock: ['Rock samples', 'Mostly taken in place. Some are float, mine dumps or drill core.'],
+  soil: ['Soil samples', 'Mostly formed from the rock below.'],
+  sediment: ['Stream sediment', 'Carried by water: the source lies upstream.'],
+  concentrate: ['Heavy mineral concentrates', 'Panned from stream sediment, so carried too. Few are available as open data.'],
+};
+const RECORDS = { producer: 'Producers', past: 'Past producers', prospect: 'Prospects', occurrence: 'Occurrences', plant: 'Plants', unknown: 'Without a status' };
+const ROLES = [['evidence', 'Counts as evidence'], ['support', 'Support only'], ['off', 'Left out']];
+
+function drawEvidence(e) {
+  $('evidence-how').textContent = 'For Ranked ground on the Explorer. A sample counts within ' + e.km + ' km, with a real value in the upper ' + (100 - e.least) + '% of its kind. "Support only" adds to ground that already has other evidence, and never makes ground good on its own. Reports always show every kind.';
+  const picks = Object.entries(MEDIA).map(([m, [name, about]]) => {
+    const select = el('select', { name: m }, ROLES.map(([value, text]) => el('option', { value }, text)));
+    select.value = e.samples[m];
+    return el('label', {}, name, select, el('span', { className: 'note small' }, about));
+  });
+  const boxes = e.kinds.map((k) => el('label', { className: 'check' }, el('input', { type: 'checkbox', value: k, checked: e.records.includes(k) }), ' ' + RECORDS[k]));
+  const form = $('evidence-form');
+  form.replaceChildren(el('h3', {}, 'Geochemistry'), el('div', { className: 'fields' }, picks), el('h3', {}, 'Mineral records'), el('div', { className: 'fields' }, boxes), el('button', {}, 'Save'));
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const said = $('evidence-said');
+    const controls = [...form.querySelectorAll('button, select, input')];
+    const body = { samples: Object.fromEntries(Object.keys(MEDIA).map((m) => [m, form.elements[m].value])), records: boxes.map((b) => b.querySelector('input')).filter((b) => b.checked).map((b) => b.value) };
+    said.classList.remove('bad');
+    said.textContent = 'Saving, and ranking the ground again. This takes about half a minute.';
+    controls.forEach((c) => { c.disabled = true; });
+    try {
+      drawEvidence(await ask('/api/rules/evidence', 'PUT', body));
+      said.textContent = 'Saved. The map is up to date.';
+    } catch (err) {
+      controls.forEach((c) => { c.disabled = false; });
+      said.textContent = err.message;
+      said.classList.add('bad');
+    }
+  };
+}
+
 // --------------------------------------------------------------- running
 
 const blocked = () => busy || data.waiting.waits || data.waiting.running;
@@ -438,6 +479,8 @@ function follow() {
     drawForms();
     draw();
     follow();
+    drawEvidence(await ask('/api/rules/evidence'));
+    if (location.hash === '#evidence') $('evidence').scrollIntoView();
   } catch (err) {
     $('summary').textContent = err.message;
     $('summary').classList.add('bad');
