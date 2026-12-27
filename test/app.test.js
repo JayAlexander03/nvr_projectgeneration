@@ -9,7 +9,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { connect, createPool, explain } = require('../src/db');
 const { createApp } = require('../src/app');
-const { readHealth, schedule } = require('../src/health');
+const { isRoutine, readHealth, schedule } = require('../src/health');
 const { createSyncProcess } = require('../src/sync-process');
 const { startWhenDue, startDue, stepsDue } = require('../src/weekly-start');
 const { STEPS, stepsToRun } = require('../src/sync/steps');
@@ -61,6 +61,32 @@ test('an empty database reports nothing loaded and everything due', async () => 
   assert.equal(find(health, 'usfs_ownership'), undefined);
   assert.equal(find(health, 'usgs_mrds').built, true);
   assert.ok((await schedule(pool)).every((s) => s.isDue));
+});
+
+test('only notes known as routine are set apart from what needs attention', async () => {
+  for (const text of [
+    '34,966 townships and 1,171,897 sections. 1 records had no shape and were skipped.',
+    '104 cases that close land, or may close it, have no shape and cannot be mapped.',
+    '6,705 records kept, of 56 minerals; 590 are placers. 6,003 repeat a mine already recorded and 98 are shown but not counted for one mineral or more. 1 record of them has no usable position and cannot be mapped.',
+    '2,939 analyses in or near the covered states. 278 are among the USGS samples too. 410 have no usable place and were left out. The gold of 462 samples was left out: its unit is not certain.',
+    '861 reports of mining projects. Commodities the app does not know were left out: Pozzolan, Aggregate.',
+    'Of 1,171,897 sections, 329,753 have a matching mineral record nearby and 37,204 recent staking nearby. The last sync of Wyoming mines and prospects failed; this uses the copy before it.',
+  ]) assert.equal(isRoutine(text), true, text);
+  for (const text of [
+    null, '', 'Something new.',
+    'Kind not recognised, still closed: Black Mountain Pistones.',
+    'New, and open until its law is read: Some Area.',
+    'Smaller than in the last sync, so some ground opened: Some Area.',
+    '3 areas had no shape and were skipped.', // closed land that is missing
+    '34,966 townships and 1,171,897 sections. 5,000 records had no shape and were skipped.',
+    '104 cases that close land, or may close it, have no shape and cannot be mapped. 2 cases have no rule yet, so it is not decided whether they close land.',
+  ]) assert.equal(isRoutine(text), false, String(text));
+
+  await addRun('blm_plss', 'warning', '1 minute', { message: '34,966 townships and 1,171,897 sections. 1 records had no shape and were skipped.' });
+  await addRun('blm_monuments_nca', 'warning', '1 minute', { message: 'Kind not recognised, still closed: Black Mountain Pistones.' });
+  await addRun('blm_withdrawals', 'ok', '1 minute');
+  const health = await readHealth(pool);
+  assert.deepEqual(['blm_plss', 'blm_monuments_nca', 'blm_withdrawals', 'blm_claims_open'].map((code) => find(health, code).isRoutine), [true, false, false, false]);
 });
 
 test('claims are placed on the grid after everything they are placed from', async () => {

@@ -66,6 +66,30 @@ async function schedule(db, now = new Date()) {
   return steps;
 }
 
+// Sentences of a sync's report that ask nothing of anybody: what was counted, a few unusable records
+// skipped, and gaps that are known. The numbers of skipped records are capped: many of them are news.
+const ROUTINE = [
+  /^[\d,]+ townships and [\d,]+ sections\.$/,
+  /^\d{1,2} records had no shape and were skipped\.$/,
+  /^\d{1,3} (records|rows) had no usable serial number and were skipped\.$/,
+  /^\d{1,3} cases that close land, or may close it, have no shape and cannot be mapped\.$/,
+  /^[\d,]+ records kept, of [\d,]+ minerals; [\d,]+ are placers\.$/,
+  /^[\d,]+ repeat a mine already recorded and [\d,]+ are shown but not counted for one mineral or more\.$/,
+  /^\d{1,3} records? of them (has|have) no usable position and cannot be mapped\.$/,
+  /^[\d,]+ reports of mining projects\.$/,
+  /^\d{1,3} (reports|deposits) have no usable position\.$/,
+  /^(Commodities|Minerals) the app does not know were left out: [^.]+\.$/,
+  /^[\d,]+ analyses in or near the covered states\.$/,
+  /^[\d,]+ are among the USGS samples too\.$/,
+  /^\d{1,3} have no usable place and were left out\.$/,
+  /^The gold of \d{1,3} samples was left out: its unit is not certain\.$/,
+  /^Of [\d,]+ sections, [\d,]+ have a matching mineral record nearby and [\d,]+ recent staking nearby\.$/,
+  // The source that failed is told by itself.
+  /^The last sync of .+ failed; this uses the copy before it\.$/,
+];
+// One sentence not known as routine is enough to show the whole report: a new warning is never tucked away.
+const isRoutine = (message) => Boolean(message) && message.split(/(?<=\.) (?=[A-Z\d])/).every((sentence) => ROUTINE.some((known) => known.test(sentence)));
+
 async function readHealth(db, now = new Date()) {
   const locked = await isSyncLocked(db);
   const steps = await schedule(db, now);
@@ -116,6 +140,7 @@ async function readHealth(db, now = new Date()) {
         isDue: step ? step.isDue : false,
         latest: latestBySource.get(s.code) || null,
         lastGood: goodBySource.get(s.code) || null,
+        isRoutine: goodBySource.get(s.code)?.status === 'warning' && isRoutine(goodBySource.get(s.code).message),
       };
     }),
     states: states.rows,
@@ -123,4 +148,4 @@ async function readHealth(db, now = new Date()) {
   };
 }
 
-module.exports = { readHealth, currentRun, isSyncLocked, lastRunAt, schedule };
+module.exports = { readHealth, isRoutine, currentRun, isSyncLocked, lastRunAt, schedule };

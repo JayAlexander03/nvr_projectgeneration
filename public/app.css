@@ -66,6 +66,9 @@ th:last-child, td:last-child { padding-right: 0; }
 .count span:first-child { text-align: right; }
 .fill { display: block; height: 14px; min-width: 2px; background: var(--contour); }
 
+#notes { margin-bottom: 24px; }
+#notes-list { columns: auto; max-width: 80ch; }
+#notes-list li { margin: 6px 0; }
 #attention-list { margin: 0; padding-left: 20px; max-width: 80ch; }
 #attention-list li { margin: 6px 0; }
 #attention-list strong { color: var(--red); }

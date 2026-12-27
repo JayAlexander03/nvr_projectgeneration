@@ -106,9 +106,11 @@ function drawChecks() {
     : (run.status === 'ok' ? 'Passed ' : 'Checked, with warnings, ') + dateTime(run.finished_at) + '. ' + (run.message || '');
 }
 
+// What went wrong or asks for a decision, and apart from it, folded, the known gaps and routine notes.
 function drawAttention() {
   const items = [];
-  const add = (title, text) => items.push(el('li', {}, el('strong', {}, title), ' ' + text));
+  const notes = [];
+  const add = (title, text, list = items) => list.push(el('li', {}, el('strong', {}, title), ' ' + text));
   drawBackup(add);
   if (sync && sync.lastError && !sync.running) add('The last sync stopped.', sync.lastError);
   for (const s of health.sources.filter((x) => x.built)) {
@@ -123,7 +125,10 @@ function drawAttention() {
         (s.lastGood ? 'The app is still using the data from ' + date(s.lastGood.finished_at) + '.' : 'There is no earlier data.'));
     }
     // The warnings of the data in use, also when a later attempt failed.
-    if (s.lastGood && s.lastGood.status === 'warning') add(s.title + ': warnings.', s.lastGood.message || '');
+    if (s.lastGood && s.lastGood.status === 'warning') {
+      if (s.isRoutine) add(s.title + '.', s.lastGood.message, notes);
+      else add(s.title + ': warnings.', s.lastGood.message || '');
+    }
   }
   const covered = health.states.filter((s) => s.covered);
   const hidden = (s) => s.no_shape - s.placed;
@@ -134,10 +139,14 @@ function drawAttention() {
     add(claims(missing) + (missing === 1 ? ' is' : ' are') + ' not on the map.',
       'BLM publishes no shape for them and the app found no section to place them on. This counts the ' + covered.length +
       ' states below. Ground they cover can look open. The largest shares are in ' +
-      worst.map((s) => s.name + ' (' + percent(hidden(s), s.open) + ')').join(' and ') + '.');
+      worst.map((s) => s.name + ' (' + percent(hidden(s), s.open) + ')').join(' and ') + '.', notes);
+    notes.unshift(notes.pop()); // it bears on what looks open
   }
   $('attention').hidden = items.length === 0;
   $('attention-list').replaceChildren(...items);
+  $('notes').hidden = notes.length === 0;
+  $('notes').querySelector('summary').textContent = 'Known gaps and routine notes (' + notes.length + ')';
+  $('notes-list').replaceChildren(...notes);
 }
 
 function drawStates() {
