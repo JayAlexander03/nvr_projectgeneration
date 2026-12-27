@@ -934,7 +934,8 @@ The owner asked for less text. Agreed in two steps, display only: no data, score
 - **Step 2, the section report: built.** It opens with the answer, Ground to stake: Yes, "Yes, not certain", "Near a known deposit" or No, with the reason (`sectionAnswer`; `cellAnswer` first when a 40-acre cell is clicked). The owner agreed to an answer at the top on 27 December 2026; before, the report gave facts "without a verdict". It never says confirmed.
 - Then four facts (claims, surface, closures, evidence), then what to beware of. **Warnings are never folded**: Master Title Plat checks, doubt about metals, withdrawals without an outline, the owner's own rules. A new warning goes into `lines` of `drawReport`.
 - The tables are folded with their key figure in the heading (`fold`); the browser remembers which are open (`panels`, names starting `report-`).
-- Not started, from the same list of suggestions: notes behind an "i" on the other pages, the headline of Data health when one source failed, a shorter menu, tighter tables, a list of the best ground.
+- **Data health headline:** "The last sync did not finish" now only for a sync that stopped. A source that failed while the others were read is counted: "Data is up to date, but 1 source failed", with its name below.
+- Not started, from the same list of suggestions: notes behind an "i" on the other pages, routine notes out of "Needs attention" on Data health, a shorter menu, tighter tables, a list of the best ground.
 
 ### Closed land the app still misses (not built)
 

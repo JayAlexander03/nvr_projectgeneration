@@ -68,20 +68,24 @@ function drawStatus() {
   const weekly = built.filter((s) => !s.often);
   const isDue = weekly.some((s) => s.isDue);
   const due = weekly.map((s) => s.due).filter(Boolean).sort()[0]; // dates in ISO form sort by time
-  const failed = weekly.some((s) => s.latest && isBad(s.latest.status)) || Boolean(sync && sync.lastError);
+  // A sync that stopped is one thing, a source that failed while the others were read another.
+  const stopped = Boolean(sync && sync.lastError) || weekly.some((s) => s.latest && s.latest.status === 'interrupted');
+  const failed = weekly.filter((s) => s.latest && s.latest.status === 'failed');
+  const except = failed.length === 0 ? '' : (isDue ? ', and ' : ', but ') + failed.length + (failed.length === 1 ? ' source' : ' sources') + ' failed';
   $('headline').textContent = running ? 'Sync running'
-    : failed ? 'The last sync did not finish'
+    : stopped ? 'The last sync did not finish'
     : !lastGood ? 'No claims loaded yet'
+    : failed.includes(claimsSource) ? 'The open claims could not be updated'
     : built.some((s) => !s.lastGood) ? 'Some sources are not loaded yet'
-    : isDue ? 'A sync is overdue'
-    : 'Data is up to date';
+    : (isDue ? 'A sync is overdue' : 'Data is up to date') + except;
   $('summary').textContent = !lastGood && running
     ? 'Copying the open claims from BLM for the first time. It takes a few minutes.'
     : !lastGood
     ? 'Run a sync to copy the open claims from BLM. It takes a few minutes.'
     : claims(health.states.reduce((sum, s) => sum + s.open, 0)) + ', copied from BLM on ' +
       dateTime(lastGood.finished_at) + '. ' +
-      (isDue ? 'A sync is due. ' : 'The next sync is due ' + date(due) + '. ') + 'It starts by itself, within half an hour, while the app is open.';
+      (isDue ? 'A sync is due. ' : 'The next sync is due ' + date(due) + '. ') + 'It starts by itself, within half an hour, while the app is open.' +
+      (failed.length === 0 || failed.length > 3 ? '' : ' Failed last time: ' + failed.map((s) => s.title).join('; ') + '.');
 }
 
 // Candidates, comments and companies exist only in the database: no sync brings them back.
