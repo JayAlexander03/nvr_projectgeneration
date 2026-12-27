@@ -15,6 +15,7 @@ const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./fa
 const { createArcgisClient } = require('./arcgis');
 const { createCells } = require('./cells');
 const { readEvidenceRules, saveEvidenceRules } = require('./ranked');
+const { readGroups, readGroup, readOperation } = require('./staking');
 const { createCandidates } = require('./candidates');
 const { exportCandidate } = require('./export');
 const { createRules } = require('./rules-page');
@@ -26,8 +27,7 @@ const MAPLIBRE = path.dirname(require.resolve('maplibre-gl/package.json'));
 
 // `tileDb` is the pool the map tiles are built on, kept apart from `db` so a
 // map full of tiles cannot hold up the pages. `mapArcgis` reads a map address the owner adds on the Rules page, once.
-// `arcgis` is asked for one thing only,
-// the 40-acre cells of a township the geologist outlines in, or zooms in to on Ground to stake, for the first time.
+// `arcgis` is asked for one thing only: the 40-acre cells of a township the geologist outlines in for the first time.
 function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retries: 1, timeoutMs: 25000 }),
   mapArcgis = createArcgisClient({ retries: 6, retryDelayMs: 300, timeoutMs: 25000, retryNotFound: true, followRedirects: false }) }) {
   const app = express();
@@ -85,6 +85,19 @@ function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retrie
     const claim = await readClaim(db, req.params.serial.toUpperCase());
     if (!claim) return res.status(404).json({ error: 'no claim with that serial number' });
     res.set('cache-control', 'no-store').json(claim);
+  });
+
+  // Recent staking: the groups of one period (?days=90), one of them in full, and a Notice or Plan of Operations.
+  app.get('/api/explorer/staking', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readGroups(db, req.query));
+  });
+
+  app.get('/api/explorer/staking/:id', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readGroup(db, /^\d{1,15}$/.test(req.params.id) ? Number(req.params.id) : NaN));
+  });
+
+  app.get('/api/explorer/operations/:serial', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readOperation(db, req.params.serial.toUpperCase()));
   });
 
   // The map library, from node_modules: nothing is fetched from outside.

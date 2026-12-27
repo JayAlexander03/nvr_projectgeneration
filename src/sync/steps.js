@@ -18,6 +18,7 @@ const { syncMrds } = require('./mrds');
 const { syncCandidates } = require('./candidates');
 const { syncAvailability, syncProspectivity } = require('./scores');
 const { syncTargets } = require('./targets');
+const { syncStakingGroups } = require('./staking-groups');
 const { createHubClient } = require('../hub');
 const { syncUsfsWithdrawals } = require('./usfs-withdrawals');
 const { SOURCES: MINE_SOURCES, ONCE: MINES_ONCE, syncMines } = require('./mines');
@@ -129,6 +130,8 @@ const STEPS = {
     source: 'cell_targets', run: syncTargets,
     after: ['mrds', ...MINES, 'deposits', 'geochem', 'assays-emri', 'assays-nm', 'assays-or', 'claims', 'claim-owners', 'claims-on-grid', ...CLOSURES, 'grid', 'rules'],
   },
+  // The claims entered lately, joined by holder, for the Explorer.
+  staking: { source: 'staking_groups', after: [...HOLDERS, 'inferred-owners', 'claim-owners', 'claims-on-grid'], run: syncStakingGroups },
   // Saved candidates against the new claims and closures; the holders, to name who claimed.
   candidates: {
     source: 'candidate_check', run: syncCandidates,

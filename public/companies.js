@@ -79,6 +79,7 @@ function companyForm(form, company, buttons) {
       el('option', { value: '' }, 'Decide from the market capitalization'),
       el('option', { value: 'yes' }, 'Yes, whatever the figure'),
       el('option', { value: 'no' }, 'No, whatever the figure')),
+    website: el('input', { type: 'text', inputMode: 'url', maxLength: 300, placeholder: 'www.example.com', value: c.website || '' }),
     notes: el('textarea', { rows: 3, maxLength: 2000, value: c.notes || '' }),
   };
   f.isLarge.value = c.isLarge === true ? 'yes' : c.isLarge === false ? 'no' : '';
@@ -88,6 +89,7 @@ function companyForm(form, company, buttons) {
   needDate();
   form.replaceChildren(
     field('Name', f.name),
+    field('Website', f.website, c.website ? el('a', { href: c.website, target: '_blank', rel: 'noopener noreferrer' }, 'Open it') : null),
     field('Ticker', f.ticker),
     field('Exchange', f.exchange),
     field('Market capitalization, US$ million', f.cap),
@@ -98,6 +100,7 @@ function companyForm(form, company, buttons) {
     el('label', { className: 'wide' }, 'Notes', f.notes),
     el('div', { className: 'wide actions' }, ...buttons, el('p', { className: 'said', role: 'status' }))
   );
+  f.website.id = form.id + '-website';
   return () => ({
     name: f.name.value,
     ticker: f.ticker.value,
@@ -108,6 +111,7 @@ function companyForm(form, company, buttons) {
     isTracked: f.isTracked.checked,
     isLarge: f.isLarge.value === '' ? null : f.isLarge.value === 'yes',
     notes: f.notes.value,
+    website: f.website.value,
   });
 }
 
@@ -353,6 +357,8 @@ async function showName(p) {
       if (p.kind === 'company') showCompany(p);
       else await showName(p);
       $('profile').hidden = false;
+      // The Explorer links here to have a website filled in.
+      if (location.hash === '#website') $('company-form-website')?.focus();
     } else {
       await showRanking();
     }

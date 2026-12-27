@@ -143,6 +143,18 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .swatch.partly { background: #f6c38b; border: 2px dotted #1c2018; }
 #ranked-box label:not(.layer) { display: block; margin: 12px 0 6px; }
 #ranked-box .group { margin-top: 14px; }
+#staking-box > label:not(.layer) { display: block; margin: 12px 0 6px; }
+#staking-days { width: 100%; margin: 0; accent-color: var(--contour); }
+#staking-box h2.small { font-size: 16px; margin: 16px 0 4px; }
+#busiest { list-style: none; margin: 0; padding: 0; }
+#busiest li + li { border-top: 1px solid var(--line); }
+#busiest button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14px; padding: 4px; }
+#busiest button span:last-child { font-variant-numeric: tabular-nums; color: var(--muted); }
+#staking-box .dot.notice { background: #fff; border: 2px solid #1c2018; }
+#staking-box .dot.plan { background: #1c2018; border: 1px solid #fff; }
+.staker { padding: 4px 0 16px; border-bottom: 1px solid var(--line); }
+.links { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
+.links button { text-decoration: underline; padding: 0; min-height: 32px; width: auto; }
 #ranked-key .swatch + .swatch { margin-left: -6px; }
 .ramp { width: 44px; border: 0; background: linear-gradient(90deg, #c6dbef 0 20%, #6baed6 20% 40%, #3182bd 40% 60%, #08519c 60% 80%, #08306b 80%); }
 #panel .note { font-size: 13.5px; margin-top: 14px; }

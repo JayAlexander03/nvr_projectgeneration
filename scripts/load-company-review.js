@@ -10,6 +10,7 @@ const { connect, explain } = require('../src/db');
 const { loadReviewFile } = require('../src/companies/review-file');
 const { rescoreStaking } = require('../src/sync/scores');
 const { followClaims } = require('../src/sync/targets');
+const { syncStakingGroups } = require('../src/sync/staking-groups');
 const { inTransaction } = require('../src/db');
 const { syncClaimOwners } = require('../src/sync/claim-owners');
 
@@ -30,9 +31,15 @@ async function main() {
       console.log((await syncClaimOwners(db)).message);
     } catch (err) {
       console.log('The companies are loaded, but the tiers were not worked out again (' + (explain(err) || err.message) +
-        '). Run: npm run sync -- claim-owners');
+        '). Run: npm run sync -- claim-owners prospectivity targets staking');
       process.exitCode = 1;
       return;
+    }
+    try {
+      await syncStakingGroups(db);
+    } catch (err) {
+      console.log('Recent staking was not grouped again (' + (explain(err) || err.message) + '). Run: npm run sync -- staking');
+      process.exitCode = 1;
     }
     if (await rescoreStaking(db)) {
       await inTransaction(db, () => followClaims(db));

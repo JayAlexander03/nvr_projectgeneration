@@ -97,6 +97,12 @@ A mineral the company follows: it is on the Explorer and ranked. Added and remov
 **Ranked ground**
 What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims.
 
+**Recent staking**
+The view of the claims BLM entered in the last 30, 90, 180 or 365 days, coloured by age, with who staked them and the Notices and Plans of Operations. Dated by the day BLM entered the claim, not the day of location.
+
+**Group**
+Recent claims of one holder that touch. Where BLM hides the name, or no listing names a holder yet, claims that touch and share a name (SPR 12, SPR 13) are one group.
+
 **Block**
 Likely open ground of one rank, side by side within one township. Its room is the number of full lode claims of 20.66 acres it could hold; blocks with less room than asked for, 20 at first, are not shown.
 

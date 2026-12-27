@@ -12,6 +12,7 @@
 const { getSetting, LOCK_KEY } = require('../sync/run');
 const { nameKey } = require('./review-file');
 const { followClaims, PERIODS } = require('../sync/targets');
+const { followGroups } = require('../sync/staking-groups');
 const { rebuildStakingPart, markChanged } = require('../sync/scores');
 const { rebuildClaimOwners } = require('../sync/claim-owners');
 
@@ -22,7 +23,7 @@ const TODAY = "(now() AT TIME ZONE 'UTC')::date";
 
 const COMPANY_COLUMNS = `co.id, co.name, co.ticker, co.exchange, co.market_cap_usd::float8 AS "marketCapUsd",
   to_char(co.market_cap_asof, 'YYYY-MM-DD') AS "marketCapAsof", co.is_private AS "isPrivate", co.is_tracked AS "isTracked",
-  co.is_large AS "isLarge", co.kind, co.review_status AS "reviewStatus", co.identity_note AS "identityNote", co.notes`;
+  co.is_large AS "isLarge", co.kind, co.review_status AS "reviewStatus", co.identity_note AS "identityNote", co.website, co.notes`;
 
 const tierOf = (company, largeUsd) => {
   if (!company.isTracked) return 'untracked';
@@ -213,6 +214,18 @@ const flag = (value, label, fallback) => {
   return value;
 };
 
+// A website as typed, with or without https://.
+function address(value) {
+  const typed = text(value, 'The website', 300);
+  if (typed === null) return null;
+  let url = null;
+  try { url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed : 'https://' + typed); } catch { /* told below */ }
+  if (!url || !['http:', 'https:'].includes(url.protocol) || !/^[^.]+(\.[^.]+)+$/.test(url.hostname) || url.username || url.password || url.href.length > 400) {
+    throw refuse(400, 'The website must be an address such as www.example.com.');
+  }
+  return url.href;
+}
+
 // What the owner may set on a company, checked. Throws an error with a status.
 function companyFields(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw refuse(400, 'No company was sent.');
@@ -244,6 +257,7 @@ function companyFields(body) {
     isTracked: flag(body.isTracked, 'Tracked', true),
     isLarge,
     notes: text(body.notes, 'The notes', 2000),
+    website: address(body.website),
   };
 }
 
@@ -294,6 +308,7 @@ function createCompanies(pool) {
           [claimantIds, Math.max(Number(await getSetting(db, 'activity_window_days')), ...PERIODS)]
         );
         if (weighs.rowCount > 0) { await rebuildStakingPart(db); await followClaims(db, claimantIds); }
+        await followGroups(db, claimantIds);
         // The map can colour every claim by tier, old ones too, so its tiles are drawn anew.
         await markChanged(db);
       }
@@ -317,7 +332,7 @@ function createCompanies(pool) {
     if (taken.rowCount > 0) throw refuse(409, 'Another company already has that name.');
   };
 
-  const values = (f) => [f.name, f.ticker, f.exchange, f.marketCapUsd, f.marketCapAsof, f.isPrivate, f.isTracked, f.isLarge, f.notes];
+  const values = (f) => [f.name, f.ticker, f.exchange, f.marketCapUsd, f.marketCapAsof, f.isPrivate, f.isTracked, f.isLarge, f.notes, f.website];
 
   function addCompany(body) {
     const f = companyFields(body);
@@ -326,8 +341,8 @@ function createCompanies(pool) {
       const { id } = (
         await db.query(
           `INSERT INTO claims.company (name, ticker, exchange, market_cap_usd, market_cap_asof, is_private, is_tracked,
-                                       is_large, notes, review_status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'owner') RETURNING id`,
+                                       is_large, notes, website, review_status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'owner') RETURNING id`,
           values(f)
         )
       ).rows[0];
@@ -340,16 +355,19 @@ function createCompanies(pool) {
     companyId(id);
     const f = companyFields(body);
     return edit(async (db) => {
+      const { largeUsd } = await windows(db);
+      const before = (await db.query(`SELECT ${COMPANY_COLUMNS} FROM claims.company co WHERE co.id = $1`, [id])).rows[0];
       await nameTaken(db, f.name, id);
       const saved = await db.query(
         `UPDATE claims.company
             SET name = $2, ticker = $3, exchange = $4, market_cap_usd = $5, market_cap_asof = $6, is_private = $7,
-                is_tracked = $8, is_large = $9, notes = $10, review_status = 'owner', updated_at = now()
+                is_tracked = $8, is_large = $9, notes = $10, website = $11, review_status = 'owner', updated_at = now()
           WHERE id = $1`,
         [id, ...values(f)]
       );
       if (saved.rowCount === 0) throw refuse(404, 'That company is no longer there.');
-      return { result: { id }, claimantIds: await claimantsOf(db, id) };
+      // Only its tier reaches the claims. A website or a note is saved at once.
+      return { result: { id }, claimantIds: tierOf(before, largeUsd) === tierOf(f, largeUsd) ? [] : await claimantsOf(db, id) };
     });
   }
 

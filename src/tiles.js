@@ -24,8 +24,9 @@ const scoreColumns = (level, id) => `
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and
 // `shape(x)` cuts the stored shape `x` to the tile. Below `detailFrom`, shapes
 // are simplified to about half a pixel first.
-// The day BLM entered an active claim `c`, in days since 1970, for the claims of the last year.
-const ENTERED = "CASE WHEN c.blm_created > now() - interval '370 days' THEN (c.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' END AS entered";
+// The day BLM entered an active claim `c`, in days since 1970, for the claims of the last year. A little more than a
+// year, as recent staking counts back from the day of the last sync.
+const ENTERED = "CASE WHEN c.blm_created > now() - interval '430 days' THEN (c.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' END AS entered";
 const LAYERS = {
   states: {
     minzoom: 0, detailFrom: 10,
@@ -135,6 +136,17 @@ const LAYERS = {
                      UNION ALL
                      SELECT ${shape('o.geom_nm')}, o.section_id, o.part, 'other', g.found
                        FROM app.section_open o JOIN app.section_target g USING (section_id, part), tile WHERE o.geom_nm IS NOT NULL AND o.geom && tile.box`,
+  },
+  // Recent staking: the claims of one holder that touch, for each period of src/sync/staking-groups.js. `newest` is in days since 1970.
+  'staking-groups': {
+    minzoom: 6, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('g.geom')} AS geom, g.id, g.days, g.kind, g.newest - DATE '1970-01-01' AS newest FROM app.staking_group g, tile WHERE g.geom && tile.box`,
+  },
+  // Notices and Plans of Operations that BLM lists, a point for each.
+  operations: {
+    minzoom: 3, detailFrom: 3,
+    sql: (shape) => `SELECT ${shape('ST_PointOnSurface(p.geom)')} AS geom, p.serial_number, p.kind, (p.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' AS entered
+                       FROM claims.operation p, tile WHERE p.is_listed AND p.geom && tile.box`,
   },
   // Every section with evidence, open or not: a_au ... is how many kinds agree.
   'section-evidence': {

@@ -41,6 +41,7 @@
     <label for="colour">View</label>
     <select id="colour">
       <option value="ranked">Ranked ground</option>
+      <option value="staking">Recent staking</option>
       <option value="availability">Availability</option>
       <option value="split">Private land over federal minerals</option>
       <option value="geochem">Geochemistry, by township</option>
@@ -69,6 +70,22 @@
       </div>
       <p id="counts-note" class="note"><a href="/rules.html#evidence">What counts as evidence</a> is set on the Rules page.</p>
       <p id="ranked-note" class="note"></p>
+    </div>
+    <div id="staking-box" hidden>
+      <label for="staking-days">Entered by BLM in the last <strong id="staking-period"></strong></label>
+      <input id="staking-days" type="range" min="0" max="3" step="1" list="staking-stops">
+      <datalist id="staking-stops"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
+      <ul class="key scores" id="staking-key"></ul>
+      <h2 class="small">Busiest in view</h2>
+      <ol id="busiest"></ol>
+      <p id="busiest-note" class="note" role="status"></p>
+      <label class="layer"><input type="checkbox" id="operations"> Notices and Plans of Operations</label>
+      <ul class="key">
+        <li><span class="dot notice"></span>Notice</li>
+        <li><span class="dot plan"></span>Plan of Operations</li>
+      </ul>
+      <p id="operations-note" class="note" hidden></p>
+      <label class="layer"><input type="checkbox" id="earlier"> Also those entered earlier, fainter</label>
     </div>
     <ul class="key scores" id="score-key" hidden></ul>
     <p id="score-note" class="note" hidden></p>
@@ -243,7 +260,7 @@
   <section id="report" aria-labelledby="report-title" hidden>
     <div class="report-head">
       <div>
-        <h2 id="report-title"></h2>
+        <h2 id="report-title" tabindex="-1"></h2>
         <p id="report-sub" class="note"></p>
       </div>
       <button id="report-close" class="plain" type="button" aria-label="Close the report">Close</button>

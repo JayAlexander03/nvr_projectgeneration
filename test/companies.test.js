@@ -206,7 +206,7 @@ test('an edit is refused unless it comes from the page, is well formed and no sy
   assert.equal((await send('/api/companies', 'POST', fine)).status, 201);
   // Empty text is stored as nothing, and a figure is dropped with its date when it is cleared.
   assert.deepEqual(companyFields({ name: ' A  B ', ticker: '', marketCapAsof: '2026-12-01' }),
-    { name: 'A B', ticker: null, exchange: null, marketCapUsd: null, marketCapAsof: null, isPrivate: false, isTracked: true, isLarge: null, notes: null });
+    { name: 'A B', ticker: null, exchange: null, marketCapUsd: null, marketCapAsof: null, isPrivate: false, isTracked: true, isLarge: null, notes: null, website: null });
 });
 
 test('saving, tagging and deleting change the tiers at once and survive a reload of the file', async () => {

@@ -116,6 +116,9 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query(`INSERT INTO geo.potential (source_code, mineral_code, what, rank, geom) VALUES ('potential_ut', 'silica', 'Silica', 'high', ${box(-117, 39, 0.01)})`);
   await pool.query("INSERT INTO geo.survey_place (source_code, kind, name, geom) VALUES ('cores_az', 'core', 'C', ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326))");
   await pool.query(`INSERT INTO geo.district (source_code, name, low_confidence, geom) VALUES ('districts_az', 'D', false, ${box(-117, 39, 0.01)})`);
+  await pool.query(`INSERT INTO claims.operation (serial_number, kind, is_listed, first_seen, last_seen, geom) VALUES ('O1', 'plan', true, now(), now(), ${box(-117, 39, 0.01)})`);
+  await pool.query(`INSERT INTO app.staking_group (days, kind, name, serials, inferred, newest, oldest, middle, geom)
+                    VALUES (90, 'unknown', 'SPR', '{NV1}', 0, '2026-12-01', '2026-12-01', ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326), ${box(-117, 39, 0.01)})`);
   await goodGround();
   for (const [name, layer] of Object.entries(LAYERS)) {
     const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));
@@ -126,7 +129,7 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
     const tile = Buffer.from(await reply.arrayBuffer());
     assert.ok(tile.includes(Buffer.from(name)), name + ' names its layer');
   }
-  await pool.query('TRUNCATE land.mineral_estate, geo.sample, geo.assay, geo.assay_value, geo.report, geo.potential, geo.survey_place, geo.district');
+  await pool.query('TRUNCATE land.mineral_estate, geo.sample, geo.assay, geo.assay_value, geo.report, geo.potential, geo.survey_place, geo.district, claims.operation, app.staking_group CASCADE');
   await noGround();
   const [z, x, y] = tileAt(-116.997, 39.003, 12);
   const claims = Buffer.from(await (await fetch(`${base}/tiles/claims/${z}/${x}/${y}.pbf`)).arrayBuffer());

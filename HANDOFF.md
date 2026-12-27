@@ -83,6 +83,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `scripts/check-districts.js`, `scripts/sample-sections.js` | The Phase 3 acceptance checks: `npm run check:districts` (reads `docs/known-districts.csv`) and `npm run check:sections` (`-- --write` writes `docs/sample-sections.csv`) |
 | `db/migrations/025_candidates.sql` | `land.township_cells` (which townships have their cells) and more on `land.quarter_quarter`, `app.candidate`, `app.candidate_cell` and `app.alert`; the settings `cell_min_overlap_acres` and `cell_closed_percent` |
 | `db/migrations/056_ranked_ground.sql`, `src/sync/targets.js`, `src/ranked.js`, `public/ranked.js` | Ranked ground: step `targets` (evidence, open ground around the claims, closeness, blocks), reading it for reports and candidates and the settings of what counts, and its colours on the map |
+| `db/migrations/058_staking_groups.sql`, `src/sync/staking-groups.js`, `src/staking.js`, `public/staking.js` | Recent staking: step `staking` (claims joined by holder for each period), reading it, and its colours, labels and cards on the map; the website of a company |
 | `src/cells.js` | The 40-acre cells: copies a township from BLM once, cuts ground without BLM cells, and judges each cell free, partly closed, private, closed or claimed (`readFacts`) |
 | `src/candidates.js`, `public/candidates.html`, `public/candidates.js` | Saves, lists and reads candidates; the Candidates page |
 | `public/outline.js` | The outline mode of the Explorer |
@@ -102,7 +103,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
 | `src/sync/geochem.js` | Steps `geochem` and `township-geochem`: USGS samples, their ranks, and a figure per township |
 | `db/migrations/044_shown_beside_the_scores.sql`, `src/sync/assays.js`, `src/sync/reports.js`, `src/sync/potential.js`, `src/sync/oregon-text.js` | Six sources shown beside the scores, never in them: tables `geo.assay`, `geo.assay_value`, `geo.report`, `geo.potential`, `app.assay_level`, the column `geo.mrds.geology`; steps `assays-emri`, `assays-nm`, `assays-or`, `reports-nv`, `potential-ut` |
-| `src/sync/steps.js` | The 76 sync steps in running order; add new ones here |
+| `src/sync/steps.js` | The 77 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
@@ -111,7 +112,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 356 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 366 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -943,7 +944,7 @@ The owner asked for less text. Agreed in two steps, display only: no data, score
 
 ### Ranked ground, 27 December 2026 (migrations 056 and 057)
 
-Step 1 of five agreed with the owner for the Explorer (one view at a time, judged by eye on the map, no list or table). The next steps: 2 Recent staking, 3 Open ground and lands, 4 Geology with geophysics (needs GDAL: ask before installing), 5 Closed claims by company. The owner looks after each before the next starts. Activity and Falling open go into the Explorer once its views do all they do.
+Step 1 of five agreed with the owner for the Explorer (one view at a time, judged by eye on the map, no list or table). The next steps: 2 Recent staking (built, below), 3 Open ground and lands, 4 Geology with geophysics (needs GDAL: ask before installing), 5 Closed claims by company. The owner looks after each before the next starts. Activity and Falling open go into the Explorer once its views do all they do.
 
 - **Evidence** (`app.section_evidence`): bits of what lies within `evidence_km` (2) of each section, whatever the settings count, so that a change on the Rules page only ranks again (about 15 seconds) and never searches again. `judge` in `src/sync/targets.js` and `RANK` in `src/ranked.js` read them the same way.
 - **Open ground** (`app.section_open`): the shape and acres of each section, `free` and `partly` (partly claimed). A claim shape is a true outline when it is at most 1.3 times the acres recorded (`claim_exact_ratio`): the two groups are far apart. True outlines are 96% of the lode claims of New Mexico, 43% of Utah, 11% of Wyoming and 0.1% of Nevada. One lode in a quarter section leaves about 87% of it, four 48%, eight nothing. A claim without a shape is spread over the sections named for it.
@@ -953,6 +954,19 @@ Step 1 of five agreed with the owner for the Explorer (one view at a time, judge
 - **Time**: `npm run sync -- targets` takes about 6 minutes.
 - **Checked**: 24 of 25 known districts have two or three kinds of evidence, which 5% (gold, silver) or fewer of all sections have. The 25th, the Zuni Mountains, lies 9.5 km from its nearest mapped fluorite record: the point in the list is rough.
 - **To know**: rock samples are mostly but not always in place (some are float, dumps or drill core). No open source of heavy mineral concentrates for the whole West answers programs; the setting works on the 434 held (Oregon 412, Earth MRI 18, New Mexico 4). The USGS concentrate file could be downloaded by hand in a browser and loaded later.
+
+### Recent staking, 28 December 2026 (migration 058)
+
+Step 2 of the five. The view "Recent staking" of the Explorer; the owner has still to look at it.
+
+- **Groups** (`app.staking_group`, step `staking`, about 10 seconds): claims of one holder within 50 m of each other, worked out for 30, 90, 180 and 365 days each. Gaps of 400 m and 1,600 m gave almost the same groups. The holder is the company, else the claimant. Private people and claims without a listed holder are grouped by the stem of the claim name. A claim named on sections far apart joins what lies on them, so that every claim is in one group of a period.
+- **Days** are BLM's entry dates, counted back from the last copy of the claims, not from today. BLM enters a claim two to three months after location.
+- **An edit of a company** works out only the stakers it touches (under 2 seconds). Saving a name, note or website without a change of tier no longer touches the claims at all.
+- **Websites** are typed by the owner on the Companies page; none is looked up. Only http and https addresses are taken.
+- **On the map**: a colour means the same age in every period. The eight busiest holders in view have a wide outline and a label on their three largest groups. Circles stand for groups up to zoom 8, the outlines from zoom 6, each claim from zoom 10. Notices are white dots, Plans black ones.
+- **To know**: of the 12 months to 24 December 2026, 5,194 new claims in the 11 states have no known place; 4,702 of them are the Wyoming batch BLM entered without a location. 94 of the 338 Notices and Plans of that time have no shape either: the panel says so and points to the Activity page.
+- **A group's id lasts until the next regroup.** A page left open across one draws its map anew at the next click and asks for a second click.
+- An independent review found 14 faults, among them a zoom button that did nothing; all are mended.
 
 ### Closed land the app still misses (not built)
 

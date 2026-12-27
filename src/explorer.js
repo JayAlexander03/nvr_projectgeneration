@@ -5,6 +5,7 @@ const { getSetting } = require('./sync/run');
 const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
 const { isBuilt } = require('./sync/targets');
 const { readRanked, readEvidenceRules, PERIODS } = require('./ranked');
+const { readStakingSetup } = require('./staking');
 const { mappedStates } = require('./sync/cell-minerals');
 const { near, GRID } = require('./sync/scores');
 const { labelOf } = require('./rules-page');
@@ -60,6 +61,7 @@ async function readSetup(db) {
     inDeposits,
     commodities: commodities.rows,
     ranked: { built: await isBuilt(db), found: ground, periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), rules: await readEvidenceRules(db) },
+    staking: await readStakingSetup(db),
     days: Number(await getSetting(db, 'activity_window_days')),
     nearbyKm: Number(await getSetting(db, 'nearby_km')),
     states: covered,
