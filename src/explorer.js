@@ -14,6 +14,7 @@ const { near, GRID } = require('./sync/scores');
 const { labelOf } = require('./rules-page');
 const { TESTED, FAILED, UNTESTED } = require('./sync/geochem');
 const { samplesNear } = require('./samples');
+const { quartersOf, quarterAt, countsOn, openOn, unshownOn } = require('./quarters');
 const { layerList, dataVersion, townshipName } = require('./tiles');
 
 // A surface manager or designation next door that only shares a boundary
@@ -318,8 +319,21 @@ async function rulesAt(db, area, args) {
   return Promise.all(rows.map(async ({ layer, category, state, item, ...r }) => ({ ...r, label: await labelOf(db, { layer, category, state, item }) })));
 }
 
+// How many active claims the whole section has, and how much of the quarter lies under the shapes of claims, in percent.
+async function claimsAround(db, sectionId, geom) {
+  return (await db.query(
+    `WITH a AS (SELECT '${geom}'::geometry AS geom, s.geom AS sec FROM land.section s WHERE s.section_id = $1),
+     shapes AS (SELECT c.serial_number, c.geom FROM a JOIN claims.claim c ON c.is_open AND ST_Intersects(c.geom, a.sec) AND ST_Area(ST_Intersection(c.geom, a.sec)::geography) >= ${MIN_OVERLAP}
+                UNION ALL SELECT p.serial_number, p.geom FROM claims.claim_placement p JOIN claims.claim c USING (serial_number) WHERE c.is_open AND p.section_id = $1)
+     SELECT (SELECT count(DISTINCT serial_number)::int FROM shapes) AS "claimsOfSection",
+            coalesce((SELECT 100 * ST_Area(ST_Intersection(ST_Union(x.geom), (SELECT geom FROM a))::geography) / (SELECT ST_Area(geom::geography) FROM a) FROM (SELECT DISTINCT geom FROM shapes) x, a WHERE ST_Intersects(x.geom, a.geom)), 0)::float8 AS claimed`,
+    [sectionId]
+  )).rows[0];
+}
+
 // `sample`: the one whose dot was clicked. Its own position counts, as a dot on the map is off by up to some hundred metres.
-async function readPlace(db, lon, lat, sample = null) {
+// `part` 'quarter': of the quarter section there, where the section has regular quarters. Evidence, closeness, distances and who held it before stay those of the section.
+async function readPlace(db, lon, lat, sample = null, part = 'section') {
   const dot = sample === null ? null : (await db.query('SELECT ST_X(geom) AS lon, ST_Y(geom) AS lat FROM geo.sample WHERE id = $1', [sample])).rows[0];
   if (dot) ({ lon, lat } = dot);
   const pointAt = (i) => 'ST_SetSRID(ST_MakePoint($' + i + '::float8, $' + (i + 1) + '::float8), 4326)';
@@ -338,32 +352,39 @@ async function readPlace(db, lon, lat, sample = null) {
   ).rows[0] ?? null;
   const state = (await db.query(`SELECT code, name FROM land.state WHERE ST_Intersects(geom, ${point}) LIMIT 1`, [lon, lat])).rows[0] ?? null;
 
-  // `area` is the section, or the point where there is none.
-  const area = section ? '(SELECT geom FROM land.section WHERE section_id = $1)' : point;
+  const quarter = section && part === 'quarter' ? await quarterAt(db, section, lon, lat) : null;
+
+  // `area` is the section, its quarter, or the point where there is no section. `ground`: the same with the whole section beside it.
+  const whole = '(SELECT geom FROM land.section WHERE section_id = $1)';
+  const area = quarter ? `(SELECT '${quarter.geom}'::geometry FROM land.section WHERE section_id = $1)` : section ? whole : point;
+  const ground = `(SELECT ${area} AS geom${quarter ? `, ${whole} AS sec, ST_SetSRID(ST_MakePoint(${Number(lon)}, ${Number(lat)}), 4326) AS at` : ''})`;
   const args = section ? [section.section_id] : [lon, lat];
   // Queries that also need the point clicked.
   const clicked = section ? pointAt(2) : point;
-  const asked = [section ? '(SELECT geom FROM land.section WHERE section_id = $1)' : `(SELECT ${point} AS geom)`, args];
+  const askedWhole = [section ? '(SELECT geom FROM land.section WHERE section_id = $1)' : `(SELECT ${point} AS geom)`, args];
   const argsWithPoint = section ? [section.section_id, lon, lat] : [lon, lat];
   // The share of the section a shape covers; 1 for a point.
   const share = (geom) => (section
     ? `ST_Area(ST_Intersection(${geom}, a.geom)::geography) / nullif(ST_Area(a.geom::geography), 0)`
     : '1::float8');
-  const from = (table) => `FROM ${table}, (SELECT ${area} AS geom) a`;
+  const from = (table) => `FROM ${table}, ${ground} a`;
+  // What only reaches over the line from the next quarter does not count.
+  const counts = (geom) => (quarter ? `AND ${countsOn(geom)}` : '');
+  const countsTogether = (geom) => (quarter ? `HAVING ${countsOn(geom, true)}` : '');
   const kept = section ? `WHERE share >= ${MIN_SHARE}` : '';
-  const keptIfOverlaps = section ? `WHERE share >= ${MIN_OVERLAP / (section.acres * 4046.8564224)}` : '';
+  const keptIfOverlaps = section ? `WHERE share >= ${MIN_OVERLAP / ((quarter ?? section).acres * 4046.8564224)}` : '';
 
   const surface = await db.query(
     `SELECT agency_code, land_class, share FROM (
        SELECT s.agency_code, s.land_class, sum(${share('s.geom')}) AS share
-         ${from('land.surface s')} WHERE ST_Intersects(s.geom, a.geom) GROUP BY 1, 2) x
+         ${from('land.surface s')} WHERE ST_Intersects(s.geom, a.geom) GROUP BY 1, 2 ${countsTogether('s.geom')}) x
      ${kept} ORDER BY share DESC`,
     args
   );
   const designations = await db.query(
     `SELECT kind, name, agency, closes_land, law, plat_note, share FROM (
        SELECT d.kind, d.name, d.agency, d.closes_land, d.law, d.plat_note, sum(${share('d.geom')}) AS share
-         ${from('land.designation d')} WHERE ST_Intersects(d.geom, a.geom) GROUP BY 1, 2, 3, 4, 5, 6) x
+         ${from('land.designation d')} WHERE ST_Intersects(d.geom, a.geom) GROUP BY 1, 2, 3, 4, 5, 6 ${countsTogether('d.geom')}) x
      ${kept} ORDER BY closes_land DESC, share DESC`,
     args
   );
@@ -371,7 +392,7 @@ async function readPlace(db, lon, lat, sample = null) {
     `SELECT * FROM (
        SELECT ${WITHDRAWAL_COLUMNS}, ${TYPE_NAME}, ${share('w.geom')} AS share
          ${from('land.withdrawal w')} ${WITHDRAWAL_RULE}
-        WHERE w.is_current AND ST_Intersects(w.geom, a.geom)) x
+        WHERE w.is_current AND ST_Intersects(w.geom, a.geom) ${counts('w.geom')}) x
      ${keptIfOverlaps}
      ORDER BY array_position(ARRAY['closes', 'closes_nonmetallic', 'undecided', 'open'], effect), share DESC`,
     args
@@ -387,7 +408,7 @@ async function readPlace(db, lon, lat, sample = null) {
     `SELECT * FROM (
        SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created,
               ST_Intersects(c.geom, ${clicked}) AS at_point, ${share('c.geom')} AS share
-         ${from('claims.claim c')} WHERE c.is_open AND ST_Intersects(c.geom, a.geom)) x
+         ${from('claims.claim c')} WHERE c.is_open AND ST_Intersects(c.geom, a.geom) ${counts('c.geom')}) x
      ${keptIfOverlaps} ORDER BY at_point DESC, claim_name, serial_number`,
     argsWithPoint
   );
@@ -396,7 +417,7 @@ async function readPlace(db, lon, lat, sample = null) {
        SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created, p.quarters, p.quarter_quarters, p.basis, p.reading,
               ST_Intersects(p.geom, ${clicked}) AS at_point, ${share('p.geom')} AS share
          ${from('claims.claim_placement p JOIN claims.claim c USING (serial_number)')}
-        WHERE c.is_open AND ${section ? 'p.section_id = $1' : 'ST_Intersects(p.geom, a.geom)'}) x
+        WHERE c.is_open AND ${section ? 'p.section_id = $1' : 'ST_Intersects(p.geom, a.geom)'} ${counts('p.geom')}) x
      ORDER BY claim_name, serial_number`,
     argsWithPoint
   );
@@ -404,7 +425,7 @@ async function readPlace(db, lon, lat, sample = null) {
   const mapped = (await mappedStates(db)).includes(section ? section.state : state?.code);
   const estate = !mapped ? [] : (
     await db.query(
-      `SELECT * FROM (SELECT e.class, sum(${share('e.geom')})::float8 AS share ${from('land.mineral_estate e')} WHERE ST_Intersects(e.geom, a.geom) GROUP BY 1) x ${kept} ORDER BY share DESC`,
+      `SELECT * FROM (SELECT e.class, sum(${share('e.geom')})::float8 AS share ${from('land.mineral_estate e')} WHERE ST_Intersects(e.geom, a.geom) GROUP BY 1 ${countsTogether('e.geom')}) x ${kept} ORDER BY share DESC`,
       args
     )
   ).rows;
@@ -415,11 +436,12 @@ async function readPlace(db, lon, lat, sample = null) {
       args
     )
   ).rows[0] ?? null;
+  if (quarter && under) under.unshown = await unshownOn(db, quarter.geom); // the rest of `under` stays that of the section
   // Saved candidates with a cell in this section.
   const candidates = !section ? [] : (
     await db.query(
       `SELECT d.id, d.name, d.status, k.name AS commodity FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code
-        WHERE d.id IN (SELECT x.candidate_id FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE q.section_id = $1) ORDER BY d.name, d.id`,
+        WHERE d.id IN (SELECT x.candidate_id FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE q.section_id = $1${quarter ? ` AND ST_Intersects(ST_Centroid(q.geom), ${area})` : ''}) ORDER BY d.name, d.id`,
       args
     )
   ).rows;
@@ -431,6 +453,13 @@ async function readPlace(db, lon, lat, sample = null) {
   // Ground that may not be open: the share of each that no closure takes already, overlapping parts once.
   const doubts = [...withdrawals.rows.filter((w) => w.effect === 'open' && w.plat_note), ...designations.rows.filter((d) => d.plat_note).map(areaCheck)];
   const inside = (geom) => (section ? `ST_CollectionExtract(ST_Intersection(${geom}, a.geom, ${GRID}), 3)` : 'a.geom');
+  const ranked = section ? await readRanked(db, section.section_id) : null;
+  if (quarter && ranked) {
+    const open = await openOn(db, section.section_id, quarter.geom);
+    ranked.sectionParts = ranked.parts;
+    // `found` holds the room of the block, and stays that of the section.
+    ranked.parts = ranked.parts.flatMap((p) => open.filter((o) => o.part === p.part).map((o) => ({ ...p, ...o })));
+  }
   const undecided = doubts.length === 0 ? new Map() : new Map((
     await db.query(
       `WITH a AS (SELECT ${area} AS geom), shut AS (
@@ -452,10 +481,12 @@ async function readPlace(db, lon, lat, sample = null) {
   const told = new Set(platChecks.map((w) => w.case_number));
   // A doubtful case on ground closed by something else is counted with the open ones, not lost.
   const open = withdrawals.rows.filter((w) => w.effect === 'open' && !told.has(w.case_number));
+  if (section) section.hasQuarters = quartersOf(section.outline) !== null;
   return {
     point: { lon, lat },
     state,
     section,
+    quarter: quarter && { name: quarter.name, acres: quarter.acres, outline: quarter.outline, ...(await claimsAround(db, section.section_id, quarter.geom)) },
     surface: surface.rows,
     designations: designations.rows.filter((d) => !d.plat_note),
     withdrawals: closing,
@@ -470,20 +501,20 @@ async function readPlace(db, lon, lat, sample = null) {
     claims: await withHolders(db, claims.rows),
     placedClaims: await withHolders(db, placed.rows),
     scores,
-    ranked: section ? await readRanked(db, section.section_id) : null,
+    ranked,
     candidates,
     estate: { mapped, classes: estate, under },
-    geochem: await readGeochem(db, section, ...asked, Number(await getSetting(db, 'nearby_km')), sample),
+    geochem: await readGeochem(db, section, ...askedWhole, Number(await getSetting(db, 'nearby_km')), sample),
     minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
     deposits: section ? await nearbyDeposits(db, section.section_id, scores.nearbyKm) : [],
     assays: section ? await nearbyAssays(db, section.section_id, scores.nearbyKm) : {},
     reports: section ? await nearbyReports(db, section.section_id, scores.nearbyKm) : [],
     potential: section ? await potentialOf(db, section.section_id) : [],
     past: section ? await pastOf(db, section.section_id) : null,
-    falling: await fallingAt(db, ...asked),
+    falling: await fallingAt(db, ground, args, quarter ? countsOn : undefined),
     rocks: await rocksAt(db, area, args, clicked, argsWithPoint, share, kept),
-    surveyPlaces: await nearbyPlaces(db, ...asked, scores?.nearbyKm ?? Number(await getSetting(db, 'nearby_km'))),
-    districts: await districtsOf(db, ...asked),
+    surveyPlaces: await nearbyPlaces(db, ...askedWhole, scores?.nearbyKm ?? Number(await getSetting(db, 'nearby_km'))),
+    districts: await districtsOf(db, ...askedWhole),
   };
 }
 

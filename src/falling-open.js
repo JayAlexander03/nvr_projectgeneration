@@ -71,9 +71,10 @@ const LAST_HOLDER = `LEFT JOIN LATERAL (
 
 // The closed and the overdue claims on `here` (SQL of a section or a point, with its `args`), the latest closed and the longest overdue first.
 // A neighbour that only shares an edge is left out.
-async function fallingAt(db, here, args) {
+// `counts`: SQL of another test of what lies on it.
+async function fallingAt(db, here, args, counts = (geom) => `ST_Area(ST_Intersection(${geom}, a.geom)::geography) >= 25`) {
   const masked = await getSetting(db, 'masked_claimant_label');
-  const on = (geom) => `ST_Intersects(${geom}, a.geom) AND (ST_Dimension(a.geom) = 0 OR ST_Area(ST_Intersection(${geom}, a.geom)::geography) >= 25)`;
+  const on = (geom) => `ST_Intersects(${geom}, a.geom) AND (ST_Dimension(a.geom) = 0 OR (${counts(geom)}))`;
   const label = '$' + (args.length + 1);
   const closed = (
     await db.query(

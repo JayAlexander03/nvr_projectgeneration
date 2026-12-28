@@ -96,7 +96,7 @@ function higherThan({ place, values }) {
 }
 
 // The samples of a report: how many of each kind, then the strongest, the one clicked first.
-export function sampleBlock({ el, tag, table, row, num, plural, block }, { near, km, evidenceKm, what, roles, figure, about }) {
+export function sampleBlock({ el, tag, table, row, num, plural, block }, { near, km, evidenceKm, hereWord = 'here', what, roles, figure, about }) {
   const n = (text) => ({ text, n: true });
   if (!near) return block('Geochemistry', el('p', { className: 'note' }, 'No sample with a usable value of ' + what + ' here or within ' + km + ' km.'), figure ? el('p', {}, figure) : null, about ? el('p', { className: 'note' }, about) : null);
   const more = near.total - near.strongest.length;
@@ -108,7 +108,7 @@ export function sampleBlock({ el, tag, table, row, num, plural, block }, { near,
     table([near.strongest.some((s) => s.clicked) ? 'Clicked, then the strongest' : more > 0 ? 'The strongest' : 'Sample', ...(kept ? ['Value'] : []), n('Higher than'), n('Distance')], near.strongest.map((s) => row(
       el('td', {}, kindName(s.medium), year(s.collected) ? el('span', { className: 'note' }, ' ' + year(s.collected)) : null, s.clicked ? tag('clicked', 'The dot you clicked') : null),
       ...(kept ? [s.values.map((v) => (s.values.length > 1 ? ELEMENTS[v.element] + ' ' : '') + amount(v)).join(', ')] : []),
-      num(higherThan(s)), num(s.km < 0.05 ? 'here' : s.km.toFixed(1) + ' km')))),
+      num(higherThan(s)), num(s.km < 0.05 ? hereWord : s.km.toFixed(1) + ' km')))),
     el('p', { className: 'note' }, 'Evidence is only what lies in the upper half and within ' + evidenceKm + ' km. ' + (more > 0 ? plural(more, 'more sample') + ' in reach. ' : '') + (crude > 0 ? 'In ' + crude.toLocaleString('en-US') + ' of all these a crude method found nothing, which says little. ' : '')
       + 'USGS samples, each compared with those of the same kind and method in all the states. Stream sediment is mostly of the 1970s and 1980s; for most rock and soil no date is given.' + (kept ? '' : ' Of ' + what + ' only the place is kept, not the value.')
       + ' Rock was often picked where ore was already seen.'),

@@ -134,7 +134,7 @@ const saved = (() => {
   try { return JSON.parse(localStorage.getItem('nvr.explorer')) || {}; } catch { return {}; }
 })();
 // The map opens on ranked ground. Another view is kept only while this browser tab is open.
-const REPORT_ZOOM = 11; // from here a click reads the section too
+const REPORT_ZOOM = 11; // from here a click on recent staking reads the ground too, and any click takes the quarter section
 const tiles = (name) => [location.origin + '/tiles/' + name + '/{z}/{x}/{y}.pbf?v=' + encodeURIComponent(setup.version)];
 const VIEWS = ['ranked', 'staking', 'falling', 'lands', 'rocks', 'past', 'split', ''];
 const firstColour = (() => {
@@ -318,8 +318,10 @@ function buildStyle() {
 
     ...stakingMarks,
     ...pastMarks,
-    { id: 'selected-casing', type: 'line', source: 'selected', paint: { 'line-color': '#ffffff', 'line-width': 5 } },
-    { id: 'selected-line', type: 'line', source: 'selected', paint: { 'line-color': COLOR.ink, 'line-width': 2.5 } },
+    // The section around the quarter selected.
+    { id: 'selected-whole', type: 'line', source: 'selected', filter: ['==', ['get', 'around'], true], paint: { 'line-color': COLOR.ink, 'line-width': 1.5, 'line-dasharray': [3, 2] } },
+    { id: 'selected-casing', type: 'line', source: 'selected', filter: ['!=', ['get', 'around'], true], paint: { 'line-color': '#ffffff', 'line-width': 5 } },
+    { id: 'selected-line', type: 'line', source: 'selected', filter: ['!=', ['get', 'around'], true], paint: { 'line-color': COLOR.ink, 'line-width': 2.5 } },
     // Where no section is loaded, the point clicked.
     { id: 'selected-point', type: 'circle', source: 'selected', filter: ['==', ['geometry-type'], 'Point'],
       paint: { 'circle-radius': 6, 'circle-color': COLOR.ink, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } },
@@ -1034,7 +1036,7 @@ function drawZoomNote() {
   if (inStaking()) notes.push(!state.year ? 'Click a red group for who staked it.' : null, zoom < 10 ? (state.year ? 'Click a dot' : 'Click another dot') + ' to zoom in to its township.' : null);
   if (inPast() && map.getZoom() < 9) notes.push('Zoom in for the quarter sections.');
   if (falling && inFalling() && zoom < falling.from(state.fallingList)) notes.push('Click a coloured township to zoom in.');
-  if (zoom < 11 && !outlining() && !inRanked() && !inLands() && !inRocks()) notes.push('Click the map at zoom 11 or closer for a report on one section.');
+  if (zoom < 11 && !outlining() && !inRanked() && !inLands() && !inRocks()) notes.push('Click the map at zoom 11 or closer for a report on a quarter section; further out it is on the section.');
   $('zoom-note').textContent = notes.filter(Boolean).join(' ');
   // Its own key is in a folded group, and it is a warning: said here too, while it is drawn.
   $('check-key').hidden = zoom < CHECK_FROM || !isOn('plat-check');
@@ -1105,8 +1107,12 @@ const CLAIM_HEAD = ['Claim', 'Serial number', 'Type', 'Holder', 'Located'];
 
 const isMetal = (c) => c.is_metal;
 const far = (metres) => (metres < 50 ? 'touching' : metres < 1000 ? Math.round(metres / 10) * 10 + ' m away' : (metres / 1000).toFixed(1) + ' km away');
-// The open ground of the section for a commodity, free first; `room` is that of its block, where it is ranked.
-const openParts = (place, c) => ['free', 'partly'].map((part) => place.ranked.parts.find((p) => p.part === part)).filter(Boolean)
+// A quarter section where one is picked, else the section.
+const groundOf = (place) => (place.quarter ? 'quarter section' : 'section');
+// Distances are from the section, also when one quarter of it is picked.
+const hereWord = () => (lastPlace?.quarter ? 'in the section' : 'here');
+// The open ground of the section, or of the quarter picked, for a commodity, free first; `room` is that of its block, where it is ranked.
+const openParts = (place, c, parts = place.ranked.parts) => ['free', 'partly'].map((part) => parts.find((p) => p.part === part)).filter(Boolean)
   .map((p) => ({ part: p.part, acres: isMetal(c) ? p.acres : p.acresNonMetal, room: p.found['r_' + c.code] ?? null })).filter((p) => p.acres >= 0.5);
 
 // The kinds of evidence near the section, in words, with what is there and does not count.
@@ -1135,20 +1141,21 @@ function rankedAnswer(place, c) {
   const plat = Math.round(100 * Math.max(0, ...doubts));
   const unshown = Math.round(place.estate?.under?.unshown ?? 0);
   const [metal, other] = [place.ranked.parts.reduce((n, p) => n + p.acres, 0), place.ranked.parts.reduce((n, p) => n + p.acresNonMetal, 0)];
+  const rest = place.quarter ? openParts(place, c, place.ranked.sectionParts).reduce((n, p) => n + p.acres, 0) : 0;
   // The roomier of its two blocks: that one decides whether the map shows the section.
   const roomy = parts.filter((p) => p.room !== null).sort((a, b) => b.room - a.room)[0];
   const room = roomy?.room ?? null;
   const of = { isMetal: c.is_metal, metalsDoubt: c.metals_doubt };
   const unmapped = naming(place).filter((w) => [mayCloseTo(w, of), platDoubt(w.plat_effect, of)].includes(true));
   const why = [unmapped.length > 0 && parts.length > 0 ? plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names ' : 'name ') + namedText(place) + ' and may close it (' + unmapped.map((w) => w.case_name || w.case_number).join(', ') + '): check the Master Title Plat' : null,
-    'Evidence within ' + place.ranked.km + ' km: ' + evidenceText(e),
-    parts.length === 0 ? 'No open ground is left here' : [free ? 'about ' + count(Math.round(free.acres)) + ' acres free of claims' : null, partly ? 'about ' + count(Math.round(partly.acres)) + ' acres left beside claims whose place in the quarter section is not known: check the county records' : null].filter(Boolean).join(', and ').replace(/^./, (a) => a.toUpperCase()),
+    'Evidence within ' + place.ranked.km + ' km' + (place.quarter ? ' of the section' : '') + ': ' + evidenceText(e),
+    parts.length === 0 ? 'No open ground is left ' + (place.quarter ? 'in this quarter section' + (rest >= 1 ? '; the rest of the section has about ' + count(Math.round(rest)) + ' acres' : '') : 'here') : [free ? 'about ' + count(Math.round(free.acres)) + ' acres free of claims' : null, partly ? 'about ' + count(Math.round(partly.acres)) + ' acres left beside claims whose place in the quarter section is not known: check the county records' : null].filter(Boolean).join(', and ').replace(/^./, (a) => a.toUpperCase()),
     room !== null ? (free && roomy.part === 'partly' ? 'Its partly claimed block' : 'Its block') + ' has room for about ' + plural(room, 'more claim') + (room < (state.least ?? setup.ranked.least) ? ', fewer than the map shows now' : '') : parts.length > 0 && kinds !== null ? 'Its block has no room for a full claim, so the map leaves it out' : null,
     c.metals_doubt && metal - other >= 1 ? 'Part of it is open only if ' + c.name.toLowerCase() + ' counts as a metal' : null,
-    plat >= 5 ? plat + '% of the section may not be open to claims' : null,
+    plat >= 5 ? plat + '% of the ' + groundOf(place) + ' may not be open to claims' : null,
     unshown >= 5 ? 'No federal minerals are shown under ' + unshown + '% of it' : null].filter(Boolean).join('. ') + '.';
   if (kinds === null) return { tone: 'no', text: 'no evidence that counts', why };
-  if (parts.length === 0) return { tone: 'no', text: (kinds === 0 ? 'only samples that count as support' : kinds + ' of 3 kinds of evidence') + ', but no open ground', why };
+  if (parts.length === 0) return { tone: 'no', text: (kinds === 0 ? 'only samples that count as support' : kinds + ' of 3 kinds of evidence') + ', but no open ground' + (place.quarter ? ' in this quarter' : ''), why };
   return { tone: kinds === 0 || !free || room === null || plat >= 50 || unshown >= 50 || unmapped.length > 0 || (c.metals_doubt && metal - other >= metal / 2) ? 'maybe' : 'yes', text: (kinds === 0 ? 'only samples that count as support' : kinds + ' of 3 kinds of evidence') + (free ? '' : ', partly claimed') + (unmapped.length > 0 ? ', but it may be closed' : ''), why };
 }
 
@@ -1158,7 +1165,7 @@ function answerBox(place) {
   return el('div', {}, ...chosen().map((c) => {
     const a = rankedAnswer(place, c);
     return el('div', { className: 'answer ' + a.tone }, el('p', {}, el('strong', {}, c.name + ': ' + a.text)), el('p', {}, a.why));
-  }), el('p', { className: 'note' }, near ? 'Nearest claim entered in the last ' + state.days + ' days: ' + far(near.metres) + '; ' + plural(Math.max(1, Math.round(near.claims)), 'claim') + ' within 5 km.' : 'No claim was entered within 5 km in the last ' + state.days + ' days.'));
+  }), el('p', { className: 'note' }, near ? 'Nearest claim' + (place.quarter ? ' to the section,' : '') + ' entered in the last ' + state.days + ' days: ' + far(near.metres) + '; ' + plural(Math.max(1, Math.round(near.claims)), 'claim') + ' within 5 km.' : 'No claim was entered within 5 km in the last ' + state.days + ' days.'));
 }
 
 // How much of the section is likely open to the commodity picked, and what takes the rest.
@@ -1174,7 +1181,7 @@ function scoreBlock(place) {
   return block('Likely open',
     parts.length === 0 ? el('p', {}, 'No ground here is likely open to ' + c.name.toLowerCase() + '.') : table(['Ground', { text: 'Acres', n: true }],
       parts.map((p) => row(p.part === 'free' ? 'Under no claim' : 'Partly claimed: what the acres of the claims leave', num(count(Math.round(p.acres)))))),
-    el('p', { className: 'note' }, percent(land.open) + ' of the section is open land' + (why.length ? '; ' + why.join(', ') : '') + (land.private >= 0.05 ? '. ' + percent(land.private) + ' is private: possible, not recommended' : '') + '.' + (parts.some((p) => p.room !== null) ? ' The room in the answer is that of its block, the open ground of the same evidence side by side in the township, in full lode claims of 20.66 acres.' : '')));
+    el('p', { className: 'note' }, percent(land.open) + ' of the ' + (place.quarter ? 'whole ' : '') + 'section is open land' + (why.length ? '; ' + why.join(', ') : '') + (land.private >= 0.05 ? '. ' + percent(land.private) + ' is private: possible, not recommended' : '') + '.' + (parts.some((p) => p.room !== null) ? ' The room in the answer is that of its block, the open ground of the same evidence side by side in the township, in full lode claims of 20.66 acres.' : '')));
 }
 
 function mineralBlock(place) {
@@ -1191,7 +1198,7 @@ function mineralBlock(place) {
         m.deposit && DEPOSITS[m.deposit] ? tag(...DEPOSITS[m.deposit]) : null,
         m.whyNot ? tag('not counted', 'Shown, but not evidence: ' + WHY_NOT[m.whyNot] + '.') : null, m.note ? el('span', { className: 'note' }, ' ' + m.note) : null,
         m.geology ? el('details', {}, el('summary', {}, 'Geology, from ' + m.geologySource), el('span', { className: 'note' }, m.geology)) : null),
-      m.source, m.status || '', m.commodities || '', num(m.km < 0.05 ? 'here' : m.km.toFixed(1) + ' km')))));
+      m.source, m.status || '', m.commodities || '', num(m.km < 0.05 ? hereWord() : m.km.toFixed(1) + ' km')))));
 }
 
 // The known deposits nearby that hold the commodity: the reason for their own colour.
@@ -1208,14 +1215,14 @@ function depositBlock(place) {
       el('td', {}, d.resources || 'No resource listed.', d.production ? el('span', { className: 'note' }, ' ' + d.production) : null, d.remarks ? el('span', { className: 'note' }, ' ' + d.remarks) : null,
         d.sources ? el('span', { className: 'note' }, ' Sources: ' + d.sources + '.') : null,
         ...links(d.links).flatMap((u, i) => [' ', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, 'Link ' + (i + 1))])),
-      num(d.km < 0.05 ? 'here' : d.km.toFixed(1) + ' km')))));
+      num(d.km < 0.05 ? hereWord() : d.km.toFixed(1) + ' km')))));
 }
 
 // Rich ore in percent, the rest in ppm; gold and silver in ounces per ton too, as miners write them.
 const short = (n) => (n >= 100 ? count(Math.round(n)) : String(Number(n.toPrecision(3))));
 const grade = (n, code) => (n >= 10000 ? short(n / 10000) + '%' : short(n) + ' ppm') + (['au', 'ag'].includes(code) && n >= 0.1 ? ' (' + short(n / 34.2857) + ' oz per ton)' : '');
 const gradeOf = (a, code) => (a.kind === 'range' ? 'between ' + grade(a.ppm, code) + ' and ' + grade(a.ppmTo, code) : (a.kind === 'more' ? 'more than ' : '') + grade(a.ppm, code));
-const ASSAY_PLACES = { section: 'somewhere in the section', quarter: 'somewhere in the quarter section' };
+const ASSAY_PLACES = { section: 'its place in the section is not known', quarter: 'known only to its quarter section' };
 
 // What other sources found nearby. Rock, soil, sediment and concentrates are all listed; the Rules page says which count.
 function assayBlock(place) {
@@ -1230,7 +1237,7 @@ function assayBlock(place) {
         a.inSamples ? tag('also USGS sample', 'The same analysis is among the USGS samples under Geochemistry.') : null,
         el('span', { className: 'note' }, ' ' + [a.site ? 'No. ' + a.number : null, a.medium === 'rock' || a.medium === 'concentrate' ? null : a.medium, a.details].filter(Boolean).join('; '))),
       gradeOf(a, c.code) + (a.parts ? ', sum of ' + a.parts : ''), a.source + (a.collected ? ', ' + a.collected : ''),
-      num((a.km < 0.05 ? 'here' : a.km.toFixed(1) + ' km') + (ASSAY_PLACES[a.place] ? ', ' + ASSAY_PLACES[a.place] : ''))))),
+      num((a.km < 0.05 ? hereWord() : a.km.toFixed(1) + ' km') + (ASSAY_PLACES[a.place] ? ', ' + ASSAY_PLACES[a.place] + (a.place === 'quarter' && lastPlace?.quarter ? ', which may be another one' : '') : ''))))),
     el('p', { className: 'note' }, (here.found > here.richest.length ? 'The ' + here.richest.length + ' richest are shown. ' : '') + 'They were mostly taken where somebody hoped for ore, and of the best-looking rock, so they do not tell the grade of the ground. ' + (c.code === 'f' ? 'Pure fluorite holds 48.7% fluorine. ' : '') + 'Whether each kind of sample counts as evidence is set on the Rules page.'));
 }
 
@@ -1242,14 +1249,14 @@ function reportBlock(place) {
     el('p', { className: 'note' }, 'Reports that companies filed, collected by the Nevada survey and nearly all on projects in Nevada, with their point here or within ' + place.scores.nearbyKm + ' km. A project covers more ground than its point. Not evidence.'),
     table(['Project', 'Company', 'Commodities', { text: 'Year', n: true }, { text: 'Distance', n: true }], here.map((r) => row(
       el('td', {}, /^https:/.test(r.url || '') ? el('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer' }, r.title) : r.title, el('span', { className: 'note' }, r.kind ? ' ' + r.kind : '')),
-      r.company || '', r.commodities || '', num(String(r.year ?? '')), num(r.km < 0.05 ? 'here' : r.km.toFixed(1) + ' km')))));
+      r.company || '', r.commodities || '', num(String(r.year ?? '')), num(r.km < 0.05 ? hereWord() : r.km.toFixed(1) + ' km')))));
 }
 
 const HELD = { claim: 'Held by a mining claim', depends: 'Claimed only if of an uncommon kind; else sold', lease: 'Leased from the government, not claimed', sale: 'Sold by the government, not claimed' };
 function potentialBlock(place) {
   if (place.potential.length === 0) return null;
   return block('Industrial mineral potential',
-    el('p', { className: 'note' }, 'What the Utah Geological Survey ranks high or moderate on this section, from geological maps. Whatever commodity is picked. Not evidence.'),
+    el('p', { className: 'note' }, 'What the Utah Geological Survey ranks high or moderate on the section, from geological maps. Whatever commodity is picked. Not evidence.'),
     table(['Mineral', 'Rank', 'Rock', { text: 'Share', n: true }], place.potential.map((p) => row(
       el('td', {}, p.what, el('span', { className: 'note' }, ' ' + HELD[p.holding] + '.')), p.rank, el('td', {}, p.units || '', p.references ? el('span', { className: 'note' }, ' ' + p.references) : null), num(share(p.share))))));
 }
@@ -1257,7 +1264,7 @@ function potentialBlock(place) {
 function surveyBlock(place) {
   const { surveyPlaces, districts } = place;
   if (surveyPlaces.length + districts.length === 0) return null;
-  const far = (p) => num(p.km < 0.05 ? 'here' : p.km.toFixed(1) + ' km');
+  const far = (p) => num(p.km < 0.05 ? hereWord() : p.km.toFixed(1) + ' km');
   const [mines, cores] = ['mine', 'core'].map((kind) => surveyPlaces.filter((p) => p.kind === kind));
   return block('From the Arizona survey',
     el('p', { className: 'note' }, 'Whatever commodity is picked. Not evidence.'),
@@ -1279,7 +1286,7 @@ function geochemBlock(place) {
   const figure = !place.section ? null : c.code === 'f' ? 'Fluorine was measured in too few samples for a figure of the township.'
     : f && f.score !== null ? 'The township stands at ' + Math.round(f.score) + ' of 100 for ' + what + ', from ' + plural(f.sites, 'sediment and soil site') + (f.blanks > 0 ? ' and ' + count(f.blanks) + ' more where a crude method found nothing, counted as ordinary' : '') + '. Around 50 is ordinary.'
     : 'Not enough samples in the township for a figure: ' + plural(f?.sites ?? 0, 'site') + ' with a usable value, ' + minSites + ' needed.';
-  return sampleBlock({ el, tag, table, row, num, plural, block }, { near: found[c.code], km: setup.nearbyKm, evidenceKm: setup.ranked.rules.km, what, roles: setup.ranked.rules.samples, figure, about: figure && hasFigure(c) ? 'The figure ranks nothing. ' + figureTest(c) : null });
+  return sampleBlock({ el, tag, table, row, num, plural, block }, { near: found[c.code], km: setup.nearbyKm, evidenceKm: setup.ranked.rules.km, hereWord: hereWord(), what, roles: setup.ranked.rules.samples, figure, about: figure && hasFigure(c) ? 'The figure ranks nothing. ' + figureTest(c) : null });
 }
 
 function estateBlock(place) {
@@ -1289,7 +1296,7 @@ function estateBlock(place) {
   const rows = classes.map((x) => row(...ESTATE[x.class], num(place.section ? share(x.share) : '')));
   if (rest >= 0.01) rows.push(row('Nothing shown', 'No federal hardrock minerals are on the map here', num(place.section ? share(rest) : '')));
   return block('Mineral ownership', table(['Minerals', 'What it means', { text: 'Share', n: true }], rows),
-    under && under.split >= 1 ? el('p', {}, Math.round(under.split) + '% of the section is private land over federal minerals, ' + Math.round(commodity().is_metal ? under.metal : under.nonMetal) +
+    under && under.split >= 1 ? el('p', {}, Math.round(under.split) + '% of the ' + (place.quarter ? 'whole ' : '') + 'section is private land over federal minerals, ' + Math.round(commodity().is_metal ? under.metal : under.nonMetal) +
       '% under no closure or active claim. Special rules apply: on old stock-raising homesteads a notice to BLM and to the surface owner comes first. Check the patent.') : null,
     el('p', { className: 'note' }, 'From maps of BLM state offices, which have gaps. It does not change what counts as open.'));
 }
@@ -1297,11 +1304,13 @@ function estateBlock(place) {
 function drawReport(place) {
   lastPlace = place;
   drawOutlineButton(place);
+  drawPartButton(place);
   const { section } = place;
   const c = commodity();
   // This page was opened before the commodity was removed on the Commodities page.
   if (place.section && !place.scores.commodities.some((x) => x.code === c.code)) {
     drawOutlineButton(null);
+    drawPartButton(null);
     $('report-title').textContent = c.name + ' is no longer followed';
     $('report-sub').textContent = 'Reload the page to see the commodities followed now.';
     $('report-body').replaceChildren();
@@ -1309,9 +1318,10 @@ function drawReport(place) {
   }
   const where = place.state ? place.state.name : 'Outside the United States';
   if (section) {
-    $('report-title').textContent = (/^\d+$/.test(section.label || '') ? 'Section ' + Number(section.label) : section.label || 'Section') +
+    const isNumbered = /^\d+$/.test(section.label || '');
+    $('report-title').textContent = (place.quarter ? place.quarter.name + ' quarter of ' : '') + (isNumbered ? (place.quarter ? 'section ' : 'Section ') + Number(section.label) : section.label || 'Section') +
       (section.township ? ', ' + section.township : '');
-    $('report-sub').textContent = where + ' · about ' + count(Math.round(section.acres)) + ' acres' +
+    $('report-sub').textContent = where + ' · about ' + count(Math.round((place.quarter ?? section).acres)) + ' acres' + (place.quarter ? ' · its line inside the section is approximate' : place.wantedQuarter && !section.hasQuarters ? ' · whole: this section has no regular quarters' : '') +
       (section.is_surveyed === false ? ' · not surveyed: the outline is protracted' : '');
   } else {
     $('report-title').textContent = 'No section here';
@@ -1335,7 +1345,7 @@ function drawReport(place) {
   const chemistry = section || place.dot ? geochemBlock(place) : null;
   if (place.dot && chemistry) ofView.push(chemistry);
   if (state.colour === 'rocks') ofView.push(geology, place.dot ? null : chemistry);
-  const history = place.past ? pastBlock({ el, table, row, plural, count, date, block }, place.past, setup.past) : null;
+  const history = place.past ? pastBlock({ el, table, row, plural, count, date, block }, place.past, setup.past, Boolean(place.quarter)) : null;
   if (state.colour === 'past' && history) ofView.push(history);
   const outlineOn = refusal() || outlining() ? null : (claim) => {
     const button = el('button', { type: 'button', className: 'plain', 'aria-label': 'Outline a candidate on the ground of ' + claim.serial }, 'Outline a candidate');
@@ -1347,16 +1357,17 @@ function drawReport(place) {
   if (place.notice) body.push(el('p', { className: 'bad', role: 'status' }, place.notice)); // what was clicked could not be read
   if (section) body.push(answerBox(place));
   const kinds = claimKinds(claims);
-  const claimed = Math.round(place.scores?.land?.claimed ?? 0);
+  const claimed = Math.round(place.quarter?.claimed ?? place.scores?.land?.claimed ?? 0);
+  const around = place.quarter ? place.quarter.claimsOfSection - claims.length : 0;
   // A designation may cover only a corner of the section.
   const inside = (d) => (d.share >= 0.995 ? 'Inside ' : share(d.share) + ' inside ');
   const closures = [
     ...closed.map((d) => inside(d) + (d.name || 'an unnamed area') + ' (' + KINDS[d.kind].toLowerCase() + '): ' + (d.share >= 0.995 ? 'excluded.' : 'that part is excluded.')),
-    closing.length > 0 ? plural(closing.length, 'withdrawal closes', 'withdrawals close') + (section && closing.length === 1 ? ' ' + share(closing[0].share) + ' of the section' : ' land here') + ' to ' + name + '.' : null].filter(Boolean);
+    closing.length > 0 ? plural(closing.length, 'withdrawal closes', 'withdrawals close') + (section && closing.length === 1 ? ' ' + share(closing[0].share) + ' of the ' + groundOf(place) : ' land here') + ' to ' + name + '.' : null].filter(Boolean);
   const nearby = section ? place.scores.commodities.find((x) => x.code === c.code) : null;
   body.push(el('dl', { className: 'in-short' },
-    ...fact('Claims', claims.length > 0, claims.length === 0 ? 'No active claim on record'
-      : plural(claims.length, 'active claim') + ': ' + (kinds.includes(',') ? kinds : kinds.replace(/^\S+ /, '')) + (section && claimed >= 1 ? '; the shapes cover ' + claimed + '% of the section' : '')),
+    ...fact('Claims', claims.length > 0, claims.length === 0 ? 'No active claim on record' + (around > 0 ? ' here; ' + count(around) + ' in the rest of the section' : '')
+      : plural(claims.length, 'active claim') + ': ' + (kinds.includes(',') ? kinds : kinds.replace(/^\S+ /, '')) + (section && claimed >= 1 ? '; the shapes cover ' + claimed + '% of the ' + groundOf(place) : '') + (around > 0 ? '; ' + count(around) + ' more in the rest of the section' : '')),
     // In red only the part that is not open, not the whole line.
     ...fact('Surface', place.surface.length === 0, ...(place.surface.length === 0 ? ['No manager on record']
       : place.surface.flatMap((s, i) => [i > 0 ? ', ' : null, el('span', { className: s.land_class === 'open' ? null : 'bad' }, (section ? share(s.share) + ' ' : '') + (AGENCIES[s.agency_code] || s.agency_code))]))),
@@ -1370,7 +1381,7 @@ function drawReport(place) {
   for (const d of opened) lines.push(el('li', {}, inside(d) + (d.name || 'an unnamed area') + ' (' + KINDS[d.kind].toLowerCase() + '): counted as open.'));
   for (const r of place.rules) lines.push(el('li', {}, 'Your rule: ', el('a', { href: '/rules.html' }, r.label), ', set to ' + { closed: 'Closed', metals: 'Metals only', conditional: 'Conditional', open: 'Open' }[r.setting] + '.' + (r.reason ? ' ' + r.reason : '')));
   const mayClose = [...place.platChecks, ...naming(place)].filter(mayClosePlat);
-  for (const g of platGroups(mayClose)) lines.push(el('li', { className: 'bad' }, 'Check the Master Title Plat' + (g.share > 0 && section ? ', ' + g.most + share(g.share) + ' of the section' : '') + ': ' + g.why + ' What nothing else closes counts as open here, and a claim there could be void (' + g.cases.join(', ') + ').'));
+  for (const g of platGroups(mayClose)) lines.push(el('li', { className: 'bad' }, 'Check the Master Title Plat' + (g.share > 0 && section ? ', ' + g.most + share(g.share) + ' of the ' + groundOf(place) : '') + ': ' + g.why + ' What nothing else closes counts as open here, and a claim there could be void (' + g.cases.join(', ') + ').'));
   // A closure BLM records for this very section, though not where in it.
   const shapeless = place.shapelessWithdrawals.filter((w) => closesFor(w) || inDoubt(w));
   const unmapped = naming(place).filter((w) => closesFor(w) || inDoubt(w));
@@ -1380,8 +1391,8 @@ function drawReport(place) {
   if (elsewhere > 0) lines.push(el('li', {}, plural(elsewhere, 'withdrawal', 'withdrawals') + ' without an outline ' + (elsewhere === 1 ? 'names' : 'name') + ' this township, not counted here: see Surface and closures.'));
   if (place.withdrawals.some(inDoubt)) lines.push(el('li', { className: 'bad' }, 'Land here is closed except to metals, and counted as open to ' + name + '. ' + c.metals_doubt));
   const ground = place.estate.under;
-  if (ground && ground.split >= 1) lines.push(el('li', {}, Math.round(ground.split) + '% is private land over federal minerals: possible under special rules, not counted as likely open.'));
-  if (ground && ground.unshown >= 5) lines.push(el('li', { className: 'bad' }, Math.round(ground.unshown) + '% is federal land where the map shows no federal minerals open to claims. It still counts as open: check the Master Title Plat.'));
+  if (ground && ground.split >= 1) lines.push(el('li', {}, Math.round(ground.split) + '% ' + (place.quarter ? 'of the section ' : '') + 'is private land over federal minerals: possible under special rules, not counted as likely open.'));
+  if (ground && ground.unshown >= 5) lines.push(el('li', { className: 'bad' }, Math.round(ground.unshown) + '% ' + (place.quarter ? 'of the quarter section ' : '') + 'is federal land where the map shows no federal minerals open to claims. It still counts as open: check the Master Title Plat.'));
   if (place.state?.code === 'CA' && place.surface.some((s) => s.agency_code === 'USFS')) lines.push(el('li', {}, 'The Forest Service publishes few of its withdrawals in California: ask the ranger district.'));
   for (const x of place.candidates) lines.push(el('li', {}, 'In candidate ', el('a', { href: '/candidates.html?id=' + x.id }, x.name), ' (' + x.commodity.toLowerCase() + ', ' + x.status.toLowerCase() + ').'));
   if (lines.length > 0) body.push(el('ul', { className: 'facts' }, ...lines));
@@ -1473,12 +1484,13 @@ function drawReport(place) {
   body.push(fold('survey', '', surveyBlock(place))); // also where there is no section: some big mines lie on such ground
   body.push(fold('about', '', block('About these figures', el('p', { className: 'note' },
     (place.estate.mapped ? 'The map of mineral ownership has gaps' : 'Mineral ownership is not mapped here') + ', and claims or withdrawals without a shape may be missing.' +
+      (place.quarter ? ' The evidence, the distances to it and to samples and deposits, and who held the ground before are those of the whole section. A strip less than 40 m wide along the edge is left out: the line between the quarters is only close to the surveyed one.' : '') +
       (section && setup.ranked.built ? ' ' + countedText() : '')))));
 
   $('report-body').replaceChildren(...body.filter(Boolean));
   $('report').scrollTop = 0;
   map.getSource('selected').setData(section
-    ? { type: 'FeatureCollection', features: [section.outline].map((geometry) => ({ type: 'Feature', geometry, properties: {} })) }
+    ? { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: (place.quarter ?? section).outline, properties: {} }, ...(place.quarter ? [{ type: 'Feature', geometry: section.outline, properties: { around: true } }] : [])] }
     : { type: 'Feature', geometry: { type: 'Point', coordinates: [place.point.lon, place.point.lat] }, properties: {} });
 }
 
@@ -1501,8 +1513,9 @@ function setReportOpen(open, lon, lat) {
 
 // The section of the open report, for an outline: its id, and the name a candidate there gets.
 const sectionShown = () => (lastPlace?.section && map.getBounds().contains([lastPlace.point.lon, lastPlace.point.lat]) ? sectionOf(lastPlace) : null);
-function sectionOf({ section: s }) {
-  return { id: s.section_id, name: (s.township ? s.township + ' ' : '') + (/^\d+$/.test(s.label || '') ? 'sec. ' + Number(s.label) : s.label || s.section_id) };
+// `within`: the outline of the quarter picked, whose cells are to be taken.
+function sectionOf({ section: s, quarter }) {
+  return { id: s.section_id, within: quarter?.outline ?? null, name: (s.township ? s.township + ' ' : '') + (/^\d+$/.test(s.label || '') ? 'sec. ' + Number(s.label) : s.label || s.section_id) + (quarter ? ' ' + quarter.name : '') };
 }
 
 // Solid where the section has ground likely open: that is the next step. Quiet elsewhere.
@@ -1512,19 +1525,36 @@ function drawOutlineButton(place) {
   button.classList.toggle('quiet', !place?.ranked || openParts(place, commodity()).length === 0);
 }
 
+// From the quarter section to its section, and back.
+function drawPartButton(place) {
+  const button = $('report-part');
+  // Of one found by its name no quarter was pointed at.
+  button.hidden = !place?.section?.hasQuarters || (place.isFound && !place.quarter);
+  if (place) button.textContent = place.quarter ? 'Show the whole section' : 'Show the quarter section';
+}
+
+// Zoomed out a quarter section is too small to point at.
+const partAt = () => (map.getZoom() >= REPORT_ZOOM ? 'quarter' : 'section');
+const placeAt = (lon, lat, part) => '/api/explorer/place?lon=' + lon.toFixed(6) + '&lat=' + lat.toFixed(6) + '&part=' + part;
+
 let latestAsk = 0;
-async function showPlace(lon, lat, dot = null, cards = null) {
+async function showPlace(lon, lat, dot = null, cards = null, part = partAt(), isFound = false) {
   latestAsk += 1;
   const mine = latestAsk;
   lastPlace = null;
   drawOutlineButton(null);
+  const wasOnPart = document.activeElement === $('report-part');
+  drawPartButton(null);
   setReportOpen(true, lon, lat);
-  $('report-title').textContent = 'Reading the section';
+  if (wasOnPart) $('report-title').focus();
+  $('report-title').textContent = 'Reading the ground';
   $('report-sub').textContent = '';
   $('report-body').replaceChildren();
   try {
-    const place = await ask('/api/explorer/place?lon=' + lon.toFixed(6) + '&lat=' + lat.toFixed(6) + (dot === null ? '' : '&sample=' + dot));
+    const place = await ask(placeAt(lon, lat, part) + (dot === null ? '' : '&sample=' + dot));
     place.dot = dot;
+    place.wantedQuarter = part === 'quarter';
+    place.isFound = isFound;
     if (cards) place.cards = cards;
     await mapUp;
     if (mine === latestAsk) drawReport(place);
@@ -1541,6 +1571,7 @@ async function showStaking({ ids, serials, first = 4 }, lon, lat, goTo = cameFro
   const mine = latestAsk;
   lastPlace = null;
   drawOutlineButton(null);
+  drawPartButton(null);
   setReportOpen(true, lon, lat);
   $('report-title').textContent = 'Reading the claims';
   $('report-sub').textContent = '';
@@ -1572,7 +1603,7 @@ async function showStaking({ ids, serials, first = 4 }, lon, lat, goTo = cameFro
     return [button];
   };
   const [operations, groups, place] = await Promise.all([operationCards(serials.slice(0, 3)), groupCards(ids.slice(0, first)),
-    isNear ? read('/api/explorer/place?lon=' + lon.toFixed(6) + '&lat=' + lat.toFixed(6)) : null]);
+    isNear ? read(placeAt(lon, lat, 'quarter')) : null]);
   if (mine !== latestAsk) return;
   const problem = failed;
   let note = null;
@@ -1582,11 +1613,11 @@ async function showStaking({ ids, serials, first = 4 }, lon, lat, goTo = cameFro
   } else if (problem) note = problem.message;
   const cards = [...operations, ...others(serials.slice(3), operationCards, 'more case'), ...groups, ...others(ids.slice(first), groupCards, 'more staker')].filter(Boolean);
   if (place) {
-    Object.assign(place, { cards, notice: note });
+    Object.assign(place, { cards, notice: note, wantedQuarter: true });
     drawReport(place);
   } else {
     $('report-title').textContent = operations.length + groups.length > 0 ? 'Recent staking' : 'The claims could not be read';
-    $('report-sub').textContent = isNear || groups.length === 0 ? '' : 'Zoom to it for the report on the section.';
+    $('report-sub').textContent = isNear || groups.length === 0 ? '' : 'Zoom to it for the report on the ground.';
     $('report-body').replaceChildren(...(note ? [el('p', { className: 'note' }, note)] : []), ...cards);
     $('report').scrollTop = 0;
   }
@@ -1631,7 +1662,7 @@ async function openClaim(serial) {
       ? claim.serial_number + ' has no shape of its own. It is shown on the section named for it.'
       : !claim.is_open ? claim.serial_number + ' is closed. This is where it was.' : '';
     map.fitBounds([[claim.west, claim.south], [claim.east, claim.north]], { padding: 80, maxZoom: 14, animate: false });
-    showPlace((claim.west + claim.east) / 2, (claim.south + claim.north) / 2);
+    showPlace((claim.west + claim.east) / 2, (claim.south + claim.north) / 2, null, null, 'section', true);
   } catch (err) {
     $('find-note').textContent = err.message;
   }
@@ -1641,8 +1672,8 @@ async function openClaim(serial) {
 function openPlace(p) {
   $('find-results').hidden = true;
   map.fitBounds([[p.west, p.south], [p.east, p.north]], { padding: p.section ? 80 : 20, maxZoom: 14, animate: false });
-  if (p.section) { $('find-note').textContent = ''; showPlace(p.lon, p.lat); return; }
-  $('find-note').textContent = p.township + ', ' + p.state + '.' + (sectionAsked !== null ? ' Section ' + sectionAsked + ' is not on record there.' : '') + (outlining() ? '' : ' Click a section for its report.');
+  if (p.section) { $('find-note').textContent = ''; showPlace(p.lon, p.lat, null, null, 'section', true); return; }
+  $('find-note').textContent = p.township + ', ' + p.state + '.' + (sectionAsked !== null ? ' Section ' + sectionAsked + ' is not on record there.' : '') + (outlining() ? '' : ' Click the map for a report on the ' + (partAt() === 'quarter' ? 'quarter section' : 'section') + ' there.');
 }
 
 let placesFound = [];
@@ -1757,9 +1788,9 @@ function startOutline() {
       // One found by a search meanwhile stays.
       if (!$('report').hidden) { reportLeft = null; drawOutlineButton(lastPlace); return; }
       if (!reportLeft) return;
-      const { point: { lon, lat }, dot, cards } = reportLeft;
+      const { point: { lon, lat }, dot, cards, quarter, isFound } = reportLeft;
       reportLeft = null;
-      if (map.getBounds().contains([lon, lat])) showPlace(lon, lat, dot, cards);
+      if (map.getBounds().contains([lon, lat])) showPlace(lon, lat, dot, cards, quarter ? 'quarter' : 'section', isFound);
       else map.getSource('selected').setData({ type: 'FeatureCollection', features: [] });
     },
   });
@@ -1851,6 +1882,7 @@ async function start() {
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
+  map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
   let tileProblems = 0;
   map.on('error', (event) => {
     // A background tile that fails leaves the data layers standing.
@@ -2000,6 +2032,11 @@ async function start() {
   $('only-open').addEventListener('change', (event) => { state.onlyOpen = event.target.checked; remember(); applyScores(); drawZoomNote(); });
   $('open-stripes').addEventListener('change', (event) => { ticks('stripes').stripes = event.target.checked; remember(); applyFalling(); applyPast(); applyLands(); });
   $('report-outline').addEventListener('click', () => { const shown = lastPlace?.section ? sectionOf(lastPlace) : null; if (shown) outline.startOnSection(shown); });
+  $('report-part').addEventListener('click', () => {
+    if (!lastPlace?.section) return; // still being read
+    const { point: { lon, lat }, dot, cards, quarter } = lastPlace;
+    showPlace(lon, lat, dot, cards, quarter ? 'section' : 'quarter');
+  });
   $('report-close').addEventListener('click', closeReport);
   $('find').addEventListener('submit', submitFind);
   $('find-text').addEventListener('input', () => {

@@ -1140,6 +1140,18 @@ The owner's wish: a view offers only the layers, lists and options that go with 
 - **Mineral ownership takes the ground** where ticked: in Open ground and lands the open ground is then striped and the managers are left out, also in the states where ownership is not mapped (the key says so); in Private land over federal minerals it takes the place of the shares from zoom 8 (the managers from zoom 7).
 - **While a candidate is outlined** the withdrawals and the plat check are listed in every view. Areas set apart are not drawn: the cells themselves show what is closed.
 
+### A click takes the quarter section, 29 December 2026
+
+The owner's wish: the data divides ground by quarter section, the click took the section.
+
+- **From zoom 11 a click reports on the quarter section** (160 acres), with a button to the whole section and back. Further out, and for a claim or a section found by name, it is the section. `GET /api/explorer/place?part=quarter`; `src/quarters.js`.
+- **Why not 40 acres**: of 587,766 active claims with a shape about 80% are drawn as the quarter sections they touch. At most about a fifth (a tenth in Nevada) have an outline of their own or quarter-quarters. The 40-acre cells stay in "Outline a candidate".
+- **The cut** runs from the middle of each side to the middle of the side opposite, as BLM's own quarter sections do: of 26,884 claims on one quarter half differ by less than 0.01% and 97% by less than 5%. The halved extent used for placed and closed claims is a little less close (median 0.15%).
+- **91% of the sections** are regular enough (sides of 1,400 to 1,850 m, four straight sides). Of the others the report says that they have no regular quarters, and takes them whole.
+- **Of the quarter**: claims, surface, closures, plat checks, mineral ownership, rock, faults, claims falling open, open acres. Partly claimed ground is reckoned again from the claims of that quarter; the four quarters add up to the section. **Of the whole section still**: evidence and closeness, distances to records, deposits and samples, who held it before, the shares under "Likely open". The report says so. Federal land without mapped minerals is reckoned of the quarter, since it decides the answer.
+- **"Outline a candidate here"** begins with the open cells of the quarter.
+- **Over the line**: a shape counts on a quarter from 5% of the quarter, or of its own ground in the section where that is less, or where it is wider than 40 m or lies under the point clicked. 5% alone hid 5 acres of a wilderness. The report always says how many more claims the rest of the section has.
+
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 
 - **Free to copy, as vectors**: Nevada 1:250,000 (USGS Data Series 249, `pubs.usgs.gov/ds/2007/249/downloads/249.zip`, 184 MB; about 1.75 times the areas of the present map in a test box); Washington 1:100,000 (69 MB); Oregon OGDC-8 (119 MB); parts of Idaho, Montana and eastern Washington (USGS OFR 2005-1235, 73 MB).

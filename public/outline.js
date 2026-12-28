@@ -202,12 +202,22 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
     else say('Zoom in to the ground you want, then click it, or load the cells at the middle of the map.');
   }
 
-  // A new outline on one section: its cells likely open are picked to begin with.
-  async function startOnSection({ id, name }) {
+  // Whether the middle of a cell lies in an outline.
+  function isInside(shape, outline) {
+    const ring = shape.coordinates[0][0].slice(1);
+    const [x, y] = [0, 1].map((i) => (Math.min(...ring.map((p) => p[i])) + Math.max(...ring.map((p) => p[i]))) / 2);
+    return outline.coordinates.some(([outer]) => outer.reduce((inside, [ax, ay], i) => {
+      const [bx, by] = outer[(i + 1) % outer.length];
+      return (ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax ? !inside : inside;
+    }, false));
+  }
+
+  // A new outline on one section, or `within` its quarter: the cells there that are likely open are picked to begin with.
+  async function startOnSection({ id, name, within = null }) {
     if (refusal()) { sayOutside(refusal()); return; }
     enter(id);
     const answer = await load({ section: id }, ({ townships: [township] }) => {
-      const here = [...cells.values()].filter((c) => c.section === id);
+      const here = [...cells.values()].filter((c) => c.section === id && (!within || isInside(c.shape, within)));
       const open = here.filter((c) => ['free', 'partly'].includes(stateOf(c)));
       const others = here.filter((c) => PICKABLE.includes(stateOf(c)) && !open.includes(c)).length;
       open.forEach((c) => pick(c.id, true));

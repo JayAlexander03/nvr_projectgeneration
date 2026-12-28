@@ -239,6 +239,39 @@ test('reports what lies on the section clicked', async () => {
     [['NV3', ['NE'], 'listed_section', 'plain_number', true]]);
 });
 
+test('reports on the quarter section clicked, where the section has regular quarters', async () => {
+  const id = 'NV210990N0990E0SN010';
+  // A section 1,609 m square at 39 north, near no other, with one claim BLM draws as its NE quarter, reaching 15 m into the NW.
+  const [w, s, x, y] = [-117.6, 39.4, 0.018721, 0.014473];
+  const poly = (x0, y0, x1, y1) => `ST_Multi(ST_MakeEnvelope(${w + x0 * x}, ${s + y0 * y}, ${w + x1 * x}, ${s + y1 * y}, 4326))`;
+  try {
+    await pool.query(`INSERT INTO land.section (section_id, plss_id, state, label, geom) VALUES ('${id}', 'NV210990N0990E0', 'NV', '1', ${poly(0, 0, 1, 1)})`);
+    await pool.query(`INSERT INTO claims.claim (serial_number, claim_name, claim_type, disposition, is_open, acres, geo_state, first_seen, last_seen, geom)
+      VALUES ('NVQ1', 'Q 1', 'lode', 'ACTIVE', true, 20.66, 'NV', now(), now(), ${poly(0.49, 0.5, 1, 1)})`);
+    const read = async (dx, dy, part) => (await fetch(base + '/api/explorer/place?lon=' + (w + dx * x) + '&lat=' + (s + dy * y) + (part ? '&part=' + part : ''))).json();
+    const [ne, nw, whole] = [await read(0.7, 0.8, 'quarter'), await read(0.2, 0.8, 'quarter'), await read(0.2, 0.8)];
+    assert.deepEqual([ne.quarter.name, nw.quarter.name, whole.quarter, whole.section.hasQuarters], ['NE', 'NW', null, true]);
+    assert.ok(Math.abs(ne.quarter.acres - 160) < 2, String(ne.quarter.acres));
+    assert.deepEqual([ne.claims.map((c) => c.serial_number), nw.claims, whole.claims.length], [['NVQ1'], [], 1], 'a sliver over the line does not count');
+    assert.deepEqual([ne.quarter.claimsOfSection, nw.quarter.claimsOfSection, Math.round(ne.quarter.claimed)], [1, 1, 100], 'but the section is said to have a claim');
+    // A wilderness on the east half reaches 100 m into the NW quarter: 7 acres, yet no sliver. Metals only: nothing is left for the others.
+    await pool.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, geom) SELECT kind, 'Strip', agency, source_code, true, ${poly(0.44, 0.65, 1, 1)} FROM land.designation WHERE closes_land LIMIT 1`);
+    await pool.query(`INSERT INTO app.section_open VALUES ('${id}', 'free', 'NV', 300, 0, 300, ${poly(0, 0, 0.44, 1)}, NULL)`);
+    const again = await read(0.2, 0.8, 'quarter');
+    assert.deepEqual(again.designations.map((d) => d.name), ['Strip']);
+    if (again.ranked) assert.deepEqual(again.ranked.parts.map((p) => [p.part, Math.round(p.acres) > 100, p.acresNonMetal]), [['free', true, 0]]);
+    // The section of the other tests is no square mile: whole, whatever is asked.
+    const odd = await (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003&part=quarter')).json();
+    assert.deepEqual([odd.quarter, odd.section.hasQuarters], [null, false]);
+    assert.equal((await (await fetch(base + '/api/explorer/place?lon=-100&lat=45&part=quarter')).json()).section, null);
+  } finally {
+    await pool.query("DELETE FROM land.designation WHERE name = 'Strip'");
+    await pool.query('DELETE FROM app.section_open WHERE section_id = $1', [id]);
+    await pool.query("DELETE FROM claims.claim WHERE serial_number = 'NVQ1'");
+    await pool.query('DELETE FROM land.section WHERE section_id = $1', [id]);
+  }
+});
+
 test('reports mineral ownership and geochemistry beside the scores', async () => {
   const read = async () => (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
   let place = await read();

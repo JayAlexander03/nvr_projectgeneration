@@ -200,10 +200,13 @@ button.plain:hover:not(:disabled) { filter: none; background: var(--wood); }
 #map-problem { position: absolute; left: 12px; right: 12px; top: 12px; max-width: none; padding: 12px 16px; border-radius: 4px;
   background: var(--paper); color: var(--red); font-weight: 600; box-shadow: 0 1px 6px rgb(0 0 0 / .3); }
 .maplibregl-map { font: inherit; font-size: 13px; }
+/* Two scale bars on one line: metric above it, imperial hanging from it. */
+.maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale:has(+ .maplibregl-ctrl-scale) { margin-bottom: 0; }
+.maplibregl-ctrl-scale + .maplibregl-ctrl-scale { margin-top: -2px; border-style: solid solid none; border-width: 2px 2px 0; }
 
 #report { border-left: 1px solid var(--line); font-size: 15px; }
 .report-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; }
-#report-outline { margin-top: 12px; }
+#report-outline, #report-part { margin-top: 12px; }
 #report-close { border: 1px solid var(--line); flex: none; }
 #report h2 { margin-bottom: 4px; }
 #report h3 { font-family: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; font-size: 17px; margin: 22px 0 4px; }

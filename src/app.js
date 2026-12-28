@@ -80,7 +80,7 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     if (!(Math.abs(lon) <= 180) || !(Math.abs(lat) <= 90) || req.query.lon === '' || req.query.lat === '') {
       return res.status(400).json({ error: 'lon and lat are needed' });
     }
-    res.set('cache-control', 'no-store').json(await readPlace(db, lon, lat, /^\d{1,9}$/.test(req.query.sample ?? '') ? Number(req.query.sample) : null));
+    res.set('cache-control', 'no-store').json(await readPlace(db, lon, lat, /^\d{1,9}$/.test(req.query.sample ?? '') ? Number(req.query.sample) : null, req.query.part === 'quarter' ? 'quarter' : 'section'));
   });
 
   // The townships, or their section, that a text such as 'T33N R53E sec 21' names; null where it names none. ?lon= and &lat=: the nearest first.

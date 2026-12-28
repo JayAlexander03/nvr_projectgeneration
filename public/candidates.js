@@ -335,6 +335,7 @@ function drawMap(c) {
     map.touchZoomRotate.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
+    map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
   } catch (err) {
     map = null;
     $('detail-map').textContent = 'The map could not start: ' + err.message;

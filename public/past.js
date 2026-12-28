@@ -89,7 +89,7 @@ export function createPast({ map, ask, asOf, years, onLargest, onProblem }) {
 }
 
 // Who held the section, in a report.
-export function pastBlock({ el, table, row, plural, count, date, block }, past, { built, gap }) {
+export function pastBlock({ el, table, row, plural, count, date, block }, past, { built, gap }, inQuarter = false) {
   if (!built) return block('Who held it before', el('p', { className: 'note' }, 'Not copied yet. Run: npm run sync -- past-claims past-ground'));
   if (past.holders.length === 0) return block('Who held it before', el('p', { className: 'note' }, 'No closed claim since 1976 names this section.'));
   const rows = past.holders.map((h) => {
@@ -103,5 +103,5 @@ export function pastBlock({ el, table, row, plural, count, date, block }, past, 
   });
   return block('Who held it before', table(['Holder', 'Claims', 'Last one closed'], rows),
     past.total > past.holders.length ? el('p', { className: 'note' }, 'The ' + past.holders.length + ' latest of ' + plural(past.total, 'holder') + '.') : null,
-    el('p', { className: 'note' }, 'BLM’s records since 1976, with the holder as of March 2025, or of a later listing. Closed does not mean open: the rest of this report says what is likely open. Placed by quarter section.'));
+    el('p', { className: 'note' }, 'BLM’s records since 1976, with the holder as of March 2025, or of a later listing. Closed does not mean open: the rest of this report says what is likely open. ' + (inQuarter ? 'For the whole section, not only the quarter picked.' : 'Placed by quarter section.')));
 }

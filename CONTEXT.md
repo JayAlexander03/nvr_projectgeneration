@@ -68,7 +68,7 @@ The samples of rock, soil, stream sediment and heavy mineral concentrates. A goo
 A laboratory result of one sample from Earth MRI, New Mexico or Oregon. It counts as evidence like a sample of the USGS, and feeds no township figure.
 
 **Grid**
-Township, section, and quarter-quarter section (40 acres). The map shows larger cells when zoomed out and smaller cells when zoomed in.
+Township, section, quarter section (160 acres) and quarter-quarter section (40 acres). A click on the Explorer takes the quarter section, cut from the middle of each side of its section, and one button the whole section. Outlines are made of quarter-quarter sections.
 
 **Evidence**
 What lies within 2 km of a section, for one commodity, as yes or no and never by grade, since good ground can show little at the surface. Three kinds, each counted once: a mineral record, geochemistry (a real value in the upper half of its kind; not detected never counts) and a known deposit. The Rules page says which samples and records count.
