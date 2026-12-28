@@ -118,6 +118,12 @@ The shape of a claim that is as large as the claim itself. It closes exactly tha
 **Geophysics overlay**
 A picture of a magnetic, gravity or radiometric map laid over the Explorer to look at. Approximate; no value is read from it and it never ranks ground. Bouguer gravity mostly shows the thickness of the crust; isostatic gravity has that taken out. Radiometric maps show the potassium, thorium and uranium in the top 30 cm of ground.
 
+**Rock unit**
+An area of one kind and age of rock on the geologic map, in the units and colours of the USGS, the same on both sides of a state line. The report also gives the name the state's own map uses, such as Slaven Chert. Approximate; it never ranks ground.
+
+**Fault**
+A line of the same map: solid where seen, dashed where its place is less sure, dotted where younger ground covers it. A **young fault** moved in the last 2.6 million years; those come from another USGS database, which names them.
+
 **Partly claimed**
 Ground in a quarter section that BLM only names for its claims. The acres of the claims are taken off and the rest counts as likely open, in blocks of its own with a dotted edge. The county records say where the claims lie. It can be saved in a candidate, with a warning.
 

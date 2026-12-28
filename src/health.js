@@ -84,6 +84,9 @@ const ROUTINE = [
   /^\d{1,3} have no usable place and were left out\.$/,
   /^The gold of \d{1,3} samples was left out: its unit is not certain\.$/,
   /^Of [\d,]+ sections, [\d,]+ have a matching mineral record nearby and [\d,]+ recent staking nearby\.$/,
+  /^[\d,]+ areas of rock and [\d,]+ pieces of faults, from \d+ maps\.$/,
+  /^[\d,]+ pieces of young faults in the covered states\.$/,
+  /^Shown only: no ranking reads them\.$/,
   // The source that failed is told by itself.
   /^The last sync of .+ failed; this uses the copy before it\.$/,
 ];

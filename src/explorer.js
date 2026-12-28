@@ -65,6 +65,10 @@ async function readSetup(db) {
     lands: (await db.query(
       `SELECT EXISTS (SELECT 1 FROM app.open_manager) AS built, ARRAY(SELECT DISTINCT status FROM app.named_area) AS statuses,
               ARRAY(SELECT DISTINCT agency_code FROM app.open_manager WHERE agency_code NOT IN ('BLM', 'USFS')) AS opened`)).rows[0],
+    rocks: {
+      units: (await db.query('SELECT code, name, age, colour FROM geo.rock_unit u WHERE EXISTS (SELECT 1 FROM geo.rock r WHERE r.unit = u.code) ORDER BY position')).rows,
+      young: (await db.query('SELECT EXISTS (SELECT 1 FROM geo.young_fault) AS yes')).rows[0].yes,
+    },
     days: Number(await getSetting(db, 'activity_window_days')),
     nearbyKm: Number(await getSetting(db, 'nearby_km')),
     states: covered,
@@ -260,6 +264,27 @@ async function districtsOf(db, here, args) {
       ORDER BY d.name NULLS LAST, d.id`,
     args
   )).rows;
+}
+
+// Rock units on the section, or at the point where there is none, with the names of the state's own map; and the faults near it.
+const FAULT_KM = 1;
+async function rocksAt(db, area, args, clicked, argsWithPoint, share, kept) {
+  const here = `(SELECT ${area} AS geom)`;
+  const rocks = (await db.query(
+    `SELECT x.*, u.colour, u.name AS "unitName", coalesce(s.name, u.name) AS name, s.label, coalesce(s.age, u.age) AS age, coalesce(s.about, CASE WHEN s.code IS NULL THEN u.about END) AS about
+       FROM (SELECT r.unit, r.source_unit, r.map_id, r.is_doubtful AS "isDoubtful", bool_or(ST_Intersects(r.geom, ${clicked})) AS "atPoint", sum(${share('r.geom')})::float8 AS share
+               FROM geo.rock r, ${here} a WHERE r.geom && a.geom AND ST_Intersects(r.geom, a.geom) GROUP BY 1, 2, 3, 4) x
+       JOIN geo.rock_unit u ON u.code = x.unit LEFT JOIN geo.rock_source_unit s ON s.code = x.source_unit
+      ${kept} ORDER BY share DESC, name`, argsWithPoint)).rows;
+  const far = '$' + (args.length + 1) + '::float8';
+  const reach = (table) => `${table} f JOIN ${here} a ON f.geom && ${around('a.geom', far)} AND ST_DWithin(f.geom::geography, a.geom::geography, ${far} * 1000)`;
+  const km = '(min(ST_Distance(f.geom::geography, a.geom::geography)) / 1000)::float8 AS km';
+  const faults = (await db.query(`SELECT f.kind, f.trace, f.is_doubtful AS "isDoubtful", array_agg(DISTINCT f.map_id) AS "mapIds", ${km} FROM ${reach('geo.fault')} GROUP BY 1, 2, 3 ORDER BY km, 1, 2, 3`, [...args, FAULT_KM])).rows;
+  const youngFaults = (await db.query(
+    `SELECT f.name, f.age, f.slip, f.dip, f.is_doubtful AS "isDoubtful", min(f.url) AS url,
+            (array_agg(f.trace ORDER BY f.geom::geography <-> a.geom::geography))[1] AS trace, ${km} FROM ${reach('geo.young_fault')} GROUP BY 1, 2, 3, 4, 5 ORDER BY km, 1`, [...args, FAULT_KM])).rows;
+  const maps = (await db.query('SELECT citation, url FROM geo.rock_map WHERE id = ANY ($1) ORDER BY citation', [[...new Set([...rocks.map((r) => r.map_id), ...faults.flatMap((f) => f.mapIds)])]])).rows;
+  return { rocks, faults: faults.map(({ mapIds, ...f }) => f), youngFaults, maps, km: FAULT_KM };
 }
 
 // Industrial minerals on the section itself, whatever commodity is picked.
@@ -462,6 +487,7 @@ async function readPlace(db, lon, lat) {
     assays: section ? await nearbyAssays(db, section.section_id, scores.nearbyKm) : {},
     reports: section ? await nearbyReports(db, section.section_id, scores.nearbyKm) : [],
     potential: section ? await potentialOf(db, section.section_id) : [],
+    rocks: await rocksAt(db, area, args, clicked, argsWithPoint, share, kept),
     surveyPlaces: await nearbyPlaces(db, ...asked, scores?.nearbyKm ?? Number(await getSetting(db, 'nearby_km'))),
     districts: await districtsOf(db, ...asked),
   };

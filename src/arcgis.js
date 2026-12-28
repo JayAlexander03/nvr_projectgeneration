@@ -100,8 +100,11 @@ function createArcgisClient({
     return serviceUrl + '/' + found[0].id;
   }
 
-  async function objectIds(layerUrl, where = '1=1') {
-    const body = await query(layerUrl, { where, returnIdsOnly: 'true' });
+  // `within` is a box in degrees, [west, south, east, north]: only what touches it is asked for.
+  const inBox = (within) => (within ? { geometry: within.join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects' } : {});
+
+  async function objectIds(layerUrl, where = '1=1', within) {
+    const body = await query(layerUrl, { where, ...inBox(within), returnIdsOnly: 'true' });
     if (!Array.isArray(body.objectIds) && body.objectIds !== null) {
       throw new ArcgisError(layerUrl + ': no object id list in the reply');
     }
@@ -126,15 +129,15 @@ function createArcgisClient({
     return { idField: idFields.get(layerUrl) };
   }
 
-  async function count(layerUrl, where = '1=1') {
-    const body = await query(layerUrl, { where, returnCountOnly: 'true' });
+  async function count(layerUrl, where = '1=1', within) {
+    const body = await query(layerUrl, { where, ...inBox(within), returnCountOnly: 'true' });
     if (!Number.isInteger(body.count)) throw new ArcgisError(layerUrl + ': no count in the reply');
     return body.count;
   }
 
   // Features as GeoJSON in EPSG:4326. `partial` means the server cut the reply.
   async function features(layerUrl, {
-    where, fields = ['*'], returnGeometry = true, geometryPrecision, maxAllowableOffset, plainTable = false,
+    where, within, fields = ['*'], returnGeometry = true, geometryPrecision, maxAllowableOffset, plainTable = false,
   }) {
     // Some servers refuse GeoJSON for a table without shapes.
     if (plainTable) {
@@ -145,6 +148,7 @@ function createArcgisClient({
     const body = await query(layerUrl, {
       f: 'geojson',
       where,
+      ...inBox(within),
       outFields: fields.join(','),
       outSR: '4326',
       returnGeometry: String(returnGeometry),
@@ -174,6 +178,7 @@ function createArcgisClient({
   // Pages download in parallel, but `onPage` calls never overlap.
   async function readLayer(layerUrl, {
     where = '1=1',
+    within,
     fields = ['*'],
     returnGeometry = true,
     plainTable = false,
@@ -184,7 +189,7 @@ function createArcgisClient({
     onStart = async () => {},
     onPage,
   }) {
-    const { idField, ids } = await objectIds(layerUrl, where);
+    const { idField, ids } = await objectIds(layerUrl, where, within);
     await onStart(ids.length);
     const wanted = fields.includes('*') || fields.includes(idField) ? fields : [idField, ...fields];
     const vanished = [];
@@ -201,6 +206,7 @@ function createArcgisClient({
       const range = idField + ' >= ' + chunk[0] + ' AND ' + idField + ' <= ' + chunk[chunk.length - 1];
       const ask = () => features(layerUrl, {
         where: '(' + where + ') AND ' + range,
+        within,
         fields: wanted,
         returnGeometry,
         plainTable,

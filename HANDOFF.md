@@ -85,6 +85,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/056_ranked_ground.sql`, `src/sync/targets.js`, `src/ranked.js`, `public/ranked.js` | Ranked ground: step `targets` (evidence, open ground around the claims, closeness, blocks), reading it for reports and candidates and the settings of what counts, and its colours on the map |
 | `db/migrations/058_staking_groups.sql`, `src/sync/staking-groups.js`, `src/staking.js`, `public/staking.js` | Recent staking: step `staking` (claims joined by holder for each period), reading it, and its colours, labels and cards on the map; the website of a company |
 | `scripts/load-geophysics.js`, `src/geophysics.js` | Geophysics overlays: copies the magnetic, gravity and radiometric maps once and draws the picture tiles; what each overlay is called, its colours and credit |
+| `db/migrations/061_rocks_and_faults.sql`, `src/sync/rocks.js`, `public/rocks.js` | Geology: steps `rocks` and `young-faults`, their tables in `geo`, and the Geology view, fault layers and report part |
 | `src/geosoft.js` | Reads the compressed Geosoft grids of the radiometric maps, which GDAL cannot read |
 | `src/cells.js` | The 40-acre cells: copies a township from BLM once, cuts ground without BLM cells, and judges each cell free, partly closed, private, closed or claimed (`readFacts`) |
 | `src/candidates.js`, `public/candidates.html`, `public/candidates.js` | Saves, lists and reads candidates; the Candidates page |
@@ -986,7 +987,7 @@ Step 3 of the five. The view "Open ground and lands" of the Explorer; the owner 
 
 ### Geophysics overlays, 28 December 2026
 
-The first part of step 4 of the five; the owner has still to look at it. Rock units, faults and geochemistry of that step are not built. The owner wants pictures only for now: no value is read from them, and nothing is ranked by them.
+The first part of step 4 of the five. Rock units and faults are built too (below); the geochemistry of that step is not. The owner wants pictures only for now: no value is read from them, and nothing is ranked by them.
 
 - **Six pictures**, one at a time, over any view (Layers, Geophysics), with a slider for their strength: magnetic; Bouguer gravity; isostatic gravity of Nevada only; and from the radiometric survey potassium, thorium and uranium. It lies over the land managers and under everything else. While one is on, the claims per township are left out where it lies, since they would hide it; in "Open ground and lands" the open ground is striped instead of filled from zoom 8; while a candidate is outlined no picture is drawn, because the pale cells would take its colours.
 - **Made by `npm run geophysics`**, by hand, not by the sync: it copies two files of the USGS (151 MB, checked against their checksums), the three radiometric grids (30 MB) and 24 pictures of the Nevada Bureau of Mines and Geology, and draws tiles into `data/geophysics`. That folder is in neither git nor the backup: on a new PC, run it again. Afterwards the app asks no outside server for them.
@@ -997,6 +998,27 @@ The first part of step 4 of the five; the owner has still to look at it. Rock un
 - **Radiometric**: USGS Open-File Report 2005-1413, from `pubs.usgs.gov` (the NURE flights, begun in the 1970s). Cells of 2 km, flight lines mostly 5 km apart but 10 km in much of Washington, Oregon, Montana and northwest California, only the top 30 cm of ground. The files are compressed Geosoft grids, read by `src/geosoft.js`. The report names both a sphere and an ellipsoid for its projection: only the sphere puts the lakes (almost without potassium) in their places; the ellipsoid is 16 km off. About 1 percent of the eleven states has no value.
 - **An independent review** found 12 faults, now mended; among them open ground hidden under the picture and copies deleted before new ones had arrived.
 - **Next, if the owner wants them**: detailed USGS airborne surveys, lines often 200 m apart, magnetic and radiometric, as files on ScienceBase. For Nevada: northwestern Great Basin (`657e1d85d34e23d3533209f7`, 287 MB), eastern Great Basin (`68c990a3d4be0274ff4998e8`, pictures 92 and 890 MB), southeast Mojave, California and Nevada (`5e7be5eee4b01d50927301b3`, four grids, 62 MB). Mainly southwest Utah: Iron Axis-Pioche (`6a10be01b66b01302a3572e4`, 22 and 97 MB). More than 20 such blocks lie in the 11 states.
+
+### Geology: rock units and faults, 28 December 2026
+
+The second part of step 4. The geochemistry of that step is not built.
+
+- **The view "Geology"**: rock units in the colours of the USGS, their contacts from zoom 7 and symbols from zoom 10, active claims over them. The key lists only the units in view, youngest first. Stripes (a tick, on at first) show the ground likely open from zoom 8, with a dotted edge where it is partly claimed. Over a geophysics picture the units lose their colour and keep contacts and symbols.
+- **Faults** are two ticks under Layers, Faults, and can lie over any view. Those of the geologic maps go with the Geology view until the geologist ticks or unticks them: solid, dashed where the place is less sure, dotted under younger ground, heavier for thrust, reverse and detachment. The young faults (moved in the last 2.6 million years, with names) are off at first and drawn from zoom 6.
+- **The report** has a part "Rock and faults": the share of the section per unit, with the name, symbol, age and description of the state's own map, the unit the map shows, and the faults within 1 km. It stands first in the Geology view and is folded in the others.
+- **Rock units and faults**: step `rocks`, USGS Cooperative National Geologic Map (doi 10.5066/P146VGVM). In the West it is the published map of each state (mostly 1:500,000; Idaho 1:750,000, Arizona 1:1,000,000) under one list of units. 166,079 areas and 190,413 pieces of faults from 11 maps. A map is kept when most of its areas lie in a covered state. Read whole in about 8 minutes, and only when the USGS changed it.
+- **Young faults**: step `young-faults`, USGS Quaternary Fault and Fold Database, 108,482 pieces, about half a minute. Its folds are left out.
+- **Zoomed out** (below zoom 9) the map draws `geo.rock_far` and `geo.fault_far`, simplified copies made by the step. Slowest tile measured 0.4 s, most under 0.1 s.
+- **No ranking reads any of it**; a test in `test/rocks.test.js` guards that.
+- `USGS_Faults` on the owner's list was not loaded: it covers southern California only.
+- **An independent review** found 13 faults: 12 are mended; the last (taking a state off the list stops the step) cannot happen from the app and was left.
+
+### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
+
+- **Free to copy, as vectors**: Nevada 1:250,000 (USGS Data Series 249, `pubs.usgs.gov/ds/2007/249/downloads/249.zip`, 184 MB; about 1.75 times the areas of the present map in a test box); Washington 1:100,000 (69 MB); Oregon OGDC-8 (119 MB); parts of Idaho, Montana and eastern Washington (USGS OFR 2005-1235, 73 MB).
+- **Terms unclear, ask first**: Montana 1:100,000, Wyoming 1:100,000, Utah's 583 scans. Arizona Geological Survey: closed to companies. California did not answer.
+- **Scans**: the USGS map library (NGMDB) gives single maps by hand, behind a human check that must not be got round; its MapView was down. The Nevada survey's 95 packages of USGS maps nearly all say "Do not reproduce for commercial purposes", although its website says CC BY 4.0: written permission is needed.
+- **Proposed order**: Nevada at 1:250,000; a list of the detailed maps at a clicked spot, from the Nevada survey's index of 983 footprints; scans the geologist downloads, laid over the map from a folder.
 
 ### Closed land the app still misses (not built)
 

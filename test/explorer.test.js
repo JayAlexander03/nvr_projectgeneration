@@ -122,6 +122,14 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query(`INSERT INTO claims.operation (serial_number, kind, is_listed, first_seen, last_seen, geom) VALUES ('O1', 'plan', true, now(), now(), ${box(-117, 39, 0.01)})`);
   await pool.query(`INSERT INTO app.staking_group (days, kind, name, serials, inferred, newest, oldest, middle, geom)
                     VALUES (90, 'unknown', 'SPR', '{NV1}', 0, '2026-12-01', '2026-12-01', ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326), ${box(-117, 39, 0.01)})`);
+  await pool.query("INSERT INTO geo.rock_unit VALUES ('Ds', 'Rock', 'Devonian', NULL, '08', '#b399eb')");
+  await pool.query("INSERT INTO geo.rock_map VALUES ('map22', 'Nevada', NULL)");
+  await pool.query(`INSERT INTO geo.rock (unit, map_id, geom) VALUES ('Ds', 'map22', ${box(-117, 39, 0.01)})`);
+  await pool.query(`INSERT INTO geo.rock_far VALUES (6, 'Ds', 1, ${box(-117, 39, 0.5)})`);
+  const crack = 'ST_SetSRID(ST_MakeLine(ST_MakePoint(-117, 39), ST_MakePoint(-116.9, 39.1)), 4326)';
+  await pool.query(`INSERT INTO geo.fault (kind, is_thrust, trace, map_id, geom) VALUES ('fault', false, 'seen', 'map22', ST_Multi(${crack}))`);
+  await pool.query(`INSERT INTO geo.fault_far VALUES (false, 'seen', 90, ${crack})`);
+  await pool.query(`INSERT INTO geo.young_fault (name, trace, geom) VALUES ('Y', 'seen', ST_Multi(${crack}))`);
   await goodGround();
   for (const [name, layer] of Object.entries(LAYERS)) {
     const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));
@@ -132,7 +140,7 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
     const tile = Buffer.from(await reply.arrayBuffer());
     assert.ok(tile.includes(Buffer.from(name)), name + ' names its layer');
   }
-  await pool.query('TRUNCATE land.mineral_estate, geo.sample, geo.assay, geo.assay_value, geo.report, geo.potential, geo.survey_place, geo.district, claims.operation, app.staking_group CASCADE');
+  await pool.query('TRUNCATE land.mineral_estate, geo.sample, geo.assay, geo.assay_value, geo.report, geo.potential, geo.survey_place, geo.district, claims.operation, app.staking_group, geo.rock, geo.rock_far, geo.rock_unit, geo.rock_map, geo.fault, geo.fault_far, geo.young_fault CASCADE');
   await noGround();
   const [z, x, y] = tileAt(-116.997, 39.003, 12);
   const claims = Buffer.from(await (await fetch(`${base}/tiles/claims/${z}/${x}/${y}.pbf`)).arrayBuffer());

@@ -242,6 +242,24 @@ const LAYERS = {
     minzoom: 7, detailFrom: 13,
     sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.what, p.rank FROM geo.potential p, tile WHERE p.geom && tile.box`,
   },
+  // Rock units, whole from zoom 9 and simplified before that, without those smaller than a pixel. Cut to the tile first: some have 40,000 corners.
+  rocks: {
+    minzoom: 3, detailFrom: 9,
+    sql: (shape, z) => (z < 9
+      ? `SELECT ${shape('r.geom')} AS geom, r.unit AS u FROM geo.rock_far r, tile WHERE r.level = ${z < 7 ? 6 : 8} AND r.size > ${(360 / (512 * 2 ** z)) ** 2} AND r.geom && tile.box`
+      : `SELECT ${shape('ST_ClipByBox2D(r.geom, tile.box::box2d)')} AS geom, r.unit AS u FROM geo.rock r, tile WHERE r.geom && tile.box`),
+  },
+  // Faults of the same maps. Zoomed out only the longer ones, joined end to end.
+  faults: {
+    minzoom: 3, detailFrom: 9,
+    sql: (shape, z) => (z < 9
+      ? `SELECT ${shape('f.geom')} AS geom, f.trace, f.is_thrust AS thrust FROM geo.fault_far f, tile WHERE f.km > ${{ 3: 80, 4: 50, 5: 25, 6: 12, 7: 5, 8: 2 }[z]} AND f.geom && tile.box`
+      : `SELECT ${shape('f.geom')} AS geom, f.trace, f.is_thrust AS thrust FROM geo.fault f, tile WHERE f.geom && tile.box`),
+  },
+  'young-faults': {
+    minzoom: 6, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('f.geom')} AS geom, f.name, f.trace FROM geo.young_fault f, tile WHERE f.geom && tile.box`,
+  },
   // Samples with their place among those of the same kind and method: r_au, r_ag ... And v_f, the fluorine in ppm.
   samples: {
     minzoom: 10, detailFrom: 10,

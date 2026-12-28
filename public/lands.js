@@ -55,20 +55,24 @@ export function createLands(map) {
   } catch { /* a click still names the area */ }
 
   // `only`: nothing but the ground likely open. `managers` and `areas`: the ticks of Surface manager and Designations.
-  // `striped`: a geophysics picture lies under the open ground.
-  function apply({ on, metal, only, managers, areas, striped }) {
+  // `striped`: a geophysics picture lies under the open ground. `stripesAlone`: another view, which wants only these stripes
+  // and the dotted edge of what is partly claimed.
+  function apply({ on, metal, only, managers, areas, striped, stripesAlone }) {
     const show = (id, yes) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on && yes ? 'visible' : 'none'); };
     const holds = ['in', ['get', 'holds'], ['literal', ['both', metal ? 'metal' : 'other']]];
+    if (on || stripesAlone) {
+      for (const id of ['lands-open', 'lands-open-stripes']) map.setFilter(id, holds);
+      map.setFilter('lands-partly', ['all', ['==', ['get', 'part'], 'partly'], holds]);
+    }
     if (on) {
       const share = ['get', metal ? 'open' : 'open_nm'];
       map.setFilter('lands-townships', ['>=', share, 1]);
       map.setPaintProperty('lands-townships', 'fill-opacity', ['step', share, 0.15, 25, 0.35, 50, 0.6, 75, 0.85]);
-      for (const id of ['lands-open', 'lands-open-stripes']) map.setFilter(id, holds);
-      map.setFilter('lands-partly', ['all', ['==', ['get', 'part'], 'partly'], holds]);
     }
-    for (const id of ['lands-townships', 'lands-partly']) show(id, true);
+    show('lands-townships', true);
+    map.setLayoutProperty('lands-partly', 'visibility', on || stripesAlone ? 'visible' : 'none');
     show('lands-open', !striped);
-    show('lands-open-stripes', striped);
+    map.setLayoutProperty('lands-open-stripes', 'visibility', stripesAlone || (on && striped) ? 'visible' : 'none');
     show('lands-managers', !only && managers);
     for (const id of ['lands-closed', 'lands-edges', NAMES]) show(id, !only && areas);
   }

@@ -33,6 +33,7 @@ const { syncEmri, syncNewMexico, syncOregon } = require('./assays');
 const { syncReports } = require('./reports');
 const { syncActiveMines, syncCores, syncDistricts } = require('./arizona');
 const { syncPotential } = require('./potential');
+const { syncRocks, syncYoungFaults } = require('./rocks');
 const { syncMarketPrices } = require('./market-prices');
 const { syncMonthlyPrices } = require('./monthly-prices');
 const { createWorldBank } = require('../worldbank');
@@ -108,6 +109,9 @@ const STEPS = {
   'mines-active-az': { source: 'mines_active_az', once: true, run: syncActiveMines() },
   'cores-az': { source: 'cores_az', once: true, run: syncCores() },
   'districts-az': { source: 'districts_az', once: true, run: syncDistricts() },
+  // Rock units and faults of the USGS, for the Geology view: read again only when they changed, and never ranked.
+  rocks: { source: 'usgs_rocks', after: ['states'], run: syncRocks },
+  'young-faults': { source: 'usgs_young_faults', after: ['states'], run: syncYoungFaults },
   // Reads only what the claims, names and grid steps stored, so it follows them.
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the active claims and the grid: it measures each closed claim against both.

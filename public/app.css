@@ -145,7 +145,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #ranked-box .group { margin-top: 14px; }
 #staking-box > label:not(.layer) { display: block; margin: 12px 0 6px; }
 #staking-days { width: 100%; margin: 0; accent-color: var(--contour); }
-#staking-box h2.small { font-size: 16px; margin: 16px 0 4px; }
+#staking-box h2.small, #rocks-box h2.small { font-size: 16px; margin: 16px 0 4px; }
 #busiest { list-style: none; margin: 0; padding: 0; }
 #busiest li + li { border-top: 1px solid var(--line); }
 #busiest button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14px; padding: 4px; }
@@ -155,6 +155,16 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .staker { padding: 4px 0 16px; border-bottom: 1px solid var(--line); }
 .links { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
 .links button { text-decoration: underline; padding: 0; min-height: 32px; width: auto; }
+#rocks-key { max-height: 300px; overflow-y: auto; }
+#rocks-key strong { font-weight: 600; }
+/* On the paper of the map, in both themes. */
+.fault-line { flex: none; width: 24px; height: 12px; position: relative; top: 1px; background: #f3f1e9; border: 1px solid rgb(0 0 0 / .25); }
+.fault-line::after { content: ''; position: absolute; left: 2px; right: 2px; top: 4px; border-top: 2px solid #1c2018; }
+.fault-line.dashed::after { border-top-style: dashed; }
+.fault-line.dotted::after { border-top-style: dotted; }
+.fault-line.young::after { border-top-color: #d4380d; }
+#report .on-map { display: block; }
+#report td .swatch { display: inline-block; }
 #lands-key .managers { display: flex; flex-wrap: wrap; gap: 2px 12px; }
 #lands-key .managers .swatch { display: inline-block; }
 #ranked-key .swatch + .swatch, #lands-key .swatch + .swatch { margin-left: -6px; }

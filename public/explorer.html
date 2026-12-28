@@ -43,6 +43,7 @@
       <option value="ranked">Ranked ground</option>
       <option value="staking">Recent staking</option>
       <option value="lands">Open ground and lands</option>
+      <option value="rocks">Geology</option>
       <option value="split">Private land over federal minerals</option>
       <option value="geochem">Geochemistry, by township</option>
       <option value="">Nothing coloured</option>
@@ -91,6 +92,13 @@
       <label class="layer"><input type="checkbox" id="only-open"> Only ground likely open</label>
       <ul class="key scores" id="lands-key"></ul>
       <p id="lands-note" class="note"></p>
+    </div>
+    <div id="rocks-box" hidden>
+      <label class="layer"><input type="checkbox" id="rocks-open"> Stripes over ground likely open</label>
+      <p id="rocks-open-key" class="note"></p>
+      <h2 class="small">Rock units in view, youngest first</h2>
+      <ul class="key scores" id="rocks-key" tabindex="0" aria-label="Rock units in view"></ul>
+      <p id="rocks-note" class="note"></p>
     </div>
     <ul class="key scores" id="score-key" hidden></ul>
     <p id="score-note" class="note" hidden></p>
@@ -202,6 +210,20 @@
           <li><span class="diamond"></span><span id="deposits-key">With a documented resource (USGS)</span></li>
           <li class="deposit-kinds"><span class="diamond placer"></span>The same, a placer</li>
           <li class="deposit-kinds"><span class="diamond past"></span>Past producer, no resource of critical minerals listed</li>
+        </ul>
+      </details>
+      <details class="group" data-panel="faults">
+        <summary>Faults <span class="on-count"></span></summary>
+        <label class="layer"><input type="checkbox" data-group="faults"> Faults of the geologic maps</label>
+        <ul class="key" data-for="faults">
+          <li><span class="fault-line"></span>Fault. Heavier: thrust, reverse, detachment</li>
+          <li><span class="fault-line dashed"></span>Its place is less sure</li>
+          <li><span class="fault-line dotted"></span>Covered by younger ground</li>
+          <li>Zoomed out, only the longer ones.</li>
+        </ul>
+        <label class="layer"><input type="checkbox" data-group="young-faults"> Young faults, with names</label>
+        <ul class="key" data-for="young-faults">
+          <li><span class="fault-line young"></span>Moved in the last 2.6 million years. From zoom 6, names from zoom 9</li>
         </ul>
       </details>
       <details class="group" data-panel="geophysics">
