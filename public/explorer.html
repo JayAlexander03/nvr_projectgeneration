@@ -204,6 +204,18 @@
           <li class="deposit-kinds"><span class="diamond past"></span>Past producer, no resource of critical minerals listed</li>
         </ul>
       </details>
+      <details class="group" data-panel="geophysics">
+        <summary>Geophysics <span class="on-count"></span></summary>
+        <label for="overlay" class="unseen">Geophysics overlay</label>
+        <select id="overlay"><option value="">None</option></select>
+        <div id="overlay-box" hidden>
+          <div id="overlay-ramp" role="img"></div>
+          <div id="overlay-labels"></div>
+          <label for="overlay-strength">Strength</label>
+          <input id="overlay-strength" type="range" min="10" max="100" step="5">
+        </div>
+        <p id="overlay-note" class="note"></p>
+      </details>
       <details class="group" data-panel="reference">
         <summary>For reference <span class="on-count"></span></summary>
         <p class="note">The Rules page says which samples count as evidence. The rest ranks nothing.</p>

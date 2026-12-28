@@ -115,6 +115,9 @@ Likely open ground of one rank, side by side within one township. Its room is th
 **True outline**
 The shape of a claim that is as large as the claim itself. It closes exactly that ground. Most shapes are the whole quarter section BLM names instead.
 
+**Geophysics overlay**
+A picture of a magnetic or gravity map laid over the Explorer to look at. Approximate; no value is read from it and it never ranks ground. Bouguer gravity mostly shows the thickness of the crust; isostatic gravity has that taken out.
+
 **Partly claimed**
 Ground in a quarter section that BLM only names for its claims. The acres of the claims are taken off and the rest counts as likely open, in blocks of its own with a dotted edge. The county records say where the claims lie. It can be saved in a candidate, with a warning.
 

@@ -28,6 +28,7 @@ agreed decision, the data audit, the current state and the next steps.
     npm run sync -- grid # run one step; the names are in src/sync/steps.js
     npm run sync -- rules candidates # work out settings of the Rules page again (the page does it by itself)
     npm run sync:schedule # have Windows sync when the app is closed (daily look, docs/setup.md)
+    npm run geophysics   # copy the magnetic and gravity maps once and draw their overlays (needs Docker)
     npm run companies:load # load docs/claimant-company-review.csv as provisional companies
     npm run check:districts  # known districts against the evidence (docs/known-districts.csv)
     npm run check:sections   # availability of 20 sections worked out a second way

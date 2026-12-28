@@ -55,6 +55,14 @@ due, and runs it if so. Docker Desktop must be running; the task waits up to 15 
 `npm run sync -- --due` does the same by hand. After each sync the app checks its copy against
 BLM's own counts; the result is on the Data health page, under "Checks of the copy".
 
+## Geophysics overlays
+
+    npm run geophysics        # once, after the first sync; takes a few minutes
+
+Copies the magnetic and gravity maps (about 155 MB) and draws the pictures the Explorer shows
+under Layers, Geophysics. They are kept in `data/geophysics`, not in the backup. Docker Desktop must be running;
+the first run also fetches GDAL as a Docker image (about 150 MB). `npm run geophysics -- --again` copies everything anew.
+
 ## Checking
 
     npm run db:psql

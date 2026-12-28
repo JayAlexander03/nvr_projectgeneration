@@ -11,6 +11,7 @@
     "db:migrate": "node scripts/migrate.js",
     "sync": "node scripts/sync.js",
     "sync:schedule": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/schedule-sync.ps1",
+    "geophysics": "node scripts/load-geophysics.js",
     "backup": "node scripts/backup.js",
     "backup:schedule": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/schedule-backup.ps1",
     "restore": "node scripts/restore.js",

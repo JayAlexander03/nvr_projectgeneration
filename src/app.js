@@ -7,6 +7,7 @@ const { explain } = require('./db');
 const { readHealth, currentRun, lastRunAt } = require('./health');
 const { readSetup, readPlace, readClaim, findClaims } = require('./explorer');
 const { createTiles } = require('./tiles');
+const geophysics = require('./geophysics');
 const { createCommodities } = require('./scores');
 const { readPrices } = require('./prices');
 const { createCompanies } = require('./companies/companies');
@@ -28,7 +29,7 @@ const MAPLIBRE = path.dirname(require.resolve('maplibre-gl/package.json'));
 // `tileDb` is the pool the map tiles are built on, kept apart from `db` so a
 // map full of tiles cannot hold up the pages. `mapArcgis` reads a map address the owner adds on the Rules page, once.
 // `arcgis` is asked for one thing only: the 40-acre cells of a township the geologist outlines in for the first time.
-function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retries: 1, timeoutMs: 25000 }),
+function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis = createArcgisClient({ retries: 1, timeoutMs: 25000 }),
   mapArcgis = createArcgisClient({ retries: 6, retryDelayMs: 300, timeoutMs: 25000, retryNotFound: true, followRedirects: false }) }) {
   const app = express();
   const tiles = createTiles(tileDb);
@@ -65,8 +66,12 @@ function createApp({ db, sync, tileDb = db, arcgis = createArcgisClient({ retrie
   });
 
   app.get('/api/explorer', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await readSetup(db));
+    res.set('cache-control', 'no-store').json({ ...await readSetup(db), overlays: await geophysics.readOverlays(overlayDir) });
   });
+
+  // Geophysics overlays: pictures made once on this PC. A new set gets a new folder, so a browser may keep them.
+  app.use('/overlays', express.static(path.join(overlayDir, 'tiles'), { immutable: true, maxAge: '30d', index: false }));
+  app.use('/overlays', (req, res) => res.status(404).json({ error: 'no such picture' }));
 
   app.get('/api/explorer/place', async (req, res) => {
     const lon = Number(req.query.lon);

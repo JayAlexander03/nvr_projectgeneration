@@ -4,7 +4,7 @@ import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { cellLayers, createOutline } from '/outline.js';
 import { platDoubt, platGroups } from '/plat.js';
 import { createStaking, emptyPoints, groupCard, operationCard, periodText, stakingFills, stakingMarks } from '/staking.js';
-import { EDGES, MANAGERS, createLands, landAreas, landGround } from '/lands.js';
+import { EDGES, MANAGERS, createLands, landAreas, landGround, landManagers } from '/lands.js';
 import { HUES, KIND_WORDS, createRanked, hatched, targetLayers } from '/ranked.js';
 
 const $ = (id) => document.getElementById(id);
@@ -146,10 +146,11 @@ const state = {
   // Of recent staking, which shares the period: Notices and Plans of Operations, and those entered before it.
   operations: saved.operations !== false, earlier: Boolean(saved.earlier),
   onlyOpen: Boolean(saved.onlyOpen), // of open ground and lands
+  overlay: typeof saved.overlay === 'string' ? saved.overlay : '', strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : 60, // the geophysics picture, and how strong in percent
 };
 const remember = () => {
   try {
-    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, carried: state.carried, shut: state.shut, operations: state.operations, earlier: state.earlier, onlyOpen: state.onlyOpen }));
+    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, carried: state.carried, shut: state.shut, operations: state.operations, earlier: state.earlier, onlyOpen: state.onlyOpen, overlay: state.overlay, strength: state.strength }));
     sessionStorage.setItem('nvr.explorer.colour', state.colour);
   } catch { /* private window */ }
 };
@@ -183,6 +184,9 @@ function buildStyle() {
     // Past zoom 14 the same tiles are stretched: shapes are exact enough there.
     sources[layer.name] = { type: 'vector', tiles: tiles(layer.name), minzoom: layer.minzoom, maxzoom: Math.min(layer.maxzoom ?? 14, 14) };
   }
+  for (const o of setup.overlays) {
+    sources['overlay-' + o.name] = { type: 'raster', tiles: [location.origin + '/overlays/' + o.folder + '/{z}/{x}/{y}.webp'], tileSize: 256, minzoom: 3, maxzoom: o.maxzoom, bounds: o.bounds, attribution: o.credit };
+  }
   const from = (name) => ({ source: name, 'source-layer': name });
   const closing = ['==', ['get', 'closes_land'], true];
   const layers = [
@@ -192,6 +196,10 @@ function buildStyle() {
     { id: 'surface-fill', type: 'fill', ...from('surface'), paint: {
       'fill-color': ['case', ['==', ['get', 'land_class'], 'excluded'], COLOR.excluded, ['match', ['get', 'agency_code'], 'BLM', COLOR.blm, 'USFS', COLOR.usfs, 'PVT', COLOR.private, COLOR.opened]],
       'fill-opacity': ['match', ['get', 'land_class'], 'private', 0.4, 0.5], 'fill-antialias': false } },
+
+    ...landManagers,
+    // Over who manages the land, under all else that says something of the ground.
+    ...setup.overlays.map((o) => ({ id: 'overlay-' + o.name, type: 'raster', source: 'overlay-' + o.name, layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0 } })),
 
     { id: 'estate-fill', type: 'fill', ...from('mineral-estate'), paint: {
       'fill-color': ['match', ['get', 'class'], 'hardrock', COLOR.mineral, ['not_hardrock', 'acquired'], '#7a5230', '#787878'], 'fill-opacity': 0.35, 'fill-antialias': false } },
@@ -316,11 +324,42 @@ const inStaking = () => state.colour === 'staking' && scoredFor('staking') && !o
 const inLands = () => state.colour === 'lands' && scoredFor('lands') && !outlining();
 // That view draws the managers and the areas set apart itself, and can leave out all that is closed.
 const UNDER_LANDS = [...UNDER_SCORES, 'designations-fill', 'wsa-fill'];
-const isUnder = (id) => (inLands() ? UNDER_LANDS.includes(id) || (state.onlyOpen && GROUPS.withdrawals.includes(id)) : outlining() || inRanked() || inStaking() ? UNDER_CELLS.includes(id) : Boolean(state.colour && scoredFor(state.colour)) && UNDER_SCORES.includes(id));
+// A picture of one state hides the claims per township of that state only (applyOverlay).
+const isUnder = (id) => (id === 'density-fill' && overlay() && !overlay().state ? true : inLands() ? UNDER_LANDS.includes(id) || (state.onlyOpen && GROUPS.withdrawals.includes(id)) : outlining() || inRanked() || inStaking() ? UNDER_CELLS.includes(id) : Boolean(state.colour && scoredFor(state.colour)) && UNDER_SCORES.includes(id));
 function applyVisibility(group, only) {
   for (const id of only ? [only] : GROUPS[group]) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !isUnder(id) ? 'visible' : 'none');
   }
+}
+
+// The geophysics picture picked, if it was made on this PC. None while a candidate is outlined: the pale cells would take its colours.
+const picked = () => setup.overlays.find((o) => o.name === state.overlay) ?? null;
+const overlay = () => (outlining() ? null : picked());
+function applyOverlay() {
+  const shown = overlay();
+  for (const o of setup.overlays) {
+    map.setLayoutProperty('overlay-' + o.name, 'visibility', o === shown ? 'visible' : 'none');
+    map.setPaintProperty('overlay-' + o.name, 'raster-opacity', state.strength / 100);
+  }
+  map.setFilter('density-fill', shown?.state ? ['!=', ['slice', ['get', 'plss_id'], 0, 2], shown.state] : null);
+  $('overlay').value = picked()?.name ?? '';
+  $('overlay').disabled = setup.overlays.length === 0;
+  $('overlay-box').hidden = !shown;
+  $('overlay-strength').value = String(state.strength);
+  $('overlay-note').textContent = setup.overlays.length === 0 ? 'Not copied to this PC yet. Run: npm run geophysics' : shown ? shown.note + ' Approximate, and never used for ranking.' : picked() ? 'Not drawn while a candidate is outlined.' : '';
+  if (shown) {
+    const { colours, isSmooth, labels, unit } = shown;
+    const [low, high] = [colours[0][0], colours.at(-1)[0]];
+    const stops = isSmooth ? colours.map(([value, hex]) => hex + ' ' + ((100 * (value - low)) / (high - low)).toFixed(1) + '%')
+      : colours.map(([, hex], i) => hex + ' ' + (100 * i) / colours.length + '% ' + (100 * (i + 1)) / colours.length + '%');
+    $('overlay-ramp').style.background = 'linear-gradient(90deg, ' + stops.join(', ') + ')';
+    $('overlay-ramp').setAttribute('aria-label', 'From blue, low, over green, yellow and red to pink, high');
+    $('overlay-labels').replaceChildren(...labels.map((text, i) => el('span', {}, text + (i === labels.length - 1 ? ' ' + unit : ''))));
+  }
+  applyVisibility('claims');
+  applyLands();
+  drawPanel();
+  drawZoomNote();
 }
 
 // The key of a layer shows while the layer is on. A layer that is on but not drawn, or only as outlines, says so.
@@ -337,9 +376,11 @@ function drawPanel() {
     if (inLands() && state.onlyOpen && (own || !isDrawn)) key.append(el('li', { className: 'drawn' }, 'Left out: only open ground is shown'));
     else if (own) key.append(el('li', { className: 'drawn' }, 'In this view: see the colours above'));
     else if (!isDrawn) key.append(el('li', { className: 'drawn' }, 'Not drawn ' + why));
+    else if (group === 'claims' && !isUnder('claims-fill')) { if (overlay()) key.append(el('li', { className: 'drawn' }, 'Claims per township are left out where the geophysics picture lies')); }
     else if (left.length < GROUPS[group].length) key.append(el('li', { className: 'drawn' }, 'Outlines only ' + why + (group === 'claims' ? ', from zoom 10' : '')));
   }
   for (const panel of document.querySelectorAll('#layers .group')) {
+    if (panel.dataset.panel === 'geophysics') { panel.querySelector('.on-count').textContent = overlay() ? 'on' : ''; continue; }
     const boxes = [...panel.querySelectorAll('input[data-group]')];
     panel.querySelector('.on-count').textContent = boxes.filter((box) => box.checked).length + ' of ' + boxes.length + ' on';
   }
@@ -422,7 +463,7 @@ function applyLands() {
   $('lands-box').hidden = !inLands();
   $('only-open').checked = state.onlyOpen;
   if (!lands) return;
-  lands.apply({ on: inLands(), metal: c.is_metal, only: state.onlyOpen, managers: isOn('surface'), areas: isOn('designations') });
+  lands.apply({ on: inLands(), metal: c.is_metal, only: state.onlyOpen, managers: isOn('surface'), areas: isOn('designations'), striped: Boolean(overlay()) });
   if (!inLands()) return;
   const isFar = map.getZoom() < lands.nearFrom;
   const swatch = (background, { opacity = 1, border = null, className = '' } = {}) => {
@@ -434,10 +475,11 @@ function applyLands() {
     return x;
   };
   const [blm, usfs, ...others] = MANAGERS;
-  const solid = [blm, usfs].map(([name, hex]) => el('li', {}, swatch(hex, { opacity: 0.85 }), name + ', likely open'));
+  const isStriped = Boolean(overlay()) && !isFar;
+  const solid = isStriped ? [el('li', {}, swatch(hatched('#1c2018', -45)), 'Dark stripes over the geophysics: likely open')] : [blm, usfs].map(([name, hex]) => el('li', {}, swatch(hex, { opacity: 0.85 }), name + ', likely open'));
   const rows = isFar ? [...solid, el('li', {}, ...[0.15, 0.35, 0.6, 0.85].map((opacity) => swatch(blm[1], { opacity })), 'Share of the township: up to 25%, 50%, 75%, and more')]
-    : [...solid, el('li', {}, swatch(blm[1], { opacity: 0.5, className: 'partly' }), 'Lighter, with a dotted edge from zoom 10: partly claimed, check county records')];
-  for (const code of setup.lands.opened) {
+    : [...solid, el('li', {}, isStriped ? swatch('#f3f1e9', { className: 'partly' }) : swatch(blm[1], { opacity: 0.5, className: 'partly' }), (isStriped ? 'With' : 'Lighter, with') + ' a dotted edge from zoom 10: partly claimed, check county records')];
+  if (!isStriped) for (const code of setup.lands.opened) {
     const [name, hex] = MANAGERS.find(([, , codes]) => codes?.includes(code)) ?? MANAGERS.at(-1);
     rows.splice(2, 0, el('li', {}, swatch(hex, { opacity: 0.85 }), (AGENCIES[code] ?? name) + ', opened on the Rules page'));
   }
@@ -1316,6 +1358,7 @@ function startOutline() {
     onMode: (on) => {
       if (on) closeReport();
       map.getCanvas().style.cursor = on ? 'crosshair' : '';
+      applyOverlay();
       applyScores();
       drawZoomNote();
     },
@@ -1348,6 +1391,8 @@ async function start() {
   $('commodity').replaceChildren(...setup.commodities.map((c) => el('option', { value: c.code, selected: c.code === state.commodity }, c.name + (c.followed ? '' : ' (no longer followed)') + ({ lease: ' (leased, not staked)', sale: ' (sold, not staked)' }[c.holding] ?? ''))));
   for (const box of document.querySelectorAll('#panel input[data-group]')) box.checked = isOn(box.dataset.group);
   $('colour').value = state.colour;
+  $('overlay').append(...setup.overlays.map((o) => el('option', { value: o.name }, o.title)));
+  $('overlay').value = picked()?.name ?? '';
   $('estate-states').textContent = setup.mineralStates.length === 0 ? 'Not loaded yet.' : 'Mapped for ' + setup.mineralStates.join(', ') + ', from zoom 8. Elsewhere it is not known.';
   drawPanel();
   for (const panel of document.querySelectorAll('#panel .group')) {
@@ -1398,7 +1443,7 @@ async function start() {
     for (const group of Object.keys(GROUPS)) applyVisibility(group);
     applyCommodity();
     applyClaimColour();
-    drawZoomNote();
+    applyOverlay();
     drawCandidates();
     startOutline();
     mapIsUp();
@@ -1455,6 +1500,8 @@ async function start() {
     applyScores();
     drawZoomNote();
   });
+  $('overlay').addEventListener('change', (event) => { state.overlay = event.target.value; remember(); applyOverlay(); });
+  $('overlay-strength').addEventListener('input', (event) => { state.strength = Number(event.target.value); remember(); applyOverlay(); });
   const rankedChange = (id, key, read) => $(id).addEventListener('change', (event) => {
     state[key] = read(event.target);
     remember();

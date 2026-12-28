@@ -84,13 +84,20 @@ function createScienceBase({ fetch: fetchFn = globalThis.fetch, sleep = wait, re
     return { version: /ver(?:sion|\.)? ?(\d+(?:\.\d+)?)/i.exec(item.title + ' ' + (item.citation ?? ''))?.[1] ?? null, ...checked(EARTH_MRI, file, 'the Earth MRI table') };
   }
 
+  // Any file of any item, by its name.
+  async function file(itemId, name) {
+    const found = ((await json(HOME + 'item/' + itemId + '?format=json')).files ?? []).find((f) => f.name === name);
+    if (!found) throw fail('there is no file ' + name + '. The USGS may have changed its layout');
+    return checked(itemId, found, name);
+  }
+
   async function download(release) {
     const bytes = await read(release.fileUrl);
     if (crypto.createHash('md5').update(bytes).digest('hex') !== release.md5) throw fail('the file did not arrive whole');
     return bytes;
   }
 
-  return { latest, deposits, earthMri, download };
+  return { latest, deposits, earthMri, file, download };
 }
 
 module.exports = { createScienceBase };

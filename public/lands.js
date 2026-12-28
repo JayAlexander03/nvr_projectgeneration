@@ -18,12 +18,16 @@ const NEAR_FROM = 8; // from here the ground itself, before that a figure per to
 
 const off = { visibility: 'none' };
 const from = (name) => ({ source: name, 'source-layer': name });
-// The ground lies under the lines of withdrawals and districts, the areas set apart over them.
-export const landGround = [
+// The ground lies under the lines of withdrawals and districts, the areas set apart over them; a geophysics picture between the managers and the open ground.
+export const landManagers = [
   { id: 'lands-managers', type: 'fill', ...from('surface'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-color': colour,
     'fill-opacity': ['match', ['get', 'agency_code'], ['BLM', 'USFS'], 0.22, ['PVT', 'UND'], 0.35, 0.45] } },
+];
+export const landGround = [
   { id: 'lands-townships', type: 'fill', ...from('township-open'), maxzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-color': colour } },
   { id: 'lands-open', type: 'fill', ...from('open-ground'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-color': colour, 'fill-opacity': ['match', ['get', 'part'], 'partly', 0.5, 0.85] } },
+  // Over a geophysics picture the open ground is striped, so that both can be read.
+  { id: 'lands-open-stripes', type: 'fill', ...from('open-ground'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-pattern': 'lands-open-stripes' } },
   { id: 'lands-partly', type: 'line', ...from('open-ground'), minzoom: 10, layout: off, paint: { 'line-color': '#1c2018', 'line-width': 1.4, 'line-dasharray': [1, 2] } },
 ];
 export const landAreas = [
@@ -32,15 +36,16 @@ export const landAreas = [
 ];
 const NAMES = 'lands-names';
 
-function hatch() {
+function hatch(isStripe, rgba) {
   const size = 24;
   const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) if ((x + y) % 12 < 3) data.set([176, 40, 26, 190], (y * size + x) * 4);
+  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) if (isStripe(x, y)) data.set(rgba, (y * size + x) * 4);
   return { width: size, height: size, data };
 }
 
 export function createLands(map) {
-  map.addImage('lands-closed', hatch(), { pixelRatio: 2 });
+  map.addImage('lands-closed', hatch((x, y) => (x + y) % 12 < 3, [176, 40, 26, 190]), { pixelRatio: 2 });
+  map.addImage('lands-open-stripes', hatch((x, y) => (x - y + 24) % 12 < 2, [28, 32, 24, 200]), { pixelRatio: 2 });
   try {
     map.addLayer({
       id: NAMES, type: 'symbol', ...from('area-names'),
@@ -50,17 +55,20 @@ export function createLands(map) {
   } catch { /* a click still names the area */ }
 
   // `only`: nothing but the ground likely open. `managers` and `areas`: the ticks of Surface manager and Designations.
-  function apply({ on, metal, only, managers, areas }) {
+  // `striped`: a geophysics picture lies under the open ground.
+  function apply({ on, metal, only, managers, areas, striped }) {
     const show = (id, yes) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on && yes ? 'visible' : 'none'); };
     const holds = ['in', ['get', 'holds'], ['literal', ['both', metal ? 'metal' : 'other']]];
     if (on) {
       const share = ['get', metal ? 'open' : 'open_nm'];
       map.setFilter('lands-townships', ['>=', share, 1]);
       map.setPaintProperty('lands-townships', 'fill-opacity', ['step', share, 0.15, 25, 0.35, 50, 0.6, 75, 0.85]);
-      map.setFilter('lands-open', holds);
+      for (const id of ['lands-open', 'lands-open-stripes']) map.setFilter(id, holds);
       map.setFilter('lands-partly', ['all', ['==', ['get', 'part'], 'partly'], holds]);
     }
-    for (const id of ['lands-townships', 'lands-open', 'lands-partly']) show(id, true);
+    for (const id of ['lands-townships', 'lands-partly']) show(id, true);
+    show('lands-open', !striped);
+    show('lands-open-stripes', striped);
     show('lands-managers', !only && managers);
     for (const id of ['lands-closed', 'lands-edges', NAMES]) show(id, !only && areas);
   }

@@ -84,6 +84,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/025_candidates.sql` | `land.township_cells` (which townships have their cells) and more on `land.quarter_quarter`, `app.candidate`, `app.candidate_cell` and `app.alert`; the settings `cell_min_overlap_acres` and `cell_closed_percent` |
 | `db/migrations/056_ranked_ground.sql`, `src/sync/targets.js`, `src/ranked.js`, `public/ranked.js` | Ranked ground: step `targets` (evidence, open ground around the claims, closeness, blocks), reading it for reports and candidates and the settings of what counts, and its colours on the map |
 | `db/migrations/058_staking_groups.sql`, `src/sync/staking-groups.js`, `src/staking.js`, `public/staking.js` | Recent staking: step `staking` (claims joined by holder for each period), reading it, and its colours, labels and cards on the map; the website of a company |
+| `scripts/load-geophysics.js`, `src/geophysics.js` | Geophysics overlays: copies the magnetic and gravity maps once and draws the picture tiles; what each overlay is called, its colours and credit |
 | `src/cells.js` | The 40-acre cells: copies a township from BLM once, cuts ground without BLM cells, and judges each cell free, partly closed, private, closed or claimed (`readFacts`) |
 | `src/candidates.js`, `public/candidates.html`, `public/candidates.js` | Saves, lists and reads candidates; the Candidates page |
 | `public/outline.js` | The outline mode of the Explorer |
@@ -981,6 +982,19 @@ Step 3 of the five. The view "Open ground and lands" of the Explorer; the owner 
 - **Worked out in the step `targets`** by `src/sync/lands.js`, from the same land and in the same transaction, and again after an edit on the Rules page.
 - **To know**: BLM's land map names the reservations only. Parks, refuges, forests and bases have their manager but no name; other open maps would have to be loaded for those.
 - An independent review found 10 faults, all real: names of areas lost behind township labels and in some tiles, closed areas missing on the opening map, gaps in the key. All are mended.
+
+### Geophysics overlays, 28 December 2026
+
+The first part of step 4 of the five; the owner has still to look at it. Rock units, faults and geochemistry of that step are not built. The owner wants pictures only for now: no value is read from them, and nothing is ranked by them.
+
+- **Three pictures**, one at a time, over any view (Layers, Geophysics), with a slider for their strength: magnetic; Bouguer gravity; isostatic gravity of Nevada only. It lies over the land managers and under everything else. While one is on, the claims per township are left out where it lies, since they would hide it; in "Open ground and lands" the open ground is striped instead of filled from zoom 8; while a candidate is outlined no picture is drawn, because the pale cells would take its colours.
+- **Made by `npm run geophysics`**, by hand, not by the sync: it copies two files of the USGS (151 MB, checked against their checksums) and 24 pictures of the Nevada Bureau of Mines and Geology, and draws tiles into `data/geophysics`. That folder is in neither git nor the backup: on a new PC, run it again. Afterwards the app asks no outside server for them.
+- **GDAL runs in Docker** (`ghcr.io/osgeo/gdal:alpine-small-3.13.1`, without a network), so nothing is installed in Windows.
+- **Magnetic**: the USGS grid (cells of about 0.9 km) is coloured in the classes of the Nevada pictures (about 150 m), which lie over it inside Nevada, cut at the state line. Their positions agree to within a pixel, but not their level: Nevada reads about 27 nT lower (median; 21 to 64 along the border), so colours step there. The values are left as published and the note on the map says so. The script stops if Nevada changes its colours.
+- **Gravity is not joined**: the USGS grid (cells of about 3 km) is Bouguer gravity, the Nevada pictures isostatic. They are different quantities.
+- **The services in `docs/Services.docx`** (radiometrics, gravity, magnetics) are all on `mrdata.usgs.gov`, which did not answer on 28 December 2026.
+- **An independent review** found 12 faults, now mended; among them open ground hidden under the picture and copies deleted before new ones had arrived.
+- **Next, if the owner wants them**: detailed USGS airborne surveys, lines often 200 m apart, magnetic and radiometric, as files on ScienceBase. For Nevada: northwestern Great Basin (`657e1d85d34e23d3533209f7`, 287 MB), eastern Great Basin (`68c990a3d4be0274ff4998e8`, pictures 92 and 890 MB), Iron Axis-Pioche (`6a10be01b66b01302a3572e4`, 22 and 97 MB). More than 20 such blocks lie in the 11 states. Radiometrics of all states exist only as a coarse map of 2005.
 
 ### Closed land the app still misses (not built)
 
