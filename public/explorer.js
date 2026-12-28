@@ -2012,4 +2012,8 @@ async function start() {
   });
 }
 
-start();
+// An app still running from before an update hands out the new pages but answers in the old way: say so, not a white map.
+start().catch((err) => {
+  console.error(err);
+  problem('The map could not start. If the app was updated, stop it, run npm start again and reload this page.');
+});
