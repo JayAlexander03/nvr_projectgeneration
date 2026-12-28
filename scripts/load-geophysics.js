@@ -1,5 +1,5 @@
-// Copies the magnetic and gravity maps once and makes the overlays of the Explorer from them. Usage: npm run geophysics
-// About 155 MB from the USGS and 24 pictures from the Nevada Bureau of Mines and Geology. What is already copied
+// Copies the magnetic, gravity and radiometric maps once and makes the overlays of the Explorer from them. Usage: npm run geophysics
+// About 185 MB from the USGS and 24 pictures from the Nevada Bureau of Mines and Geology. What is already copied
 // is not copied again; add `-- --again` to copy all of it anew; the old copies go only once the new ones are here. GDAL runs in Docker, without a network.
 'use strict';
 
@@ -12,6 +12,7 @@ const { createScienceBase } = require('../src/sciencebase');
 const { createDownloader } = require('../src/download');
 const { getSetting } = require('../src/sync/run');
 const { DIR, LIST, OVERLAYS } = require('../src/geophysics');
+const { readGeosoft, forGdal } = require('../src/geosoft');
 
 const GDAL = 'ghcr.io/osgeo/gdal:alpine-small-3.13.1';
 const USGS = {
@@ -23,9 +24,20 @@ const PICTURES = { magnetic: 'MagneticAnomoly', 'gravity-nv': 'IsostaticGravity'
 // Both services in web map metres: west, south, east, north.
 const NEVADA_BOX = [-13363000, 4153000, -12694000, 5162000];
 
+// The radiometric maps of USGS Open-File Report 2005-1413. The server gives no checksum; these are of the files as they were on 28 December 2026.
+const RADIOMETRIC = 'https://pubs.usgs.gov/of/2005/1413/gisdata/data/';
+const GRIDS = {
+  potassium: { file: 'NAMrad_K.grd', md5: '6591afde6bf362a14b15972cb82e2021' },
+  thorium: { file: 'NAMrad_Th.grd', md5: 'ff47c21b0090cd02506245c893d578b5' },
+  uranium: { file: 'NAMrad_U.grd', md5: '46c5a404f0b4f868d29c24b86725cb44' },
+};
+// The projection of the report (projection.htm): a sphere, not the ellipsoid it also names. On this sphere the lakes, almost without potassium, lie within 1 km
+// of their places; on the ellipsoid they are 16 km off.
+const DNAG = '+proj=tmerc +lat_0=0 +lon_0=-100 +k=0.926 +x_0=0 +y_0=0 +R=6371204 +units=m +no_defs';
+
 const HALF = 20037508.342789244;
 const cell = (zoom) => (2 * HALF) / (256 * 2 ** zoom); // metres per pixel of a map tile
-const MAX_ZOOM = { magnetic: 10, gravity: 8, 'gravity-nv': 10 };
+const MAX_ZOOM = { magnetic: 10, gravity: 8, 'gravity-nv': 10, potassium: 8, thorium: 8, uranium: 8 };
 const BLOCK = 2048 * cell(10); // 8 map tiles
 
 const exists = (file) => fs.access(file).then(() => true, () => false);
@@ -57,6 +69,18 @@ async function copyUsgs() {
     if (await exists(to)) continue;
     say('copying ' + file + ' from the USGS');
     await save(to, await usgs.download(await usgs.file(item, file + '.zip')));
+  }
+}
+
+async function copyRadiometric() {
+  const usgs = createDownloader('The USGS', { timeoutMs: 300000, retries: 3 });
+  for (const { file, md5 } of Object.values(GRIDS)) {
+    const to = path.join(DIR, SOURCE, file);
+    if (await exists(to)) continue;
+    say('copying ' + file + ' from the USGS');
+    const bytes = await usgs.read(RADIOMETRIC + file);
+    if (crypto.createHash('md5').update(bytes).digest('hex') !== md5) throw usgs.fail(file + ' is not the file it was: look at it before it is used');
+    await save(to, bytes);
   }
 }
 
@@ -115,13 +139,24 @@ function ramp({ colours, isSmooth }) {
 const TIFF = '-co TILED=YES -co COMPRESS=DEFLATE -co PREDICTOR=2 -co ZLEVEL=1 -co BIGTIFF=IF_SAFER';
 const toDegrees = (x, y) => [(x / HALF) * 180, (Math.atan(Math.sinh((y / HALF) * Math.PI)) * 180) / Math.PI];
 
-async function makeStates(name, states) {
-  const { file } = USGS[name];
+// From a grid of values to a coloured picture of the states.
+async function makeStates(name, states, grid, resampling = 'cubic') {
   const size = cell(MAX_ZOOM[name]);
   await fs.writeFile(path.join(DIR, 'work', name + '.txt'), ramp(OVERLAYS.find((o) => o.name === name)));
   await gdal(
-    `gdalwarp -q -overwrite -multi -wo NUM_THREADS=6 -t_srs EPSG:3857 -r cubic -tr ${size} ${size} -tap -te ${states.west} ${states.south} ${states.east} ${states.north} -cutline work/states.json -dstnodata -99999 ${TIFF.replace('PREDICTOR=2', 'PREDICTOR=3')} /vsizip/source/${file}.zip/${file}.tif work/${name}-values.tif`,
+    `gdalwarp -q -overwrite -multi -wo NUM_THREADS=6 -t_srs EPSG:3857 -r ${resampling} -tr ${size} ${size} -tap -te ${states.west} ${states.south} ${states.east} ${states.north} -cutline work/states.json -dstnodata -99999 ${TIFF.replace('PREDICTOR=2', 'PREDICTOR=3')} ${grid} work/${name}-values.tif`,
     `gdaldem color-relief -q -alpha ${TIFF} work/${name}-values.tif work/${name}.txt work/${name}.tif`);
+}
+
+const usgsGrid = (name) => '/vsizip/source/' + USGS[name].file + '.zip/' + USGS[name].file + '.tif';
+
+// Bilinear: a few single cells are very high, and cubic would draw a false low around each.
+async function makeRadiometric(name, states) {
+  const { raw, vrt } = forGdal(readGeosoft(await fs.readFile(path.join(DIR, 'source', GRIDS[name].file))), name + '.raw', DNAG);
+  await fs.writeFile(path.join(DIR, 'work', name + '.raw'), raw);
+  await fs.writeFile(path.join(DIR, 'work', name + '.vrt'), vrt);
+  await makeStates(name, states, 'work/' + name + '.vrt', 'bilinear');
+  return makeTiles(name, 'work/' + name + '.tif');
 }
 
 async function makeNevada(name) {
@@ -154,7 +189,7 @@ async function makeTiles(name, picture) {
   for (const folder of [SOURCE, 'work', 'tiles']) await fs.mkdir(path.join(DIR, folder), { recursive: true });
   await fs.writeFile(path.join(DIR, 'work', 'states.json'), states.shape);
   await fs.writeFile(path.join(DIR, 'work', 'nevada.json'), states.nevada);
-  await Promise.all([copyUsgs(), copyNevada()]);
+  await Promise.all([copyUsgs(), copyNevada(), copyRadiometric()]);
   if (again) {
     await fs.rm(path.join(DIR, 'source'), { recursive: true, force: true });
     await fs.rename(path.join(DIR, SOURCE), path.join(DIR, 'source'));
@@ -162,13 +197,15 @@ async function makeTiles(name, picture) {
 
   const made = {};
   say('drawing the magnetic map');
-  await makeStates('magnetic', states);
+  await makeStates('magnetic', states, usgsGrid('magnetic'));
   await gdal('gdalwarp -q -r near ' + await makeNevada('magnetic') + ' work/magnetic.tif'); // Nevada over the map of all states
   made.magnetic = await makeTiles('magnetic', 'work/magnetic.tif');
   say('drawing the gravity maps');
-  await makeStates('gravity', states);
+  await makeStates('gravity', states, usgsGrid('gravity'));
   made.gravity = await makeTiles('gravity', 'work/gravity.tif');
   made['gravity-nv'] = await makeTiles('gravity-nv', await makeNevada('gravity-nv'));
+  say('drawing the radiometric maps');
+  for (const name of Object.keys(GRIDS)) made[name] = await makeRadiometric(name, states);
 
   await save(path.join(DIR, LIST), JSON.stringify(made, null, 2));
   const kept = Object.values(made).map((m) => m.folder);

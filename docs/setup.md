@@ -59,7 +59,7 @@ BLM's own counts; the result is on the Data health page, under "Checks of the co
 
     npm run geophysics        # once, after the first sync; takes a few minutes
 
-Copies the magnetic and gravity maps (about 155 MB) and draws the pictures the Explorer shows
+Copies the magnetic, gravity and radiometric maps (about 185 MB) and draws the pictures the Explorer shows
 under Layers, Geophysics. They are kept in `data/geophysics`, not in the backup. Docker Desktop must be running;
 the first run also fetches GDAL as a Docker image (about 150 MB). `npm run geophysics -- --again` copies everything anew.
 
