@@ -62,7 +62,7 @@ The two kinds of mining claim. A lode claim holds minerals in solid rock, a plac
 A deposit on the USGS list of critical mineral deposits. Shown as a diamond, and one of the three kinds of evidence.
 
 **Geochemistry**
-The samples of rock, soil, stream sediment and heavy mineral concentrates. A good one near a section can count as evidence. The 0 to 100 figure of a township, where its sediment and soil samples stand among all of the same kind and method, is only shown. On the map each sample is a dot, coloured by its place among all of the same kind and method.
+The samples of rock, soil, stream sediment and heavy mineral concentrates. A good one near a section can count as evidence. The 0 to 100 figure of a township, where its sediment and soil samples stand among all of the same kind and method, is only shown: the layer "Township figures". On the map each sample is a dot, coloured by its place among all of the same kind and method.
 
 **Analysis**
 A laboratory result of one sample from Earth MRI, New Mexico or Oregon. It counts as evidence like a sample of the USGS, and feeds no township figure.
@@ -81,6 +81,9 @@ How near open ground lies to claims BLM entered in the last 30, 90, 180 or 365 d
 
 **Availability**
 The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for fluorite, and other minerals the government may not call metals, it carries a warning. Rare earths are metals (owner, 26 December 2026).
+
+**Dark stripes**
+Likely open, on any view of the Explorer and with no other meaning; broken where partly claimed. Evidence on ground that is not open has white lines through it instead.
 
 **Open ground and lands**
 The view of the Explorer that shows the land rules at work: ground likely open in the solid colour of its manager, all other land pale, and closed areas hatched with their names.
@@ -131,7 +134,7 @@ A line of the same map: solid where seen, dashed where its place is less sure, d
 Ground in a quarter section that BLM only names for its claims. The acres of the claims are taken off and the rest counts as likely open, in blocks of its own with a dotted edge. The county records say where the claims lie. It can be saved in a candidate, with a warning.
 
 **Candidate**
-A set of quarter-quarter sections saved by the geologist for one commodity. It cannot be saved over an active claim or closed ground.
+A set of quarter-quarter sections saved by the geologist for one commodity. It cannot be saved over an active claim or closed ground. Its evidence is that of its best section; kinds near different sections are never added up.
 
 **Conflict**
 A cell of a saved candidate that has since been claimed or closed, or has one more claim in its quarter section. The candidate is marked and an alert raised; the outline changes only when the geologist changes it.
@@ -146,7 +149,7 @@ Candidate, Reviewing, then Project or Rejected. Changed manually. Comments can b
 New claims, Notices and Plans of Operations. On the map it is the Explorer view Recent staking: by the day BLM entered a claim, or by the year it was located.
 
 **Falling open**
-Ground that has lost its claim, or may soon: claims BLM closed lately, and active claims past their payment date. A view of the Explorer. Whether the ground is likely open is told apart from it, by the stripes and the report.
+Ground that has lost its claim, or may soon: claims BLM closed lately, and active claims past their payment date. A view of the Explorer. Whether the ground is likely open is told apart from it, by dark stripes on that ground and by the report.
 
 **Sync**
 The weekly copy of every source into the local database. The app starts it by itself when a source is more than 7 days old, and it keeps dated history.

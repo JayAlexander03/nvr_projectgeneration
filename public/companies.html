@@ -12,11 +12,11 @@
   <span class="brand">NV Resources</span>
   <nav aria-label="Pages">
     <a href="/explorer.html">Explorer</a>
+    <a href="/alerts.html">Alerts</a>
     <a href="/candidates.html">Candidates</a>
     <a href="/companies.html" aria-current="page">Companies</a>
     <a href="/commodities.html">Commodities</a>
-    <a href="/rules.html">Rules</a>
-    <a href="/alerts.html">Alerts</a>
+    <a href="/rules.html" class="apart">Rules</a>
     <a href="/data-health.html">Data health</a>
   </nav>
 </header>
@@ -86,8 +86,9 @@
     <div id="profile" hidden>
       <section id="company-section" aria-labelledby="company-title" hidden>
         <h2 id="company-title">Company</h2>
+        <dl id="company-facts" class="in-short"></dl>
         <p id="company-status" class="note"></p>
-        <form id="company-form" class="company-form"></form>
+        <details id="company-edit"><summary></summary><form id="company-form" class="company-form"></form></details>
       </section>
 
       <section id="tag-section" aria-labelledby="tag-title" hidden>
@@ -105,12 +106,13 @@
         <p class="note">Every spelling of this name is tagged together. A company that is not in the list is added on the <a href="/companies.html#add-title">Companies page</a> first.</p>
       </section>
 
-      <section aria-labelledby="claimants-title">
+      <section id="claimants-section" aria-labelledby="claimants-title">
         <h2 id="claimants-title">Claimant names</h2>
         <div class="scroll"><table id="claimants">
           <thead><tr><th scope="col">Name</th><th scope="col">As written in the listings</th><th scope="col">BLM customer numbers</th><th scope="col">Linked by</th><th class="n" scope="col">Active claims</th><th scope="col"><span class="unseen">Action</span></th></tr></thead>
           <tbody></tbody>
         </table></div>
+        <p class="said" role="status"></p>
         <p id="claimants-note" class="note">A claim held by two of these names counts for each name here, and once in the totals above.</p>
       </section>
 

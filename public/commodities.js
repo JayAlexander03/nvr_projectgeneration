@@ -152,9 +152,13 @@ function drawMarket() {
   $('market').hidden = !m;
   if (!m) return;
   const has = m.prices.length > 0;
-  const label = m.spans.find((s) => s.key === span).label;
+  // A week and two weeks are for daily prices: without one, their columns would stay empty.
+  const hasDaily = m.prices.some((p) => p.every === 'day');
+  const spans = m.spans.filter((s) => hasDaily || !['w1', 'w2'].includes(s.key));
+  if (!spans.some((s) => s.key === span)) span = 'm1';
+  const label = spans.find((s) => s.key === span).label;
   $('market-sort-box').hidden = !has;
-  $('market-sort').replaceChildren(...m.spans.map((s) => el('option', { value: s.key, selected: s.key === span }, s.label)));
+  $('market-sort').replaceChildren(...spans.map((s) => el('option', { value: s.key, selected: s.key === span }, s.label)));
   const by = (p) => (p.old ? -Infinity : p.changes[span]?.percent ?? -Infinity);
   const sorted = [...m.prices].sort((a, b) => by(b) - by(a));
   const names = (test) => list(sorted.filter((p) => !p.old && p.changes[span] && test(tenth(p.changes[span].percent))).map((p) => p.name.toLowerCase()));
@@ -168,8 +172,8 @@ function drawMarket() {
     el('th', { scope: 'row' }, p.name, p.label ? el('small', {}, p.label) : null),
     el('td', { className: 'n now' }, cents.format(p.value), el('small', {}, p.unit.replace(/^dollars per /, '$ per ')),
       el('small', { className: p.old ? 'bad' : null }, (p.old ? 'Old price: ' : '') + (p.every === 'month' ? 'average of ' + monthText(p.day) : dayText(p.day)))),
-    p.every === 'month' ? el('td', { colSpan: 2, className: 'note' }, 'Monthly price') : null,
-    ...m.spans.slice(p.every === 'month' ? 2 : 0).map((s) => {
+    hasDaily && p.every === 'month' ? el('td', { colSpan: 2, className: 'note' }, 'Monthly price') : null,
+    ...spans.slice(hasDaily && p.every === 'month' ? 2 : 0).map((s) => {
       const c = p.changes[s.key];
       return el('td', { className: 'n' + (s.key === span ? ' now' : '') }, c ? signed(c.percent) : 'not known', c ? el('small', {}, 'from ' + cents.format(c.value)) : null,
         c ? el('small', {}, p.every === 'month' ? monthText(c.day) : shortDay.format(new Date(c.day + 'T12:00:00'))) : null);
@@ -182,18 +186,18 @@ function drawMarket() {
     const change = last ? changeOf(s, [last.year - 1, last.year]) : '';
     return el('tr', {}, el('th', { scope: 'row' }, c.name),
       el('td', { className: 'n' }, last ? amount(last) : '', last ? el('small', {}, unitOf(s)) : null),
-      el('td', { colSpan: m.spans.length + 1, className: 'note' }, last ? 'Yearly price only (' + s.label + ', ' + last.year + (last.estimated ? ', estimated' : '') + ')' + (change ? ': ' + change + (change === 'no change' ? ' from ' : ' on ') + (last.year - 1) : '') + '.' : 'No price is known here.'),
+      el('td', { colSpan: spans.length + 1, className: 'note' }, last ? 'Yearly price only (' + s.label + ', ' + last.year + (last.estimated ? ', estimated' : '') + ')' + (change ? ': ' + change + (change === 'no change' ? ' from ' : ' on ') + (last.year - 1) : '') + '.' : 'No price is known here.'),
       el('td', {}, groundOf(c.code)));
   });
   const others = sorted.filter((p) => !isFollowed(p.code)).map(rowOf);
   $('market-table').replaceChildren(el('table', {},
     el('thead', {}, el('tr', {}, el('th', {}, 'Mineral'), el('th', { className: 'n' }, 'Newest price'),
-      ...m.spans.map((s) => el('th', { className: 'n', ariaSort: has && s.key === span ? 'descending' : null }, 'Against ' + s.label + ' before')), el('th', {}, '6 months'), el('th', {}, 'Ranked ground'))),
+      ...spans.map((s) => el('th', { className: 'n', ariaSort: has && s.key === span ? 'descending' : null }, 'Against ' + s.label + ' before')), el('th', {}, '6 months'), el('th', {}, 'Ranked ground'))),
     el('tbody', {}, ...sorted.filter((p) => isFollowed(p.code)).map(rowOf), ...yearly,
-      ...(others.length > 0 ? [el('tr', {}, el('th', { colSpan: m.spans.length + 4 }, 'Not followed. The ground of one that is staked shows once you add it below')), ...others] : []))));
+      ...(others.length > 0 ? [el('tr', {}, el('th', { colSpan: spans.length + 4 }, 'Not followed. The ground of one that is staked shows once you add it below')), ...others] : []))));
 
   const days = (at) => (Date.now() - new Date(at)) / 86400000;
-  const [hasDaily, hasMonthly] = ['day', 'month'].map((every) => m.prices.some((p) => p.every === every));
+  const hasMonthly = m.prices.some((p) => p.every === 'month');
   const warnings = [['daily', m.daily, hasDaily, 3], ['monthly', m.monthly, true, 10]].map(([name, r, shown, most]) => (r.problem ? 'The last attempt to read the ' + name + ' prices failed. ' + r.problem
     : r.partial ? 'Not every ' + name + ' price is new. ' + r.partial
     : name === 'daily' && shown && !r.ready ? 'No new daily prices are read: the token of the Central Bank of Chile is missing from the file .env. See docs/setup.md, "Daily metal prices".'
@@ -203,8 +207,7 @@ function drawMarket() {
     warnings.length > 0 ? el('span', { className: 'bad' }, warnings.join(' ') + ' ') : null,
     hasMonthly ? el('span', {}, 'Monthly averages: ', el('a', { href: 'https://www.worldbank.org/en/research/commodity-markets', rel: 'noreferrer', target: '_blank' }, 'World Bank Commodity Price Data (The Pink Sheet)'), ', ',
       el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', rel: 'noreferrer', target: '_blank' }, 'CC BY 4.0'), readOn(m.monthly) + '; metals sold by the pound are converted from metric tons. A month is out in the first days of the next. ') : null,
-    hasDaily ? 'Daily prices: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named' + readOn(m.daily) + '. It can date a price to its next working day. '
-      : m.daily.ready ? null : 'Daily prices of copper, gold, silver and lithium need a free account at the Central Bank of Chile: see docs/setup.md, "Daily metal prices". ',
+    hasDaily ? 'Daily prices: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named' + readOn(m.daily) + '. It can date a price to its next working day. ' : null,
     'The changes are worked out here. Ranked ground counts the sections with evidence and likely open ground; the link shows them on the map. A price ranks nothing.'].filter(Boolean));
 }
 
@@ -213,6 +216,7 @@ function drawPrices() {
   $('prices-all-box').hidden = !release;
   $('prices-table').hidden = !release;
   if (!release) {
+    $('prices').querySelector('details').open = true; // the message must not stay folded away
     $('prices-note').textContent = prices ? 'No prices are loaded yet: run a sync from Data health.' : 'The prices could not be read.';
     return;
   }
@@ -339,7 +343,7 @@ function card(c, place) {
 
   return el('section', { id: 'c-' + c.code, ariaLabel: c.name },
     el('div', { className: 'card-head' },
-      el('h2', {}, (place + 1) + '. ' + c.name, c.isCritical ? critical() : null),
+      el('h3', {}, (place + 1) + '. ' + c.name, c.isCritical ? critical() : null),
       el('button', { type: 'button', className: 'quiet', disabled: place === 0, ariaLabel: 'Move ' + c.name + ' up', onclick: () => move(-1) }, 'Up'),
       el('button', { type: 'button', className: 'quiet', disabled: place === data.commodities.length - 1, ariaLabel: 'Move ' + c.name + ' down', onclick: () => move(1) }, 'Down'),
       el('button', { type: 'button', className: 'quiet', disabled: data.commodities.length === 1, ariaLabel: 'Remove ' + c.name, onclick: () => change(c.code, 'Removing ' + c.name + '.', async () => {
@@ -360,7 +364,7 @@ function draw() {
   $('how-prospect').textContent = 'Ranked ground on the Explorer goes by evidence within ' + d.evidenceKm + ' km: a mineral record, geochemistry and a known deposit each count once, yes or no. What counts is set on the Rules page. ' +
     'The other ranking, closeness to recent claims, is the same for every commodity, since claims name none.';
   $('how-available').textContent = 'The mineral records are USGS MRDS, which stopped being updated in 2011, and the newer USGS and state lists; Arizona and California have no list of their own. ' +
-    'Records that are shown but do not count, such as the black sands of Idaho\'s own list, fluorine in phosphate rock and samples of ordinary ground, are left out of the numbers below.';
+    'Records that are shown but do not count, such as the black sands of Idaho\'s own list, fluorine in phosphate rock and samples of ordinary ground, are left out of the numbers of records above.';
   $('mrds-names').replaceChildren(...d.names.map((n) => el('option', { value: n.name })));
   drawMarket();
   drawPrices();

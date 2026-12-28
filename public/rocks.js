@@ -1,9 +1,11 @@
 // The Geology view of the Explorer: rock units in the colours of the USGS, with their contacts and symbols, and the faults,
 // which can be drawn over any view. The tiles come from src/sync/rocks.js.
 
+import { COLOR } from '/colours.js';
+
 const OPACITY = 0.7;
-const INK = '#1c2018';
-const YOUNG = '#d4380d';
+const INK = COLOR.ink;
+const YOUNG = COLOR['young-fault'];
 const LINES_FROM = 7;
 const LABELS_FROM = 10;
 const off = { visibility: 'none' };

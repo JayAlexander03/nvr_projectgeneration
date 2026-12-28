@@ -1,6 +1,8 @@
 // Falling open on the Explorer map: the ground of claims BLM closed lately, coloured by whether active claims lie on it now,
 // or the active claims whose payment is overdue. Zoomed out, a colour per township from /api/explorer/falling.
 
+import { OPEN_STRIPES, holdsFor, partlyPaint } from '/lands.js';
+
 const GROUND = { free: ['#1b7a35', 'No active claim on it now'], partly: ['#f0b429', 'Active claims on part of it'], claimed: ['#a9a9a9', 'Claimed again'] };
 const OVERDUE = [['#e08214', 'Due in the last 12 months'], ['#7f2704', 'Due longer ago']];
 export const LISTS = ['closed', 'overdue'];
@@ -8,6 +10,8 @@ export const WHENS = ['recent', 'alt', 'all'];
 export const FAR = 'claim-townships';
 const CLOSED_FROM = 9; // from here the ground itself
 const OVERDUE_FROM = 10; // from here the claims themselves
+export const FALLING_STRIPES_FROM = 10;
+const OPEN = { source: 'falling-open', 'source-layer': 'falling-open', minzoom: FALLING_STRIPES_FROM };
 const OPACITY = 0.7;
 const off = { visibility: 'none' };
 const dayOf = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000);
@@ -17,6 +21,9 @@ export const fallingFills = [
   { id: 'falling-far', type: 'fill', source: FAR, 'source-layer': FAR, layout: off, paint: { 'fill-antialias': false } },
   { id: 'falling-near', type: 'fill', source: 'falling-ground', 'source-layer': 'falling-ground', minzoom: CLOSED_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': OPACITY,
     'fill-color': ['match', ['get', 'ground'], 'free', GROUND.free[0], 'partly', GROUND.partly[0], GROUND.claimed[0]] } },
+  // What of this ground is likely open.
+  { id: 'falling-open', type: 'fill', ...OPEN, layout: off, paint: { 'fill-antialias': false, 'fill-pattern': OPEN_STRIPES } },
+  { id: 'falling-open-partly', type: 'line', ...OPEN, layout: off, paint: partlyPaint },
   ...['claims', 'placed-claims'].map((name) => ({ id: 'falling-' + name, type: 'fill', source: name, 'source-layer': name, minzoom: OVERDUE_FROM, layout: off, paint: { 'fill-opacity': OPACITY } })),
 ];
 
@@ -36,18 +43,23 @@ export function createFalling({ map, ask, today, days, onCounts, onProblem }) {
     return kept.get(question);
   };
 
-  async function apply({ on, list, when, free, type, tier }) {
+  // `stripes`: also show what of the closed ground is likely open, to a metal or not.
+  async function apply({ on, list, when, free, type, tier, stripes, metal }) {
     const isClosed = list === 'closed';
     onlyFree = isClosed && free;
     const see = (id, yes) => map.setLayoutProperty(id, 'visibility', on && yes ? 'visible' : 'none');
     see('falling-near', isClosed);
+    for (const id of ['falling-open', 'falling-open-partly']) see(id, isClosed && stripes);
     for (const id of ['falling-claims', 'falling-placed-claims']) see(id, !isClosed);
     if (!on) { wanted = null; see('falling-far', false); return; }
     map.setLayerZoomRange('falling-far', 0, isClosed ? CLOSED_FROM : OVERDUE_FROM);
     const now = dayOf(today);
     if (isClosed) {
       const closed = ['coalesce', ['get', type || 'day'], -99999];
-      map.setFilter('falling-near', ['all', ['>=', closed, when === 'all' ? -99998 : now - days[when]], ...(free ? [['==', ['get', 'ground'], 'free']] : [])]);
+      const wantedGround = ['all', ['>=', closed, when === 'all' ? -99998 : now - days[when]], ...(free ? [['==', ['get', 'ground'], 'free']] : [])];
+      map.setFilter('falling-near', wantedGround);
+      map.setFilter('falling-open', [...wantedGround, holdsFor(metal)]);
+      map.setFilter('falling-open-partly', [...wantedGround, holdsFor(metal), ['==', ['get', 'part'], 'partly']]);
     } else {
       for (const id of ['falling-claims', 'falling-placed-claims']) {
         map.setFilter(id, ['all', ['has', 'due'], ...(type ? [['in', ['get', 'claim_type'], ['literal', type === 'site' ? ['mill site', 'tunnel site'] : [type]]]] : []), ...(tier ? [['==', ['get', 'tier'], tier]] : [])]);

@@ -218,7 +218,7 @@ test('a candidate is saved, listed, read, changed and deleted', async () => {
   const [c] = (await send('/api/candidates')).data.candidates;
   assert.deepEqual([c.id, c.name, c.status, c.commodity, c.cells, c.claimed, c.closed, c.hasPrivate, c.inStudyArea], [id, 'Pequop North', 'Candidate', 'au', 4, 0, 0, true, false]);
   assert.ok(Math.abs(c.acres - 160) < 2);
-  assert.deepEqual([c.evidence.rank, c.close, c.room, c.newClaims, c.partClaimed], [3, { metres: 900, rank: 3 }, 5, 0, false], 'the best of its sections; 120 open acres');
+  assert.deepEqual([c.evidence.rank, c.close, c.room, c.newClaims, c.partClaimed], [2, { metres: 900, rank: 3 }, 5, 0, false], 'the best of its sections, never their kinds added up; 120 open acres');
   assert.ok(Math.abs(c.availability - 75) < 0.3, 'private land is not open land: ' + c.availability);
   assert.deepEqual(c.places, [{ plss: T, township: 'T26N R48E', state: 'NV', sections: ['01', '02'] }]);
 
@@ -267,6 +267,48 @@ test('ground closed except to metals is open to rare earths as to gold, and to f
   await db.query("UPDATE land.withdrawal SET effect = 'open'");
   await syncCandidates(db);
   assert.ok((await send('/api/candidates')).data.candidates.every((c) => !c.hasMetalsOnly));
+});
+
+test('a withdrawal without an outline that names the ground is told while outlining, on the candidate and in its files', async () => {
+  await db.query(`INSERT INTO land.withdrawal (agency, case_number, case_name, product_code, disposition, mineral_segregation, first_seen, last_seen, land_description) VALUES
+    ('BLM', 'U1', 'Hidden Reservoir', '231201', 'Authorized', NULL, now(), now(), 'NV 21 0260N 0480E 011 1 ALL|NV 21 0260N 0480E 001 1 ALL'),
+    ('BLM', 'U2', 'Metals spared', '231104', 'Authorized', 'CLSD-EXCP METALIFRUS MNG', now(), now(), 'NV 21 0260N 0480E 001 1 ALL'),
+    ('BLM', 'U3', 'Elsewhere', '231201', 'Authorized', NULL, now(), now(), 'NV 21 0260N 0480E 010 1 ALL|NV 21 0250N 0480E 001 1 ALL'),
+    ('BLM', 'U4', 'Doubtful', '234400', 'Authorized', 'NONE', now(), now(), 'NV 21 0260N 0480E 001 1 ALL')`);
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  const { cells } = (await open()).data.townships[0];
+  assert.deepEqual(cells.find((c) => c.id === cellId('SWNE')).unmapped.map((w) => [w.name, w.effect, w.plat_effect]), [['Hidden Reservoir', 'closes', null], ['Metals spared', 'closes_nonmetallic', null], ['Doubtful', 'open', 'closes']]);
+  const east = cells.find((c) => c.section === S2 && c.label === 'NWNW');
+  assert.deepEqual(east.unmapped, []);
+  const read = async (made) => {
+    assert.equal(made.status, 201);
+    const c = (await send('/api/candidates/' + made.data.id)).data;
+    const card = (await send('/api/candidates')).data.candidates.find((x) => x.id === c.id);
+    const files = [];
+    for (const format of ['geojson', 'kml', 'zip']) files.push(Buffer.from(await (await fetch(base + '/api/candidates/' + c.id + '/export.' + format)).arrayBuffer()));
+    const dbf = Object.entries(unzip(files.pop())).find(([name]) => name.endsWith('_outline.dbf'))[1];
+    return [c.unmapped.map((w) => [w.case_number, w.sections]), c.platChecks.map((w) => w.case_number), card.unmapped, [...files, dbf].map((b) => /A withdrawal without an outline may close it\..*before staking\./s.test(b.toString()))];
+  };
+  assert.deepEqual(await read(await save(['SWNE', east.id])), [[['U1', ['01']]], ['U4'], 1, [true, true, true]]);
+  assert.deepEqual(await read(await save(['SWNE'], { commodity: 'f' })), [[['U1', ['01']], ['U2', ['01']]], ['U4'], 2, [true, true, true]]);
+  assert.deepEqual(await read(await save([east.id])), [[], [], 0, [false, false, false]]);
+});
+
+test('a section without a number on record is warned of withdrawals that name sections not on record', async () => {
+  await db.query('UPDATE land.section SET label = NULL WHERE section_id = $1', [S2]);
+  await db.query(`INSERT INTO land.withdrawal (agency, case_number, case_name, product_code, disposition, mineral_segregation, first_seen, last_seen, land_description) VALUES
+    ('BLM', 'U5', 'Not on record', '231201', 'Authorized', NULL, now(), now(), 'NV 21 0260N 0480E 009 1 ALL'), ('BLM', 'U6', 'Section one', '231201', 'Authorized', NULL, now(), now(), 'NV 21 0260N 0480E 001 1 ALL')`);
+  await db.query('SELECT land.apply_withdrawal_rules()');
+  const { cells } = (await open()).data.townships[0];
+  const names = (section) => cells.find((c) => c.section === section).unmapped.map((w) => w.name);
+  assert.deepEqual([names(S1), names(S2), names(S3)], [['Section one'], ['Not on record'], []]);
+});
+
+test('an outline can begin on one section, by its id', async () => {
+  const { status, data } = await open({ section: S2 });
+  assert.deepEqual([status, data.picked, data.townships.map((t) => t.plss)], [200, [], [T]]);
+  assert.ok(data.townships[0].cells.some((c) => c.section === S2));
+  assert.equal((await open({ section: 'NV990260N0480E0SN010' })).status, 404);
 });
 
 test('ground that a withdrawal may close stays open, with the warning on the page and in every file', async () => {
@@ -340,6 +382,7 @@ test('after a sync, new claims and closures mark the candidate and alert once', 
   const run = await syncCandidates(db);
   assert.match(run.message, /2 candidates checked, 4 cells\. 2 overlap .* 1 alert raised/);
   const { alerts } = (await send('/api/alerts?kind=candidate_conflict')).data;
+  assert.equal(alerts[0].candidateCommodity, 'au', 'the link to the map shows its commodity');
   assert.equal(alerts.length, 1, 'none for the rejected one');
   assert.deepEqual([alerts[0].candidateId, alerts[0].n, alerts[0].state, alerts[0].detail.name, alerts[0].detail.claimed, alerts[0].detail.closed], [id, 1, 'NV', 'Pequop North', 1, 0]);
   assert.deepEqual(alerts[0].detail.claims, [{ serial: 'NV9', name: 'BAR NV9', holder: 'BIG GOLD', inferred: false }]);

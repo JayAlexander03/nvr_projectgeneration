@@ -9,6 +9,7 @@ const { readStakingSetup } = require('./staking');
 const { readPastSetup, pastOf } = require('./past');
 const { readFallingSetup, fallingAt } = require('./falling-open');
 const { mappedStates } = require('./sync/cell-minerals');
+const { UNMAPPED, unmappedOn } = require('./unmapped');
 const { near, GRID } = require('./sync/scores');
 const { labelOf } = require('./rules-page');
 const { TESTED, FAILED, UNTESTED } = require('./sync/geochem');
@@ -294,7 +295,7 @@ async function shapelessWithdrawals(db, plssId) {
                FROM regexp_split_to_table(w.land_description, '[|]') AS p WHERE starts_with(trim(p), k.named)) AS sections
        FROM land.withdrawal w,
             (SELECT concat_ws(' ', substr($1, 1, 2), substr($1, 3, 2), substr($1, 5, 5), substr($1, 10, 5)) || ' ' AS named) k
-      WHERE w.is_current AND w.geom IS NULL AND (w.effect IS DISTINCT FROM 'open' OR w.plat_note IS NOT NULL) AND strpos(w.land_description, k.named) > 0
+      WHERE ${UNMAPPED} AND strpos(w.land_description, k.named) > 0
       ORDER BY w.acres DESC NULLS LAST, w.case_number`,
     [plssId]
   );
@@ -378,7 +379,10 @@ async function readPlace(db, lon, lat, sample = null) {
   const township = section?.plss_id ?? (
     await db.query(`SELECT plss_id FROM land.township WHERE ST_Intersects(geom, ${point}) ORDER BY plss_id LIMIT 1`, [lon, lat])
   ).rows[0]?.plss_id;
-  const shapeless = township ? await shapelessWithdrawals(db, township) : [];
+  // `here`: it names this very section, or ground without a number that may be this section.
+  const inTownship = township ? await shapelessWithdrawals(db, township) : [];
+  const named = new Set((inTownship.length > 0 && section ? await unmappedOn(db, [section.section_id]) : []).map((w) => w.case_number));
+  const shapeless = inTownship.map((w) => ({ ...w, here: named.has(w.case_number) }));
   const claims = await db.query(
     `SELECT * FROM (
        SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created,

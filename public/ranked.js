@@ -1,6 +1,9 @@
 // Ranked ground on the Explorer map: which open ground is drawn, and in which colour. The ranks and the room of each
 // block come with the tiles (src/sync/targets.js); the least room is applied here, so it can be changed at once.
 
+import { COLOR, rgbOf } from '/colours.js';
+import { partlyPaint } from '/lands.js';
+
 // One hue for each commodity ticked, from samples that only support (pale) to three kinds of evidence (dark).
 export const HUES = [
   ['#fbe3c3', '#fdbe73', '#ee7d12', '#8f3a00'],
@@ -8,39 +11,39 @@ export const HUES = [
   ['#e6ddf1', '#bda6dc', '#8256b8', '#43157a'],
   ['#dcecd0', '#a9d18a', '#569a2e', '#1f5409'],
 ];
-const NEAR = ['#fcd0c0', '#f79272', '#de4a2f', '#8a0f0f']; // from 5 km to touching
+const NEAR = ['#f0d3e6', '#d996c4', '#a8488f', '#55104a']; // from 5 km to touching
 export const KIND_WORDS = { rock: 'rock samples', soil: 'soil samples', sediment: 'stream sediment', concentrate: 'heavy mineral concentrates', producer: 'producers', past: 'past producers', prospect: 'prospects', occurrence: 'occurrences', plant: 'plants', unknown: 'records without a status' };
-export const hatched = (color, turn = 45) => 'repeating-linear-gradient(' + turn + 'deg, ' + color + ' 0 1.5px, #fff 1.5px 5px)';
 
+export const NOT_OPEN = 0.5; // strength of the colour below the white lines
 const TOWNSHIPS = { source: 'township-target', 'source-layer': 'township-target', maxzoom: 10 };
 const PIECES = { source: 'section-target', 'source-layer': 'section-target', minzoom: 10 };
 const off = { visibility: 'none' };
 export const targetLayers = [
-  // Evidence wherever it is, hatched, under the open ground.
-  { id: 'township-all', type: 'fill', ...TOWNSHIPS, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': 0.4 } },
+  // Evidence wherever it is, with white lines through it, under the open ground.
+  { id: 'township-all', type: 'fill', ...TOWNSHIPS, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': NOT_OPEN } },
   { id: 'township-all-hatch', type: 'fill', ...TOWNSHIPS, layout: off, paint: { 'fill-antialias': false, 'fill-pattern': 'shut' } },
-  { id: 'section-all', type: 'fill', source: 'section-evidence', 'source-layer': 'section-evidence', minzoom: 10, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': 0.4 } },
+  { id: 'section-all', type: 'fill', source: 'section-evidence', 'source-layer': 'section-evidence', minzoom: 10, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': NOT_OPEN } },
   { id: 'section-all-hatch', type: 'fill', source: 'section-evidence', 'source-layer': 'section-evidence', minzoom: 10, layout: off, paint: { 'fill-antialias': false, 'fill-pattern': 'shut' } },
   { id: 'township-target', type: 'fill', ...TOWNSHIPS, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': 0.8 } },
   { id: 'township-second', type: 'fill', ...TOWNSHIPS, layout: off, paint: { 'fill-antialias': false } },
   { id: 'section-target', type: 'fill', ...PIECES, layout: off, paint: { 'fill-antialias': false } },
   { id: 'section-second', type: 'fill', ...PIECES, layout: off, paint: { 'fill-antialias': false } },
-  { id: 'section-partly', type: 'line', ...PIECES, minzoom: 11, layout: off, paint: { 'line-color': '#1c2018', 'line-width': 1.4, 'line-dasharray': [1, 2] } },
-  ...['claims', 'placed-claims'].map((name) => ({ id: 'recent-' + name, type: 'fill', source: name, 'source-layer': name, minzoom: 10, layout: off, paint: { 'fill-color': '#0b4f9e', 'fill-opacity': 0.35 } })),
+  { id: 'section-partly', type: 'line', ...PIECES, layout: off, paint: partlyPaint },
+  ...['claims', 'placed-claims'].map((name) => ({ id: 'recent-' + name, type: 'fill', source: name, 'source-layer': name, minzoom: 10, layout: off, paint: { 'fill-color': COLOR.claim, 'fill-opacity': 0.35 } })),
 ];
 const FILLS = [['township-target', 'township'], ['section-target', 'section']];
 
 function stripesOf(color, { gap = 5, back = false } = {}) {
   const size = 20;
   const data = new Uint8Array(size * size * 4);
-  const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  const rgb = rgbOf(color);
   for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) if ((back ? x - y + size : x + y) % size < gap) data.set([...rgb, 235], (y * size + x) * 4);
   return { width: size, height: size, data };
 }
 
 export function createRanked(map) {
   HUES.forEach((hue, i) => map.addImage('second-' + i, stripesOf(hue[3]), { pixelRatio: 2 }));
-  map.addImage('shut', stripesOf('#5f6368', { gap: 3, back: true }), { pixelRatio: 2 });
+  map.addImage('shut', stripesOf('#ffffff', { gap: 6, back: true }), { pixelRatio: 2 });
   const get = (key) => ['coalesce', ['get', key], 0];
   const NONE = 'rgba(0,0,0,0)';
 
@@ -60,7 +63,9 @@ export function createRanked(map) {
     return ['case', ['all', ['>=', get('c' + days), 1], ['>=', room, least], ['in', ['get', 'holds'], ['literal', ['both', metal ? 'metal' : 'other']]]], ['get', 'c' + days], -1];
   }
 
-  function apply({ on, commodities, rank, days, least, carried, shut }) {
+  // `faint`: under the cells of an outline.
+  function apply({ on, commodities, rank, days, least, carried, shut, faint = false }) {
+    const strength = faint ? 0.6 : 1;
     const close = rank === 'close';
     const show = (id, yes) => map.setLayoutProperty(id, 'visibility', yes ? 'visible' : 'none');
     const any = on && (close || commodities.length > 0);
@@ -75,10 +80,10 @@ export function createRanked(map) {
       show(id, true);
       if (level === 'section') {
         drawn = isShown;
-        // Over the hatching of closed ground, open ground is solid.
+        // Over the evidence on closed ground, open ground is solid.
         const full = !close && shut ? 1 : close ? ['case', ['==', get('s' + days), 1], 0.9, 0.65] : 0.8;
-        map.setPaintProperty(id, 'fill-opacity', ['case', ['==', ['get', 'part'], 'partly'], 0.45, full]);
-      }
+        map.setPaintProperty(id, 'fill-opacity', ['*', strength, ['case', ['==', ['get', 'part'], 'partly'], !close && shut ? 0.85 : 0.45, full]]);
+      } else map.setPaintProperty(id, 'fill-opacity', 0.8 * strength);
       if (close || ranks.length < 2) continue;
       // One number per commodity, by rank and then by order: the second is the one with a single better.
       const order = ranks.map((r, i) => ['+', ['*', r, 10], ranks.length - i]);

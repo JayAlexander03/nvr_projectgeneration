@@ -34,6 +34,21 @@ const CLAIM = `coalesce(o.tier, 'none') AS tier, ${ENTERED}, o.company_id AS com
   CASE WHEN c.geo_state = ANY (${STATES}) THEN extract(year FROM o.location_date)::int END AS located,
   CASE WHEN c.geo_state = ANY (${STATES}) AND o.next_payment_due < ${TODAY} THEN o.next_payment_due - DATE '1970-01-01' END AS due`;
 const OWNER = 'LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claimant a ON a.id = o.claimant_id';
+// The ground of closed claims, each shape once: whether active claims lie on it now, and when the last claim of any kind, lode, placer or site closed.
+const FALLEN = `SELECT k.geom, ${GROUND} AS ground, ${[['day', 'true'], ['lode', "k.claim_type = 'lode'"], ['placer', "k.claim_type = 'placer'"], ['site', "k.claim_type IN ('mill site', 'tunnel site')"]]
+  .map(([name, is]) => `max(k.closed_about) FILTER (WHERE ${is}) - DATE '1970-01-01' AS ${name}`).join(', ')}
+  FROM claims.closed_claim k, tile WHERE k.geom && tile.box AND ${CLOSED} GROUP BY k.geom, 2`;
+const PAST = "SELECT c.geom, c.named - DATE '1970-01-01' AS named, c.hidden - DATE '1970-01-01' AS hidden FROM app.past_cell c, tile WHERE c.geom && tile.box";
+// What of that ground `x` is likely open, with its columns. `holds` as in section-target.
+const openOf = (shape, ground, columns) => {
+  const cut = (open) => shape(`CASE WHEN ST_CoveredBy(x.geom, ${open}) THEN x.geom ELSE ST_CollectionExtract(ST_Intersection(x.geom, ${open}), 3) END`);
+  return `WITH x AS MATERIALIZED (${ground})
+    SELECT ${cut('o.geom')} AS geom, o.part, CASE WHEN o.geom_nm IS NULL AND o.acres_nm > 0 THEN 'both' ELSE 'metal' END AS holds, ${columns}
+      FROM x JOIN app.section_open o ON ST_Intersects(o.geom, x.geom), tile
+    UNION ALL
+    SELECT ${cut('o.geom_nm')}, o.part, 'other', ${columns}
+      FROM x JOIN app.section_open o ON o.geom && x.geom AND ST_Intersects(o.geom_nm, x.geom), tile WHERE o.geom_nm IS NOT NULL`;
+};
 const LAYERS = {
   states: {
     minzoom: 0, detailFrom: 10,
@@ -57,13 +72,13 @@ const LAYERS = {
                         AND (EXISTS (SELECT 1 FROM claims.township_claims n WHERE n.plss_id = t.plss_id)
                           OR EXISTS (SELECT 1 FROM claims.township_closed k WHERE k.plss_id = t.plss_id))`,
   },
-  // The ground of closed claims, each shape once: whether active claims lie on it now, and when the last claim of any kind, lode, placer or site closed.
   'falling-ground': {
     minzoom: 9, detailFrom: 9,
-    sql: (shape) => `SELECT ${shape('x.geom')} AS geom, x.ground, x.day, x.lode, x.placer, x.site FROM (
-                         SELECT k.geom, ${GROUND} AS ground, ${[['day', 'true'], ['lode', "k.claim_type = 'lode'"], ['placer', "k.claim_type = 'placer'"], ['site', "k.claim_type IN ('mill site', 'tunnel site')"]]
-                           .map(([name, is]) => `max(k.closed_about) FILTER (WHERE ${is}) - DATE '1970-01-01' AS ${name}`).join(', ')}
-                           FROM claims.closed_claim k, tile WHERE k.geom && tile.box AND ${CLOSED} GROUP BY k.geom, 2) x, tile`,
+    sql: (shape) => `SELECT ${shape('x.geom')} AS geom, x.ground, x.day, x.lode, x.placer, x.site FROM (${FALLEN}) x, tile`,
+  },
+  'falling-open': {
+    minzoom: 10, detailFrom: 10,
+    sql: (shape) => openOf(shape, FALLEN, 'x.ground, x.day, x.lode, x.placer, x.site'),
   },
   claims: {
     minzoom: 10, detailFrom: 10,
@@ -191,7 +206,11 @@ const LAYERS = {
   // BLM names and of one it does not, in days since 1970; n0 to n3 and h0 to h3 count the claims for each period of src/sync/past-claims.js.
   'past-ground': {
     minzoom: 9, detailFrom: 9,
-    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.named - DATE '1970-01-01' AS named, c.hidden - DATE '1970-01-01' AS hidden FROM app.past_cell c, tile WHERE c.geom && tile.box`,
+    sql: (shape) => `SELECT ${shape('x.geom')} AS geom, x.named, x.hidden FROM (${PAST}) x, tile`,
+  },
+  'past-open': {
+    minzoom: 10, detailFrom: 10,
+    sql: (shape) => openOf(shape, PAST, 'x.named, x.hidden'),
   },
   'past-townships': {
     minzoom: 3, maxzoom: 8, detailFrom: 10,

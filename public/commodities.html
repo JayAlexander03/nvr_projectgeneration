@@ -12,11 +12,11 @@
   <span class="brand">NV Resources</span>
   <nav aria-label="Pages">
     <a href="/explorer.html">Explorer</a>
+    <a href="/alerts.html">Alerts</a>
     <a href="/candidates.html">Candidates</a>
     <a href="/companies.html">Companies</a>
     <a href="/commodities.html" aria-current="page">Commodities</a>
-    <a href="/rules.html">Rules</a>
-    <a href="/alerts.html">Alerts</a>
+    <a href="/rules.html" class="apart">Rules</a>
     <a href="/data-health.html">Data health</a>
   </nav>
 </header>
@@ -38,19 +38,24 @@
       <div class="scroll" id="market-table"></div>
       <p id="market-note" class="note"></p>
     </section>
+    <section aria-labelledby="followed-title">
+      <h2 id="followed-title">Commodities followed, in order of priority</h2>
+      <div id="list"></div>
+    </section>
+    <section id="c-add" aria-labelledby="add-title"></section>
     <section id="prices" aria-labelledby="prices-title">
-      <h2 id="prices-title">Yearly prices</h2>
+      <details><summary><h2 id="prices-title">Yearly prices</h2></summary>
       <p id="prices-note" class="note">Reading the prices.</p>
       <label class="check" id="prices-all-box" hidden><input id="prices-all" type="checkbox"> Show the minerals not followed too</label>
       <div class="scroll" id="prices-table"></div>
+      </details>
     </section>
     <section aria-labelledby="how-title">
-      <h2 id="how-title">How ground is ranked</h2>
+      <details><summary><h2 id="how-title">How ground is ranked</h2></summary>
       <p id="how-prospect"></p>
       <p id="how-available"></p>
+      </details>
     </section>
-    <section id="c-add" aria-labelledby="add-title"></section>
-    <div id="list"></div>
     <datalist id="mrds-names"></datalist>
   </div>
 </main>

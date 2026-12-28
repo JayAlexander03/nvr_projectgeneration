@@ -132,7 +132,7 @@ test.after(async () => {
 test('the first run alerts on the last days only, one alert per company, township or case', async () => {
   const run = await syncAlerts(db);
   assert.equal(run.status, 'ok');
-  assert.match(run.message, /^5 alerts raised: 1 for tracked companies staking, 1 for bursts in a township, 1 for ground likely open, 1 for new Notices and Plans, 1 for cases no longer listed\. 1 newly closed claims have no shape, so their ground could not be judged\. First run: only the last 7 days/);
+  assert.match(run.message, /^5 alerts raised: 1 for tracked companies staking, 1 for bursts in a township, 1 for closed claims with no active claim there now, 1 for new Notices and Plans, 1 for cases no longer listed\. 1 newly closed claims have no shape, so their ground could not be judged\. First run: only the last 7 days/);
   const all = await raised();
   assert.deepEqual(all.map((a) => [a.kind, a.n, a.company_id, a.plss_id, a.case_number, a.geo_state]), [
     ['company_stakes', 3, big, null, null, null],
@@ -180,7 +180,7 @@ test('later runs raise nothing twice, and catch a holder named late, a burst ove
   await operation('NVNV4', 'plan', 200);
   await db.query("UPDATE claims.operation SET is_listed = true, unlisted_seen = NULL WHERE serial_number = 'NVNV3'");
   const next = await syncAlerts(db);
-  assert.match(next.message, /^4 alerts raised: 1 for tracked companies staking, 1 for bursts in a township, 1 for ground likely open, 1 for new Notices and Plans, 0 for cases no longer listed\.$/);
+  assert.match(next.message, /^4 alerts raised: 1 for tracked companies staking, 1 for bursts in a township, 1 for closed claims with no active claim there now, 1 for new Notices and Plans, 0 for cases no longer listed\.$/);
   const late = (await raised()).filter((a) => a.kind === 'company_stakes' && a.n === 2)[0].detail;
   assert.deepEqual([late.from, late.to, late.townships, late.unplaced, late.inferred, late.places.map((p) => [p.plss, p.n])],
     [daysAgo(15), daysAgo(3), 1, 1, 1, [[A, 1]]]);
@@ -197,9 +197,9 @@ test('later runs raise nothing twice, and catch a holder named late, a burst ove
   await syncClaimOwners(db);
   await claim('K1', 200, null, null);
   await db.query("UPDATE claims.operation SET is_listed = false, unlisted_seen = (now() AT TIME ZONE 'UTC')::date WHERE serial_number = 'NVNV3'");
-  assert.match((await syncAlerts(db)).message, /^2 alerts raised: 0 for tracked companies staking, 1 for bursts in a township, 0 for ground likely open, 0 for new Notices and Plans, 1 for cases no longer listed\.$/);
+  assert.match((await syncAlerts(db)).message, /^2 alerts raised: 0 for tracked companies staking, 1 for bursts in a township, 0 for closed claims with no active claim there now, 0 for new Notices and Plans, 1 for cases no longer listed\.$/);
   await db.query("UPDATE claims.claim SET is_open = false WHERE serial_number = 'K1'");
-  assert.match((await syncAlerts(db)).message, /^1 alerts raised: 0 for tracked companies staking, 0 for bursts in a township, 1 for ground likely open/);
+  assert.match((await syncAlerts(db)).message, /^1 alerts raised: 0 for tracked companies staking, 0 for bursts in a township, 1 for closed claims with no active claim there now/);
 
   const all = await raised();
   assert.deepEqual(all.map((a) => [a.kind, a.n, a.case_number ?? a.plss_id ?? a.company_id]), [
@@ -220,7 +220,7 @@ test('a run after a long pause looks back over the pause', async () => {
   await claim('P1', 160, null, sub);
   await claim('P2', 175, null, sub);
   for (const s of ['C1', 'C2', 'C3', 'C4']) await claim(s, 40, 'NV210280N0480E0', lone);
-  assert.match((await syncAlerts(db)).message, /^4 alerts raised: 1 for tracked companies staking, 1 for bursts in a township, 2 for ground likely open/);
+  assert.match((await syncAlerts(db)).message, /^4 alerts raised: 1 for tracked companies staking, 1 for bursts in a township, 2 for closed claims with no active claim there now/);
   assert.deepEqual(await rows("SELECT n, detail->>'from' AS first FROM app.alert WHERE kind = 'company_stakes' ORDER BY id DESC LIMIT 1"), [{ n: 2, first: daysAgo(160) }]); // with the claim of 125 days that the pause brings back in reach
   assert.deepEqual(await rows("SELECT n, (detail->>'days')::int AS days FROM app.alert WHERE kind = 'township_burst' ORDER BY id DESC LIMIT 1"), [{ n: 4, days: 64 }]);
   const [alert] = await rows("SELECT n, detail FROM app.alert WHERE kind = 'ground_open' AND plss_id = 'NV210280N0480E0'");

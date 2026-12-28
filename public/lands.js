@@ -1,34 +1,45 @@
 // Open ground and lands on the Explorer map: likely open ground in the solid colour of its manager, all other land
 // pale, and the areas set apart by name. The tiles come from src/sync/lands.js.
 
+import { COLOR, rgbOf } from '/colours.js';
+
 // Close to the colours of BLM's own land maps. Several codes can be one row of the key.
 export const MANAGERS = [
   ['BLM', '#dba800', ['BLM']], ['Forest Service', '#2f8a3c', ['USFS']], ['State', '#5b9bd5', ['ST']], ['Tribal', '#e08a5a', ['BIA']],
   ['National Park Service', '#9a7fc4', ['NPS']], ['Fish and Wildlife Service', '#2fa5a0', ['FWS']], ['Armed forces', '#b5647f', ['DOD', 'ARMY', 'USAF', 'USMC', 'NAVY']],
   ['Private', '#c4c4c4', ['PVT']], ['Undetermined', '#6a6a6a', ['UND']], ['Other government', '#8a6d4f', null],
 ];
-const RED = '#b0281a';
+const RED = COLOR.closed;
 const STUDY = '#a85000';
 const CHECK = '#7a5600';
-const OPENED = '#1e6b33';
+const OPENED = COLOR.opened;
 export const EDGES = { closed: RED, study: STUDY, check: CHECK, open: OPENED };
 const colour = ['match', ['get', 'agency_code'], ...MANAGERS.filter(([, , codes]) => codes).flatMap(([, hex, codes]) => [codes, hex]), MANAGERS.at(-1)[1]];
 const edge = ['match', ['get', 'status'], 'closed', RED, 'study', STUDY, 'check', CHECK, OPENED];
+// Pale: who manages the land. The same wherever managers are drawn.
+export const paleOf = (codes) => (['BLM', 'USFS'].includes(codes?.[0]) ? 0.22 : ['PVT', 'UND'].includes(codes?.[0]) ? 0.35 : 0.45);
+export const managerPaint = { 'fill-antialias': false, 'fill-color': colour,
+  'fill-opacity': ['match', ['get', 'agency_code'], ...MANAGERS.filter(([, , codes]) => codes).flatMap(([, , codes]) => [codes, paleOf(codes)]), paleOf(null)] };
+// The ground open to a commodity, by what a tile says it holds.
+export const holdsFor = (metal) => ['in', ['get', 'holds'], ['literal', ['both', metal ? 'metal' : 'other']]];
+// Dark stripes: likely open, in every view. Broken, and with a dotted edge, where partly claimed. Opaque, so that shapes lying on
+// each other look like one.
+export const OPEN_STRIPES = ['match', ['get', 'part'], 'partly', 'open-stripes-partly', 'open-stripes'];
+export const partlyPaint = { 'line-color': COLOR.ink, 'line-width': 1.4, 'line-dasharray': [1, 2] };
 const NEAR_FROM = 8; // from here the ground itself, before that a figure per township
 
 const off = { visibility: 'none' };
 const from = (name) => ({ source: name, 'source-layer': name });
 // The ground lies under the lines of withdrawals and districts, the areas set apart over them; a geophysics picture between the managers and the open ground.
 export const landManagers = [
-  { id: 'lands-managers', type: 'fill', ...from('surface'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-color': colour,
-    'fill-opacity': ['match', ['get', 'agency_code'], ['BLM', 'USFS'], 0.22, ['PVT', 'UND'], 0.35, 0.45] } },
+  { id: 'lands-managers', type: 'fill', ...from('surface'), minzoom: NEAR_FROM, layout: off, paint: managerPaint },
 ];
 export const landGround = [
   { id: 'lands-townships', type: 'fill', ...from('township-open'), maxzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-color': colour } },
   { id: 'lands-open', type: 'fill', ...from('open-ground'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-color': colour, 'fill-opacity': ['match', ['get', 'part'], 'partly', 0.5, 0.85] } },
   // Over a geophysics picture the open ground is striped, so that both can be read.
-  { id: 'lands-open-stripes', type: 'fill', ...from('open-ground'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-pattern': 'lands-open-stripes' } },
-  { id: 'lands-partly', type: 'line', ...from('open-ground'), minzoom: 10, layout: off, paint: { 'line-color': '#1c2018', 'line-width': 1.4, 'line-dasharray': [1, 2] } },
+  { id: 'lands-open-stripes', type: 'fill', ...from('open-ground'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-pattern': OPEN_STRIPES } },
+  { id: 'lands-partly', type: 'line', ...from('open-ground'), minzoom: 10, layout: off, paint: partlyPaint },
 ];
 export const landAreas = [
   { id: 'lands-closed', type: 'fill', ...from('named-areas'), filter: ['==', ['get', 'status'], 'closed'], layout: off, paint: { 'fill-antialias': false, 'fill-pattern': 'lands-closed' } },
@@ -44,8 +55,10 @@ function hatch(isStripe, rgba) {
 }
 
 export function createLands(map) {
-  map.addImage('lands-closed', hatch((x, y) => (x + y) % 12 < 3, [176, 40, 26, 190]), { pixelRatio: 2 });
-  map.addImage('lands-open-stripes', hatch((x, y) => (x - y + 24) % 12 < 2, [28, 32, 24, 200]), { pixelRatio: 2 });
+  map.addImage('lands-closed', hatch((x, y) => (x + y) % 12 < 3, [...rgbOf(RED), 190]), { pixelRatio: 2 });
+  const isStripe = (x, y) => (x - y + 24) % 12 < 2;
+  map.addImage('open-stripes', hatch(isStripe, [...rgbOf(COLOR.ink), 255]), { pixelRatio: 2 });
+  map.addImage('open-stripes-partly', hatch((x, y) => isStripe(x, y) && (x + y) % 24 < 15, [...rgbOf(COLOR.ink), 255]), { pixelRatio: 2 });
   try {
     map.addLayer({
       id: NAMES, type: 'symbol', ...from('area-names'),
@@ -55,11 +68,11 @@ export function createLands(map) {
   } catch { /* a click still names the area */ }
 
   // `only`: nothing but the ground likely open. `managers` and `areas`: the ticks of Surface manager and Designations.
-  // `striped`: a geophysics picture lies under the open ground. `stripesAlone`: another view, which wants only these stripes
+  // `striped`: a geophysics picture lies under the open ground. `stripesAlone`: the Geology view, which wants only these stripes
   // and the dotted edge of what is partly claimed.
   function apply({ on, metal, only, managers, areas, striped, stripesAlone }) {
     const show = (id, yes) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on && yes ? 'visible' : 'none'); };
-    const holds = ['in', ['get', 'holds'], ['literal', ['both', metal ? 'metal' : 'other']]];
+    const holds = holdsFor(metal);
     if (on || stripesAlone) {
       for (const id of ['lands-open', 'lands-open-stripes']) map.setFilter(id, holds);
       map.setFilter('lands-partly', ['all', ['==', ['get', 'part'], 'partly'], holds]);

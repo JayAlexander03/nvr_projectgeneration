@@ -272,7 +272,17 @@ function showCompany(p) {
   $('company-status').textContent = (c.reviewStatus === 'provisional'
     ? 'Proposed by the research file and not yet checked by you. Saving confirms it: a later reload of the file then leaves it as you set it.'
     : 'Checked by you. A reload of the research file leaves it as it is.') +
-    (c.identityNote ? ' The research file says: ' + c.identityNote + '.' : '') + (c.kind ? ' Kind: ' + c.kind.replaceAll('_', ' ') + '.' : '');
+    (c.identityNote ? ' The research file says: ' + c.identityNote.replaceAll('_', ' ') + '.' : '') + (c.kind ? ' Kind: ' + c.kind.replaceAll('_', ' ') + '.' : '');
+
+  const facts = [
+    ['Listed', c.ticker ? c.ticker + (c.exchange ? ', ' + c.exchange : '') : c.isPrivate ? 'No, private' : null],
+    ['Worth', c.marketCapUsd ? money(c.marketCapUsd) + (c.marketCapAsof ? ', read ' + date(c.marketCapAsof) : '') : null],
+    ['Website', c.website ? el('a', { href: c.website, target: '_blank', rel: 'noopener noreferrer' }, c.website.replace(/^https?:\/\//, '').replace(/\/$/, '')) : null],
+    ['Notes', c.notes || null],
+  ].filter(([, value]) => value);
+  $('company-facts').replaceChildren(...facts.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)]));
+  $('company-facts').hidden = facts.length === 0;
+  $('company-edit').firstElementChild.textContent = c.reviewStatus === 'provisional' ? 'Check and confirm, or change' : 'Change the details, or delete';
 
   const form = $('company-form');
   const remove = el('button', { type: 'button', className: 'quiet' }, 'Delete company');
@@ -297,7 +307,7 @@ function showCompany(p) {
 
   drawClaimants(p, (name) => {
     if (!confirm('Unlink ' + name + ' from ' + c.name + '? It is then recorded as having no parent company; tag it to another from its own page.')) return;
-    withButtons(form, async () => {
+    withButtons($('claimants-section'), async () => {
       await ask('/api/claimants/company', 'PUT', { name, companyId: null });
       leaveSaying(name + ' was unlinked.');
     });
@@ -358,7 +368,7 @@ async function showName(p) {
       else await showName(p);
       $('profile').hidden = false;
       // The Explorer links here to have a website filled in.
-      if (location.hash === '#website') $('company-form-website')?.focus();
+      if (location.hash === '#website') { $('company-edit').open = true; $('company-form-website')?.focus(); }
     } else {
       await showRanking();
     }

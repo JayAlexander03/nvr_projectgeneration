@@ -236,7 +236,7 @@ function syncAlerts(db) {
     const merged = {
       read: r.looked.claims + r.looked.closed, new: total,
       message: total + ' alerts raised: ' + r.raised.company_stakes + ' for tracked companies staking, ' + r.raised.township_burst +
-        ' for bursts in a township, ' + r.raised.ground_open + ' for ground likely open, ' + r.raised.operation_new +
+        ' for bursts in a township, ' + r.raised.ground_open + ' for closed claims with no active claim there now, ' + r.raised.operation_new +
         ' for new Notices and Plans, ' + r.raised.operation_gone + ' for cases no longer listed.' +
         (r.looked.shapeless > 0 ? ' ' + r.looked.shapeless + ' newly closed claims have no shape, so their ground could not be judged.' : '') +
         (r.first ? ' First run: only the last ' + r.days + ' days raise alerts; older things are taken as known.' : ''),

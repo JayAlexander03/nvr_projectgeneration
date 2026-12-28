@@ -12,6 +12,7 @@ const { GRID, LAND_INPUTS, missingInputs } = require('./sync/scores');
 const { mappedStates } = require('./sync/cell-minerals');
 const { isExact, FULL_FROM } = require('./sync/targets');
 const { RANK } = require('./ranked');
+const { unmappedOn } = require('./unmapped');
 const { townshipName } = require('./tiles');
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
@@ -171,7 +172,7 @@ function createCells(pool, arcgis) {
   }
 
   // The cells of the townships asked for, each judged, for the outline mode of the Explorer.
-  // `ask` is one of { lon, lat }, { closed: serial number } or { candidate: id }.
+  // `ask` is one of { lon, lat }, { section: id }, { closed: serial number } or { candidate: id }.
   async function open(ask) {
     await requireLand(pool);
     const { townships, picked, name, footprint } = await whichTownships(pool, ask ?? {});
@@ -200,7 +201,7 @@ function createCells(pool, arcgis) {
 const TOWNSHIP = `t.plss_id AS plss, ${townshipName('t.label')} AS label, t.state,
   ST_XMin(t.geom) AS west, ST_YMin(t.geom) AS south, ST_XMax(t.geom) AS east, ST_YMax(t.geom) AS north`;
 
-async function whichTownships(db, { lon, lat, closed, candidate }) {
+async function whichTownships(db, { lon, lat, section, closed, candidate }) {
   if (typeof closed === 'string') {
     const k = (await db.query('SELECT claim_name, geom IS NOT NULL AS has_shape FROM claims.closed_claim WHERE serial_number = $1', [closed])).rows[0];
     if (!k) throw refuse(404, 'No closed claim with that serial number is stored.');
@@ -213,6 +214,11 @@ async function whichTownships(db, { lon, lat, closed, candidate }) {
     );
     if (rows.length === 0) throw refuse(404, 'The ground of this claim lies outside the townships the app has.');
     return { townships: rows, footprint: closed, name: k.claim_name };
+  }
+  if (typeof section === 'string') {
+    const { rows } = await db.query(`SELECT ${TOWNSHIP} FROM land.township t JOIN land.section s USING (plss_id) WHERE s.section_id = $1`, [section]);
+    if (rows.length === 0) throw refuse(404, 'That section is not on record any more. Click it on the map again.');
+    return { townships: rows, picked: [] };
   }
   if (candidate !== undefined) {
     const { rows } = await db.query(
@@ -331,6 +337,7 @@ async function readTownshipCells(db, plss) {
     )
   ).rows;
   const facts = await readFacts(db, cells.map((c) => c.qq_id));
+  const unmapped = await unmappedOn(db, [...new Set(cells.map((c) => c.section_id))]);
   const sections = (
     await db.query(
       `SELECT s.section_id AS id, s.label, (SELECT jsonb_object_agg(e.commodity_code, ${RANK('e.facts')}) FROM app.section_evidence e WHERE e.section_id = s.section_id) AS evidence
@@ -347,6 +354,7 @@ async function readTownshipCells(db, plss) {
         id: c.qq_id, section: c.section_id, label: c.label, acres: c.acres, approximate: c.is_approximate, shape: c.shape,
         metal: f.metal, nonMetal: f.nonMetal, availMetal: f.avail_metal, availNonMetal: f.avail_nonmetal,
         claims: f.claims, used: f.used, private: f.private, split: f.split, unshown: f.unshown, study: f.study, designation: f.designation, withdrawn: f.withdrawn, nonmetal: f.nonmetal, metalsOnly: f.metals_only, open: f.open, plat: f.plat, platNonMetal: f.plat_nonmetal,
+        unmapped: unmapped.filter((w) => w.places.includes(c.section_id)).map((w) => ({ name: w.case_name || w.case_number, effect: w.effect, plat_effect: w.plat_effect })),
       };
     }),
   };

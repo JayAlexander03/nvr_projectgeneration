@@ -295,6 +295,23 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
   await pool.query('TRUNCATE land.mineral_estate, app.cell_minerals, app.township_geochem, geo.sample');
 });
 
+test('of closed claims, only the ground that is likely open is striped', async () => {
+  const at = (x, w) => box(-117.5 + x, 38.5, w); // apart from the claims of the other tests
+  await pool.query(`INSERT INTO claims.closed_claim (serial_number, geo_state, claim_type, closed_about, closed_basis, is_listed, first_seen, last_seen, open_share, geom)
+                    VALUES ('S1', 'NV', 'lode', now()::date - 5, 'blm_modified', true, now(), now(), 0, ST_Multi(${at(0, 0.004)})), ('S2', 'NV', 'lode', now()::date - 5, 'blm_modified', true, now(), now(), 0, ST_Multi(${at(0.1, 0.004)}))`);
+  await pool.query(`INSERT INTO app.past_cell VALUES ('S', 1, '2020-01-01', NULL, ${at(0, 0.004)}), ('T', 1, '2020-01-01', NULL, ${at(0.1, 0.004)})`);
+  // Open to metals from 0.002 on, to the rest from 0.003 on. No open ground at the second claim.
+  await pool.query(`INSERT INTO app.section_open VALUES ('S', 'partly', 'NV', 100, 50, 640, ${at(0.002, 0.01)}, ${at(0.003, 0.01)})`);
+  for (const name of ['falling-open', 'past-open']) {
+    const { rows } = await pool.query(`WITH tile AS (SELECT ST_MakeEnvelope(-117.6, 38.4, -117.3, 38.6, 4326) AS box)
+      SELECT holds, part, round(((ST_XMin(geom) + 117.5) * 1000)::numeric, 1)::float8 AS west, round(((ST_XMax(geom) + 117.5) * 1000)::numeric, 1)::float8 AS east FROM (${LAYERS[name].sql((geom) => geom, 12)}) x ORDER BY 1`);
+    assert.deepEqual(rows, [{ holds: 'metal', part: 'partly', west: 2, east: 4 }, { holds: 'other', part: 'partly', west: 3, east: 4 }], name);
+  }
+  await pool.query("DELETE FROM claims.closed_claim WHERE serial_number IN ('S1', 'S2')");
+  await pool.query("DELETE FROM app.past_cell WHERE section_id IN ('S', 'T')");
+  await noGround();
+});
+
 test('where no section is loaded, reports what lies at the point', async () => {
   await pool.query('DELETE FROM land.section');
   const place = await readPlace(pool, -116.997, 39.003);
@@ -328,6 +345,27 @@ test('finds claims by serial number or the start of a name, and says where they 
   const lost = await readClaim(pool, 'NV6');
   assert.deepEqual([lost.has_shape, lost.placed, lost.west], [false, false, null]);
   assert.equal((await fetch(base + '/api/explorer/claims/NV99')).status, 404);
+});
+
+test('finds a township or a section by its name, nearest first', async () => {
+  await pool.query(`INSERT INTO land.township VALUES ('CA210260N0480E0', 'CA', '26N 48E', ${box(-116.8, 39, 0.1)}), ('OR330030N0210E0', 'OR', 'T03N R21E', ${box(-120, 45, 0.1)}), ('NV210105N0130E0', 'NV', '10.5N 13E', ${box(-118, 38, 0.1)})`);
+  const ask = async (q, at = '&lon=-117&lat=39') => (await fetch(base + '/api/explorer/places?q=' + encodeURIComponent(q) + at)).json();
+  const names = async (...args) => (await ask(...args)).places.map((p) => [p.state, p.township, p.section]);
+  assert.deepEqual(await names('t26n r48e'), [['NV', 'T26N R48E', null], ['CA', 'T26N R48E', null]]);
+  assert.deepEqual(await names('26N 48E', '&lon=-116&lat=39'), [['CA', 'T26N R48E', null], ['NV', 'T26N R48E', null]], 'the nearest to the map first');
+  assert.deepEqual(await names('Section 2, T26N R48E, NV'), [['NV', 'T26N R48E', 'NV210260N0480E0SN020']]);
+  const [first, second] = (await ask('T26N R48E sec. 02')).places;
+  assert.deepEqual([first.sectionLabel, first.meridian, first.west, Number(first.east.toFixed(6)), first.lon > first.west && first.lon < first.east, second.section], ['02', 'Mount Diablo', -116.99, -116.98, true, null], 'one without that section is listed as the whole township');
+  assert.deepEqual(await names('T03N-R021E'), [['OR', 'T3N R21E', null]], 'the letters and zeros of Oregon');
+  assert.deepEqual(await names('T10 1/2N R13E'), [['NV', 'T10.5N R13E', null]]);
+  assert.deepEqual(await names('T26N R48E sec 2', '&lon=-116&lat=39'), [['CA', 'T26N R48E', null], ['NV', 'T26N R48E', 'NV210260N0480E0SN020']], 'the nearest first, also without that section');
+  assert.deepEqual(await names('Section 2 of Twp 26N Rge 48E, MDB&M, Nevada'), [['NV', 'T26N R48E', 'NV210260N0480E0SN020']]);
+  assert.deepEqual(await names('T26N R48E Mount Diablo Meridian'), [['NV', 'T26N R48E', null], ['CA', 'T26N R48E', null]]);
+  await pool.query(`INSERT INTO land.township VALUES ('OR330360S0070E1', 'OR', 'T36S R07E A', ${box(-121, 43, 0.1)})`);
+  assert.deepEqual(await names('T36S R7E'), [['OR', 'T36S R7E A', null]], 'a part of a township');
+  assert.deepEqual(await ask('T99N R99E', ''), { section: null, places: [] });
+  // Anything else may be a claim.
+  for (const text of ['', 'GOLD BAR 1', 'T33N', 'NMC 123', 'BAR 26N 48E LODE', "26N' 48E"]) assert.equal(await ask(text), null, text);
 });
 
 test('tells the page what the map can show', async () => {

@@ -13,11 +13,11 @@
   <span class="brand">NV Resources</span>
   <nav aria-label="Pages">
     <a href="/explorer.html" aria-current="page">Explorer</a>
+    <a href="/alerts.html">Alerts</a>
     <a href="/candidates.html">Candidates</a>
     <a href="/companies.html">Companies</a>
     <a href="/commodities.html">Commodities</a>
-    <a href="/rules.html">Rules</a>
-    <a href="/alerts.html">Alerts</a>
+    <a href="/rules.html" class="apart">Rules</a>
     <a href="/data-health.html">Data health</a>
   </nav>
 </header>
@@ -28,138 +28,27 @@
 
     <form id="find" role="search" autocomplete="off">
       <label for="find-text" class="unseen">Find a claim or a place</label>
-      <input id="find-text" type="search" placeholder="Claim, serial or lat, lon">
+      <input id="find-text" type="search" placeholder="Claim, T33N R53E or lat, lon">
       <ul id="find-results" hidden></ul>
       <p id="find-note" class="note" role="status"></p>
     </form>
-
-    <label for="commodity">Commodity</label>
-    <select id="commodity"></select>
 
     <label for="colour">View</label>
     <select id="colour">
       <option value="ranked">Ranked ground</option>
       <option value="staking">Recent staking</option>
       <option value="falling">Falling open</option>
-      <option value="lands">Open ground and lands</option>
-      <option value="rocks">Geology</option>
-      <option value="past">Closed claims by company</option>
-      <option value="split">Private land over federal minerals</option>
-      <option value="geochem">Geochemistry, by township</option>
-      <option value="">Nothing coloured</option>
+      <optgroup label="More views">
+        <option value="lands">Open ground and lands</option>
+        <option value="rocks">Geology</option>
+        <option value="past">Closed claims by company</option>
+        <option value="split">Private land over federal minerals</option>
+        <option value="">Active claims and land managers</option>
+      </optgroup>
     </select>
-    <div id="ranked-box" hidden>
-      <label for="rank">Ranked by</label>
-      <select id="rank">
-        <option value="evidence">Evidence</option>
-        <option value="close">Closeness to recent claims</option>
-      </select>
-      <div id="days-box">
-        <label for="rank-days">Claims entered in the last</label>
-        <select id="rank-days"><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">12 months</option></select>
-      </div>
-      <label for="least">Room for at least this many claims</label>
-      <input id="least" type="number" min="1" step="1">
-      <details class="group" id="also" data-panel="also">
-        <summary>Other commodities <span class="on-count" id="also-count"></span></summary>
-        <div id="also-list"></div>
-      </details>
-      <ul class="key scores" id="ranked-key"></ul>
-      <div id="extras">
-        <label class="layer"><input type="checkbox" id="carried"> Also ground with carried samples alone</label>
-        <label class="layer"><input type="checkbox" id="shut"> Also ground that is not open</label>
-      </div>
-      <p id="counts-note" class="note"><a href="/rules.html#evidence">What counts as evidence</a> is set on the Rules page.</p>
-      <p id="ranked-note" class="note"></p>
-    </div>
-    <div id="staking-box" hidden>
-      <label for="staking-by">Claims</label>
-      <select id="staking-by"><option value="entered">Entered by BLM lately</option><option value="located">Located in one year</option></select>
-      <div id="entered-box">
-        <label for="staking-days">Entered in the last <strong id="staking-period"></strong></label>
-        <input id="staking-days" type="range" min="0" max="3" step="1" list="staking-stops">
-        <datalist id="staking-stops"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
-      </div>
-      <div id="located-box" hidden>
-        <label for="staking-year">Located in <strong id="year-shown"></strong></label>
-        <div class="bars" id="year-bars" aria-hidden="true"></div>
-        <input id="staking-year" type="range" step="1">
-        <p id="located-note" class="note" role="status"></p>
-      </div>
-      <div class="some-here"></div>
-      <ul class="key scores" id="staking-key"></ul>
-      <h2 class="small">Busiest in view</h2>
-      <ol id="busiest"></ol>
-      <p id="busiest-note" class="note" role="status"></p>
-      <label class="layer"><input type="checkbox" id="operations"> Notices and Plans of Operations</label>
-      <ul class="key">
-        <li><span class="dot notice"></span>Notice</li>
-        <li><span class="dot plan"></span>Plan of Operations</li>
-      </ul>
-      <p id="operations-note" class="note" hidden></p>
-      <label class="layer"><input type="checkbox" id="earlier"> Also the other cases, fainter</label>
-    </div>
-    <div id="falling-box" hidden>
-      <label for="falling-list">Claims</label>
-      <select id="falling-list"><option value="closed">Closed lately</option><option value="overdue">Payment overdue, may lapse</option></select>
-      <div id="falling-when-box">
-        <label for="falling-when">Closed about</label>
-        <select id="falling-when"><option value="recent"></option><option value="alt"></option><option value="all"></option></select>
-        <div class="bars" id="month-bars" aria-hidden="true"></div>
-      </div>
-      <div class="some-here"></div>
-      <ul class="key scores" id="falling-key"></ul>
-      <label class="layer" id="falling-free-box"><input type="checkbox" id="falling-free"> Only ground with no active claim now</label>
-      <p id="falling-note" class="note" role="status"></p>
-      <label class="layer"><input type="checkbox" id="falling-open"> Stripes over ground likely open</label>
-      <p id="falling-open-key" class="note"></p>
-    </div>
-    <details class="group" id="some" data-panel="some" hidden>
-      <summary>Only some claims <span class="on-count" id="some-count"></span></summary>
-      <div id="some-who-box">
-        <label for="some-who">Company or claimant</label>
-        <input id="some-who" type="search" list="who-names" placeholder="Start typing a name" autocomplete="off">
-        <datalist id="who-names"></datalist>
-        <p id="some-note" class="note" role="status"></p>
-        <p id="shared-note" class="note" role="status"></p>
-      </div>
-      <label for="some-type">Claim type</label>
-      <select id="some-type"><option value="">Any</option><option value="lode">Lode</option><option value="placer">Placer</option><option value="site">Mill or tunnel site</option></select>
-      <div id="some-tier-box">
-        <label for="some-tier">Held by</label>
-        <select id="some-tier"><option value="">Anyone</option><option value="large">Large tracked company</option><option value="tracked">Tracked company</option><option value="untracked">Untracked</option><option value="private">Private Individuals</option><option value="none">No holder known yet</option></select>
-      </div>
-      <button id="some-clear" type="button" class="quiet">Show all again</button>
-    </details>
-    <div id="lands-box" hidden>
-      <label class="layer"><input type="checkbox" id="only-open"> Only ground likely open</label>
-      <ul class="key scores" id="lands-key"></ul>
-      <p id="lands-note" class="note"></p>
-    </div>
-    <div id="rocks-box" hidden>
-      <label class="layer"><input type="checkbox" id="rocks-open"> Stripes over ground likely open</label>
-      <p id="rocks-open-key" class="note"></p>
-      <h2 class="small">Rock units in view, youngest first</h2>
-      <ul class="key scores" id="rocks-key" tabindex="0" aria-label="Rock units in view"></ul>
-      <p id="rocks-note" class="note"></p>
-    </div>
-    <div id="past-box" hidden>
-      <label for="past-years">Closed <strong id="past-period"></strong></label>
-      <input id="past-years" type="range" min="0" max="3" step="1" list="past-stops">
-      <datalist id="past-stops"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
-      <ul class="key scores" id="past-key"></ul>
-      <label class="layer"><input type="checkbox" id="past-hidden"> Also claims whose holder BLM hides or does not name</label>
-      <p id="past-note" class="note"></p>
-      <label class="layer"><input type="checkbox" id="past-open"> Stripes over ground likely open</label>
-      <p id="past-open-key" class="note"></p>
-      <h2 class="small">Largest holders in view</h2>
-      <ol id="largest" class="busiest"></ol>
-      <p id="largest-note" class="note" role="status"></p>
-    </div>
-    <ul class="key scores" id="score-key" hidden></ul>
-    <p id="score-note" class="note" hidden></p>
-    <p id="zoom-note" class="note" role="status"></p>
 
+    <label for="commodity">Commodity <span class="on-count" id="any-mineral" hidden>claims: any mineral</span></label>
+    <select id="commodity"></select>
     <section id="outline" aria-label="Outline a candidate">
       <button id="outline-start" type="button" class="quiet">Outline a candidate</button>
       <p id="outline-saved" class="said" role="status" hidden></p>
@@ -189,6 +78,132 @@
         <ul class="key" id="outline-key"></ul>
       </div>
     </section>
+    <div id="ranked-box" hidden>
+      <label for="rank">Ranked by</label>
+      <select id="rank">
+        <option value="evidence">Evidence</option>
+        <option value="close">Closeness to recent claims</option>
+      </select>
+      <div id="days-box">
+        <label for="rank-days">Claims entered in the last</label>
+        <select id="rank-days"><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">12 months</option></select>
+      </div>
+      <ul class="key scores" id="ranked-key"></ul>
+      <p id="ranked-note" class="note"></p>
+      <details class="group" data-panel="more-ranked" id="more-ranked">
+        <summary>More settings <span class="changed"></span></summary>
+        <label for="least">Room for at least this many claims</label>
+        <input id="least" type="number" min="1" step="1">
+        <div id="extras">
+          <label class="layer"><input type="checkbox" id="carried"> Also ground with carried samples alone</label>
+          <label class="layer"><input type="checkbox" id="shut"> Also ground that is not open</label>
+          <details class="group" id="also" data-panel="also">
+            <summary>Other commodities <span class="on-count" id="also-count"></span></summary>
+            <div id="also-list"></div>
+          </details>
+          <p class="note"><a href="/rules.html#evidence">What counts as evidence</a> is set on the Rules page.</p>
+        </div>
+      </details>
+    </div>
+    <div id="staking-box" hidden>
+      <label for="staking-by">Claims</label>
+      <select id="staking-by"><option value="entered">Entered by BLM lately</option><option value="located">Located in one year</option></select>
+      <div id="entered-box">
+        <label for="staking-days">Entered in the last <strong id="staking-period"></strong></label>
+        <input id="staking-days" type="range" min="0" max="3" step="1" list="staking-stops">
+        <datalist id="staking-stops"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
+      </div>
+      <div id="located-box" hidden>
+        <label for="staking-year">Located in <strong id="year-shown"></strong></label>
+        <div class="bars" id="year-bars" aria-hidden="true"></div>
+        <input id="staking-year" type="range" step="1">
+        <p id="located-note" class="note" role="status"></p>
+      </div>
+      <ul class="key scores" id="staking-key"></ul>
+      <ul class="key scores" id="operations-key">
+        <li><span class="dot notice"></span>Notice</li>
+        <li><span class="dot plan"></span>Plan of Operations</li>
+      </ul>
+      <p id="operations-note" class="note" hidden></p>
+      <details class="group" data-panel="more-staking" id="more-staking">
+        <summary>More settings <span class="changed"></span></summary>
+        <div class="some-here"></div>
+        <label class="layer"><input type="checkbox" id="operations"> Notices and Plans of Operations</label>
+        <label class="layer"><input type="checkbox" id="earlier"> Also the older of them, fainter</label>
+      </details>
+      <h2 class="small">Busiest in view</h2>
+      <ol id="busiest"></ol>
+      <p id="busiest-note" class="note" role="status"></p>
+    </div>
+    <div id="falling-box" hidden>
+      <label for="falling-list">Claims</label>
+      <select id="falling-list"><option value="closed">Closed lately</option><option value="overdue">Payment overdue, may lapse</option></select>
+      <div id="falling-when-box">
+        <label for="falling-when">Closed about</label>
+        <select id="falling-when"><option value="recent"></option><option value="alt"></option><option value="all"></option></select>
+        <div class="bars" id="month-bars" aria-hidden="true"></div>
+      </div>
+      <ul class="key scores" id="falling-key"></ul>
+      <p id="falling-note" class="note" role="status"></p>
+      <div class="stripes-here"></div>
+      <details class="group" data-panel="more-falling" id="more-falling">
+        <summary>More settings <span class="changed"></span></summary>
+        <label class="layer" id="falling-free-box"><input type="checkbox" id="falling-free"> Only ground with no active claim now</label>
+        <div class="some-here"></div>
+      </details>
+    </div>
+    <div id="some" hidden>
+      <div id="some-who-box">
+        <label for="some-who">Company or claimant</label>
+        <input id="some-who" type="search" list="who-names" placeholder="Start typing a name" autocomplete="off">
+        <datalist id="who-names"></datalist>
+        <p id="some-note" class="note" role="status"></p>
+        <p id="shared-note" class="note" role="status"></p>
+      </div>
+      <label for="some-type">Claim type</label>
+      <select id="some-type"><option value="">Any</option><option value="lode">Lode</option><option value="placer">Placer</option><option value="site">Mill or tunnel site</option></select>
+      <div id="some-tier-box">
+        <label for="some-tier">Held by</label>
+        <select id="some-tier"><option value="">Anyone</option><option value="large">Large tracked company</option><option value="tracked">Tracked company</option><option value="untracked">Untracked</option><option value="private">Private Individuals</option><option value="none">No holder known yet</option></select>
+      </div>
+      <button id="some-clear" type="button" class="quiet">Show all claims again</button>
+    </div>
+    <div id="stripes" hidden>
+      <label class="layer"><input type="checkbox" id="open-stripes"> <span id="stripes-name">Stripes over ground likely open</span></label>
+      <p id="stripes-key" class="note"></p>
+    </div>
+    <div id="lands-box" hidden>
+      <label class="layer"><input type="checkbox" id="only-open"> Only ground likely open</label>
+      <ul class="key scores" id="lands-key"></ul>
+      <p id="lands-note" class="note"></p>
+    </div>
+    <div id="rocks-box" hidden>
+      <div class="stripes-here"></div>
+      <h2 class="small">Rock units in view, youngest first</h2>
+      <ul class="key scores" id="rocks-key" tabindex="0" aria-label="Rock units in view"></ul>
+      <p id="rocks-note" class="note"></p>
+    </div>
+    <div id="past-box" hidden>
+      <label for="past-years">Closed <strong id="past-period"></strong></label>
+      <input id="past-years" type="range" min="0" max="3" step="1" list="past-stops">
+      <datalist id="past-stops"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
+      <ul class="key scores" id="past-key"></ul>
+      <p id="past-note" class="note"></p>
+      <div class="stripes-here"></div>
+      <details class="group" data-panel="more-past" id="more-past">
+        <summary>More settings <span class="changed"></span></summary>
+        <label class="layer"><input type="checkbox" id="past-hidden"> Also claims whose holder BLM hides or does not name</label>
+      </details>
+      <h2 class="small">Largest holders in view</h2>
+      <ol id="largest" class="busiest"></ol>
+      <p id="largest-note" class="note" role="status"></p>
+    </div>
+    <ul class="key scores" id="score-key" hidden></ul>
+    <p id="score-note" class="note" hidden></p>
+    <ul class="key scores" id="check-key" hidden>
+      <li><span class="swatch plat-check"></span>May not be open: check the Master Title Plat</li>
+    </ul>
+    <p id="zoom-note" class="note" role="status"></p>
 
     <fieldset id="layers">
       <legend>Layers</legend>
@@ -219,13 +234,7 @@
       <details class="group" data-panel="land">
         <summary>Land <span class="on-count"></span></summary>
         <label class="layer"><input type="checkbox" data-group="surface" checked> Surface manager</label>
-        <ul class="key" data-for="surface">
-          <li><span class="swatch blm"></span>BLM: open land</li>
-          <li><span class="swatch usfs"></span>Forest Service: open land</li>
-          <li><span class="swatch private"></span>Private: possible, not recommended</li>
-          <li><span class="swatch excluded"></span>Any other manager: excluded</li>
-          <li><span class="swatch opened"></span>Other manager, opened on the Rules page</li>
-        </ul>
+        <ul class="key" data-for="surface"></ul>
         <label class="layer"><input type="checkbox" data-group="designations" checked> Designations</label>
         <ul class="key" data-for="designations">
           <li><span class="swatch closed"></span>Closed: wilderness, monument, wild river, ACEC and other areas set apart</li>
@@ -238,7 +247,7 @@
         </ul>
         <label class="layer"><input type="checkbox" data-group="plat-check" checked> Check before staking</label>
         <ul class="key" data-for="plat-check">
-          <li><span class="swatch plat-check"></span>May not be open, even where it counts as open: check the Master Title Plat</li>
+          <li><span class="swatch plat-check"></span>May not be open, even where it counts as open: check the Master Title Plat. From zoom 10</li>
         </ul>
         <label class="layer"><input type="checkbox" data-group="open-withdrawals"> Withdrawals that leave land open</label>
         <ul class="key" data-for="open-withdrawals">
@@ -292,6 +301,8 @@
           <ul class="key sample-classes"></ul>
           <p class="note sample-note"></p>
         </div>
+        <label class="layer"><input type="checkbox" data-group="township-figure"> Township figures</label>
+        <ul class="key" data-for="township-figure"></ul>
         <label class="layer"><input type="checkbox" data-group="assays"> More analyses</label>
         <ul class="key" data-for="assays">
           <li><span class="square low"></span><span id="assay-low"></span></li>
@@ -341,11 +352,13 @@
         <label class="layer"><input type="checkbox" data-group="grid" checked> Townships and sections</label>
         <label class="layer"><input type="checkbox" data-group="background" checked> Background map</label>
       </details>
+      <p id="layers-left" class="note"></p>
     </fieldset>
 
     <details class="group" data-panel="about">
       <summary>About this map</summary>
       <p id="about-colour" class="note"></p>
+      <p id="about-figure" class="note"></p>
       <p class="note">BLM maps most claims to the quarter section, not by their true outline. Mineral records come from USGS MRDS, which ended in 2011, and newer USGS and state lists. Black sand, phosphate and traces are shown but not counted. Land marked to check has an old order, an unclear law, or was acquired by the government.</p>
       <p id="data-note" class="note"></p>
     </details>
@@ -364,6 +377,7 @@
       </div>
       <button id="report-close" class="plain" type="button" aria-label="Close the report">Close</button>
     </div>
+    <button id="report-outline" type="button" hidden>Outline a candidate here</button>
     <div id="report-body"></div>
   </section>
 </main>

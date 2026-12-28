@@ -41,7 +41,7 @@ const send = (url, body) => ask(url, {
 const KINDS = {
   company_stakes: 'Tracked company stakes',
   township_burst: 'Staking burst',
-  ground_open: 'Ground likely open',
+  ground_open: 'Claims closed, none active there now',
   operation_new: 'New Notice or Plan',
   operation_gone: 'No longer listed',
   candidate_conflict: 'Candidate needs a look',
@@ -49,7 +49,7 @@ const KINDS = {
 const CASE = { notice: 'Notice', plan: 'Plan of Operations' };
 const at = (p, zoom = 9) => (p && p.lon !== null && p.lon !== undefined ? '#' + zoom + '/' + p.lat + '/' + p.lon : '');
 const place = (p) => p.label + ', ' + p.state;
-const explorer = (p, text) => el('a', { href: '/explorer.html' + at(p, 11.5) }, text);
+const explorer = (p, text, commodity) => el('a', { href: '/explorer.html' + (commodity ? '?commodity=' + commodity : '') + at(p, 11.5) }, text);
 // An alert stays until it is dismissed, so its links ask for the longer period of the view they lead to.
 const staking = (query, p, zoom) => '/explorer.html?colour=staking&days=365' + (query ? '&' + query : '') + at(p, zoom);
 const inferredNote = (inferred, n) => (!inferred ? ''
@@ -81,8 +81,8 @@ function describe(a) {
   if (a.kind === 'ground_open') {
     return {
       text: place(d) + ': ' + plural(a.n, 'claim') + ' closed by BLM ' + (d.from === d.to ? 'about ' + date(d.from) : 'between about ' + date(d.from) + ' and ' + date(d.to)) +
-        ', on ground likely open: no active claim is recorded on it' + (d.acres ? ' (' + count(d.acres) + ' acres on record)' : '') + '. ' +
-        plural(d.openClaims, 'active claim') + ' in the township. Land status is not checked.',
+        (d.acres ? ' (' + count(d.acres) + ' acres on record)' : '') + '. No active claim covers that ground now, or only an edge of it (under 10%). ' +
+        plural(d.openClaims, 'active claim') + ' in the township. Whether the land is open to claims was not checked: click it on the map.',
       links: [el('a', { href: '/explorer.html?colour=falling&when=alt&free=1' + at(d, 11.5) }, 'The ground on the map')],
     };
   }
@@ -92,7 +92,7 @@ function describe(a) {
     return {
       text: d.name + ' (' + d.commodity.toLowerCase() + ', ' + a.state + '): of its ' + plural(d.cells, 'cell') + ', ' + parts.join(' and ') + '.' +
         (who ? ' Newest claims there: ' + who + '.' : '') + ' The outline was not changed.',
-      links: [a.candidateId ? el('a', { href: '/candidates.html?id=' + a.candidateId }, 'The candidate') : null, explorer(d, 'Explorer')],
+      links: [a.candidateId ? el('a', { href: '/candidates.html?id=' + a.candidateId }, 'The candidate') : null, explorer(d, 'Explorer', a.candidateCommodity)],
     };
   }
   const what = CASE[d.kind] || 'Case';
@@ -113,16 +113,24 @@ let latest = null;
 let asked = 0;
 
 function said(message, bad = false) {
+  $('said-all').textContent = '';
   $('said').textContent = message;
   $('said').className = 'said' + (bad ? ' bad' : '');
+}
+// Beside the button below the list, while that button stays: the line above the list may be out of sight.
+function saidAll(message, bad = false) {
+  const stays = !$('dismiss-all').hidden;
+  said(stays ? '' : message, bad);
+  $('said-all').textContent = stays ? message : '';
+  $('said-all').className = 'said' + (bad ? ' bad' : '');
 }
 const changed = (open) => document.dispatchEvent(new CustomEvent('alerts-changed', { detail: { open } }));
 
 function draw() {
   const d = latest;
-  $('summary').textContent = d.open === 0 ? 'No alert is waiting.' : plural(d.open, 'alert') + ' not dismissed.';
-  $('about').textContent = (d.lastRun ? 'Alerts were last worked out on ' + localDay(d.lastRun.at) + ', after a sync. ' : 'No alerts have been worked out yet: they follow each sync. ') +
-    'One alert stands for a company, a township or a case, never for a single claim. A burst is ' + d.burst +
+  $('summary').textContent = (d.open === 0 ? 'No alert is waiting.' : plural(d.open, 'alert') + ' not dismissed.') +
+    (d.lastRun ? ' Last worked out on ' + localDay(d.lastRun.at) + ', after a sync.' : ' None have been worked out yet: they follow each sync.');
+  $('about').textContent = 'One alert stands for a company, a township or a case, never for a single claim. A burst is ' + d.burst +
     ' or more new claims in one township within ' + d.burstDays + ' days. New goes by the day BLM entered the claim. ' +
     'A new claim has no named holder for some weeks, so a company\'s alert can follow its staking by up to ' + d.companyDays + ' days.';
   const shownOpen = d.alerts.filter((a) => !a.dismissed);
@@ -193,14 +201,17 @@ async function toggle(a) {
 $('dismiss-all').addEventListener('click', async () => {
   const shown = latest ? latest.alerts.filter((a) => !a.dismissed) : [];
   if (shown.length === 0) return;
+  if (!confirm('Dismiss ' + (shown.length === 1 ? 'the alert' : 'the ' + count(shown.length) + ' alerts') + ' shown here? Each can be brought back: tick "Show dismissed alerts too".')) return;
+  let outcome;
   try {
     // Only what this page was showing: an alert raised since, or beyond the list, stays.
     const done = await send('/api/alerts/dismiss', { ids: shown.map((a) => a.id) });
-    said(plural(done.dismissed, 'alert') + ' dismissed.');
+    outcome = [plural(done.dismissed, 'alert') + ' dismissed.'];
   } catch (err) {
-    said(err.message, true);
+    outcome = [err.message, true];
   }
   await refresh();
+  saidAll(...outcome);
   // The button goes when nothing is left to dismiss: keep the keyboard on the page's first alert, or its summary.
   if ($('dismiss-all').hidden) {
     const next = $('list').querySelector('button[data-alert]');

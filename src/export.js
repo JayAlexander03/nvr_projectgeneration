@@ -4,7 +4,8 @@
 
 const zlib = require('node:zlib');
 const { readFacts, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
-const { ranked, mean, availOf, stateOf, inDoubt, platCheck, CLAIMS_ON, HOLDER, HOLDER_NAME } = require('./candidates');
+const { ranked, mean, availOf, stateOf, inDoubt, platCheck, unmappedFor, CLAIMS_ON, HOLDER, HOLDER_NAME } = require('./candidates');
+const { unmappedOn } = require('./unmapped');
 const { getSetting } = require('./sync/run');
 const { CANDIDATE, reading } = require('./ranked');
 
@@ -63,14 +64,17 @@ async function readForExport(db, id) {
   const minerals = (yes) => (c.cells.some(yes) ? 'yes' : c.cells.some((x) => x.facts.split === null) ? 'not mapped' : 'no');
   c.split = minerals((x) => x.facts.split >= 0.01);
   c.unshown = minerals((x) => x.facts.unshown >= UNSHOWN_FROM);
-  c.platCheck = c.cells.some((x) => platCheck(x.facts, c));
+  const unmapped = unmappedFor(await unmappedOn(db, [...new Set(c.cells.map((x) => x.section))]), c);
+  c.unmapped = unmapped.closing.map((w) => w.case_number);
+  c.platCheck = unmapped.doubtful.length > 0 || c.cells.some((x) => platCheck(x.facts, c));
   c.outlined = day(c.outlined_at);
   c.checked = day(new Date());
   return c;
 }
 
 // What every file says about itself.
-const warningOf = (c) => (c.partClaimed > 0 ? 'Partly claimed: active claims lie in its quarter sections, check the county records. ' : '') + (c.platCheck ? 'Part of this ground may not be open to claims, and a claim there could be void. ' : '') + NOTICE;
+// All of it has to fit a field of a Shapefile, 254 bytes: of the two warnings about closures, the stronger.
+const warningOf = (c) => (c.partClaimed > 0 ? 'Partly claimed: active claims lie in its quarter sections, check the county records. ' : '') + (c.unmapped.length > 0 ? 'A withdrawal without an outline may close it. ' : c.platCheck ? 'Part of this ground may not be open to claims, and a claim there could be void. ' : '') + NOTICE;
 const noticeOf = (c) => (c.holding_note ? c.holding_note + ' ' : '') + warningOf(c);
 
 const claimText = (k) => k.serial + ' ' + (k.name || '(no name)') + ', ' + (k.holder || 'holder not known');
@@ -88,7 +92,7 @@ const facts = (c) => ({
   evidence: c.evidence.rank ?? 0, recent_claims_km: c.close === null ? null : Math.round(c.close.metres / 100) / 10, room_for_claims: c.room, availability: round(c.availability), outlined: c.outlined, checked: c.checked,
   conflicts: c.conflicts, private_land: c.hasPrivate ? 'yes' : 'no', study_area: c.inStudyArea ? 'yes' : 'no',
   private_over_federal_minerals: c.split, federal_land_minerals_not_shown: c.unshown, closed_except_to_metals: c.metalsOnly ? 'yes' : 'no',
-  cells_partly_claimed: c.partClaimed, active_claims: c.claims.map(claimText).join('; '),
+  withdrawals_without_outline: c.unmapped.join('; '), cells_partly_claimed: c.partClaimed, active_claims: c.claims.map(claimText).join('; '),
 });
 
 // --------------------------------------------------------------- GeoJSON

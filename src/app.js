@@ -18,6 +18,7 @@ const { readEvidenceRules, saveEvidenceRules } = require('./ranked');
 const { readGroups, readGroup, readOperation, readLocated, readParty } = require('./staking');
 const { readLargest } = require('./past');
 const { createCandidates } = require('./candidates');
+const { findPlaces } = require('./find-place');
 const { exportCandidate } = require('./export');
 const { createRules } = require('./rules-page');
 const { readAlerts, setDismissed, dismissMany, openCount } = require('./alerts');
@@ -80,6 +81,12 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
       return res.status(400).json({ error: 'lon and lat are needed' });
     }
     res.set('cache-control', 'no-store').json(await readPlace(db, lon, lat, /^\d{1,9}$/.test(req.query.sample ?? '') ? Number(req.query.sample) : null));
+  });
+
+  // The townships, or their section, that a text such as 'T33N R53E sec 21' names; null where it names none. ?lon= and &lat=: the nearest first.
+  app.get('/api/explorer/places', async (req, res) => {
+    const at = (name, most) => (Math.abs(Number(req.query[name])) <= most ? Number(req.query[name]) : 0);
+    res.set('cache-control', 'no-store').json(await findPlaces(db, typeof req.query.q === 'string' ? req.query.q.slice(0, 80) : '', at('lon', 180), at('lat', 90)));
   });
 
   app.get('/api/explorer/claims', async (req, res) => {

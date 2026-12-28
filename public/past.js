@@ -1,12 +1,17 @@
 // Closed claims by company on the Explorer map: ground whose claims have closed, coloured by when the last one did,
 // with the largest holders in view outlined and named. The ground comes from src/sync/past-claims.js.
 
-// From dark, closed lately, to pale. A colour means the same age whatever period is picked.
-const AGES = [[5, '#5e3c99', 'Up to 5 years ago'], [10, '#b2abd2', '5 to 10 years ago'], [20, '#e66101', '10 to 20 years ago'], [0, '#fdb863', 'More than 20 years ago']];
-const INK = '#1c2018';
+import { COLOR } from '/colours.js';
+import { OPEN_STRIPES, holdsFor, partlyPaint } from '/lands.js';
+
+// From orange, closed lately, to purple, as new claims go from orange to blue. A colour means the same age whatever period is picked.
+const AGES = [[5, '#e65100', 'Up to 5 years ago'], [10, '#fdb863', '5 to 10 years ago'], [20, '#b2abd2', '10 to 20 years ago'], [0, '#5e3c99', 'More than 20 years ago']];
+const INK = COLOR.ink;
 const OPACITY = 0.7;
 const FAR_STEPS = [0.55, 10, 0.7, 50, 0.85]; // zoomed out: fewer than 10 claims in the township, fewer than 50, and more
 export const NEAR = 9; // from here the quarter sections themselves
+export const PAST_STRIPES_FROM = 10;
+const OPEN = { source: 'past-open', 'source-layer': 'past-open', minzoom: PAST_STRIPES_FROM };
 const off = { visibility: 'none' };
 export const yearsText = (years) => (years === 0 ? 'since 1976' : 'in the last ' + years + ' years');
 const dayOf = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000);
@@ -15,13 +20,17 @@ export const pastSources = { 'past-outlines': { type: 'geojson', data: { type: '
 export const pastFills = [
   { id: 'past-far', type: 'fill', source: 'past-townships', 'source-layer': 'past-townships', maxzoom: NEAR, layout: off, paint: { 'fill-antialias': false } },
   { id: 'past-near', type: 'fill', source: 'past-ground', 'source-layer': 'past-ground', minzoom: NEAR, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': OPACITY } },
+  // What of this ground is likely open.
+  { id: 'past-open', type: 'fill', ...OPEN, layout: off, paint: { 'fill-antialias': false, 'fill-pattern': OPEN_STRIPES } },
+  { id: 'past-open-partly', type: 'line', ...OPEN, layout: off, paint: partlyPaint },
 ];
 export const pastMarks = [
   { id: 'past-busy', type: 'line', source: 'past-outlines', layout: { ...off, 'line-join': 'round' }, paint: { 'line-color': INK, 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.5, 12, 6] } },
 ];
 
 export function createPast({ map, ask, asOf, years, onLargest, onProblem }) {
-  const ids = [...pastFills, ...pastMarks].map((l) => l.id);
+  const STRIPES = ['past-open', 'past-open-partly'];
+  const ids = [...pastFills, ...pastMarks].map((l) => l.id).filter((id) => !STRIPES.includes(id));
   let wanted = null; // the period on the map, or null
   let latest = 0;
   try {
@@ -56,7 +65,9 @@ export function createPast({ map, ask, asOf, years, onLargest, onProblem }) {
     }
   }
 
-  function apply({ on, period, hidden }) {
+  // `stripes`: also show what of it is likely open, to a metal or not.
+  function apply({ on, period, hidden, stripes, metal }) {
+    for (const id of STRIPES) map.setLayoutProperty(id, 'visibility', on && stripes ? 'visible' : 'none');
     for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     const was = wanted;
     wanted = on ? period : null;
@@ -66,6 +77,8 @@ export function createPast({ map, ask, asOf, years, onLargest, onProblem }) {
     const isIn = period === 0 ? ['>', last, -99999] : ['>', last, before(period)];
     const claims = ['+', ['get', 'n' + at], hidden ? ['get', 'h' + at] : 0];
     map.setFilter('past-near', isIn);
+    map.setFilter('past-open', ['all', isIn, holdsFor(metal)]);
+    map.setFilter('past-open-partly', ['all', isIn, holdsFor(metal), ['==', ['get', 'part'], 'partly']]);
     map.setFilter('past-far', ['all', isIn, ['>', claims, 0]]);
     for (const id of ['past-near', 'past-far']) map.setPaintProperty(id, 'fill-color', colourOf(last));
     map.setPaintProperty('past-far', 'fill-opacity', ['step', claims, ...FAR_STEPS]);

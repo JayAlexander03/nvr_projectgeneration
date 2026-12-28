@@ -1,11 +1,14 @@
 // Recent staking on the Explorer map: the claims BLM entered lately, coloured by age, with who staked them.
 // Groups come from src/sync/staking-groups.js: claims of one holder that touch, worked out for each period.
 
+import { COLOR } from '/colours.js';
+
 export const PERIODS = [30, 90, 180, 365];
-// From red, the newest, to blue. A colour means the same age whatever period is picked.
-const AGES = [[30, '#c4161c', 'Up to 30 days'], [90, '#f28e2b', '31 to 90 days'], [180, '#7fb4dc', '91 to 180 days'], [365, '#27479b', '181 days to 12 months']];
+// From orange, the newest, to blue: red is kept for closed ground. A colour means the same age whatever period is picked.
+const AGES = [[30, '#e65100', 'Up to 30 days'], [90, '#fdb863', '31 to 90 days'], [180, '#7fb4dc', '91 to 180 days'], [365, '#27479b', '181 days to 12 months']];
 const LOCATED = '#7b3294'; // claims located in one year: one colour, apart from the ages
-const INK = '#1c2018';
+const INK = COLOR.ink;
+const OPACITY = 0.6;
 const BUSIEST = 8;
 export const periodText = (days) => (days === 365 ? '12 months' : days + ' days');
 const dayOf = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000);
@@ -15,9 +18,9 @@ const off = { visibility: 'none' };
 // Fills lie under the outlines of the claims, the rest above them.
 export const stakingFills = [
   // Zoomed in it is not seen, only clicked: there each claim has its own colour.
-  { id: 'staking-fill', type: 'fill', ...GROUPS, minzoom: 6, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': ['step', ['zoom'], 0.6, 10, 0] } },
+  { id: 'staking-fill', type: 'fill', ...GROUPS, minzoom: 6, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': ['step', ['zoom'], OPACITY, 10, 0] } },
   ...['claims', 'placed-claims'].map((name) => ({ id: 'staking-' + name, type: 'fill', source: name, 'source-layer': name, minzoom: 10,
-    layout: { ...off, 'fill-sort-key': ['coalesce', ['get', 'entered'], 0] }, paint: { 'fill-opacity': 0.6 } })),
+    layout: { ...off, 'fill-sort-key': ['coalesce', ['get', 'entered'], 0] }, paint: { 'fill-opacity': OPACITY } })),
 ];
 export const stakingMarks = [
   { id: 'staking-edge', type: 'line', ...GROUPS, minzoom: 6, layout: off, paint: { 'line-color': INK, 'line-opacity': 0.45, 'line-width': 1 } },
@@ -162,7 +165,7 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     shown = null;
   }
 
-  return { apply, pick, refresh, moved: drawBusiest, ages: (days, year) => (year ? [[0, LOCATED, 'Located in ' + year + ', still active']] : AGES.filter((a, i) => i === 0 || AGES[i - 1][0] < days)) };
+  return { apply, pick, refresh, moved: drawBusiest, opacity: OPACITY, ages: (days, year) => (year ? [[0, LOCATED, 'Located in ' + year + ', still active']] : AGES.filter((a, i) => i === 0 || AGES[i - 1][0] < days)) };
 }
 
 // ------------------------------------------------------------------- cards

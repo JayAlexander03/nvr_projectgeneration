@@ -1,7 +1,9 @@
 // The geochemical samples of the USGS as dots over any view of the Explorer, and their part of the report. The tiles come
 // from src/samples.js. The shape says what was sampled, the colour where it stands among samples of its kind and method.
 
-const INK = [28, 32, 24];
+import { COLOR, rgbOf } from '/colours.js';
+
+const INK = rgbOf(COLOR.ink);
 export const CLASSES = [[95, '#cf0a2c', 'Highest 5%'], [90, '#ff7a00', 'Highest 10%'], [50, '#ffd23f', 'Upper half'], [0, '#e4e0d4', 'Lower half, or not found'], [-1, null, 'Nothing found, but by a crude method: says little']];
 export const MEDIA = [['rock', 'Rock'], ['soil', 'Soil'], ['sediment', 'Stream sediment']];
 const ROLES = { evidence: 'counts as evidence', support: 'support only', off: 'not counted' };
@@ -14,7 +16,7 @@ const inside = {
   sediment: (x, y, more) => Math.hypot(x / (0.84 + more), y / (0.5 + more)) <= 1,
 };
 function icon(medium, hex, size = 32) {
-  const fill = hex === null ? null : [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const fill = hex === null ? null : rgbOf(hex);
   const data = new Uint8ClampedArray(size * size * 4);
   const FINE = 4; // looks per pixel each way, for a smooth edge
   for (let py = 0; py < size; py += 1) for (let px = 0; px < size; px += 1) {

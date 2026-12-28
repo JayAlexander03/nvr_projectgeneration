@@ -12,11 +12,11 @@
   <span class="brand">NV Resources</span>
   <nav aria-label="Pages">
     <a href="/explorer.html">Explorer</a>
+    <a href="/alerts.html">Alerts</a>
     <a href="/candidates.html">Candidates</a>
     <a href="/companies.html">Companies</a>
     <a href="/commodities.html">Commodities</a>
-    <a href="/rules.html" aria-current="page">Rules</a>
-    <a href="/alerts.html">Alerts</a>
+    <a href="/rules.html" class="apart" aria-current="page">Rules</a>
     <a href="/data-health.html">Data health</a>
   </nav>
 </header>
@@ -31,6 +31,10 @@
   <p id="notice" role="status"></p>
 
   <div id="content">
+    <section id="undecided" aria-labelledby="undecided-title" hidden>
+      <h2 id="undecided-title">For you to decide</h2>
+      <div id="undecided-list"></div>
+    </section>
     <section aria-labelledby="how-title">
       <h2 id="how-title">How the rules work</h2>
       <p>A State setting replaces a National one, and a Special setting replaces both. Where different layers lie on the same ground, the strictest still wins, unless an area you added decides that ground.</p>

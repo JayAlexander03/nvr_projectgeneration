@@ -1,6 +1,7 @@
 // The Candidates page: saved outlines by status, and everything known about one.
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { platGroups } from '/plat.js';
+import { COLOR } from '/colours.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -72,6 +73,7 @@ const near = (metres) => (metres === null || metres === undefined ? 'none within
 const conflicts = (c) => c.claimed + c.closed + c.newClaims;
 const conflictText = (c) => [c.claimed > 0 ? plural(c.claimed, 'cell') + ' now claimed' : null, c.newClaims > 0 ? plural(c.newClaims, 'cell') + ' with a new claim in the quarter section' : null, c.closed > 0 ? plural(c.closed, 'cell') + ' now closed' : null].filter(Boolean).join(', ');
 const tags = (c) => [
+  c.unmapped > 0 ? el('span', { className: 'tag alarm', title: 'A withdrawal BLM publishes no outline for names its ground: check the Master Title Plat' }, 'may be closed') : null,
   conflicts(c) > 0 ? el('span', { className: 'tag alarm' }, conflictText(c)) : null,
   c.partClaimed ? el('span', { className: 'tag alarm', title: 'Claims lie somewhere in the quarter section of some cells: check the county records' }, 'partly claimed') : null,
   c.inStudyArea ? el('span', { className: 'tag' }, 'in a study area') : null,
@@ -204,7 +206,7 @@ function drawHead(c) {
     el('div', { className: 'steps', role: 'group', 'aria-label': 'Status' }, ...data.statuses.map((status) =>
       el('button', { type: 'button', className: 'quiet', 'aria-pressed': String(status === c.status), onclick: () => { if (status !== c.status) setStatus(status); } }, status))),
     el('div', { className: 'actions' },
-      el('a', { className: 'button', href: '/explorer.html#13/' + c.lat + '/' + c.lon }, 'Open in the Explorer'),
+      el('a', { className: 'button', href: '/explorer.html?commodity=' + c.commodity + '#13/' + c.lat + '/' + c.lon }, 'Open in the Explorer'),
       el('a', { className: 'button', href: '/explorer.html?outline=' + c.id }, 'Change the outline'),
       el('span', {}, 'Export:'),
       ...[['kml', 'KML'], ['geojson', 'GeoJSON'], ['zip', 'Shapefile']].map(([format, text]) => el('a', { className: 'button', href: url + '/export.' + format, download: '' }, text))),
@@ -229,13 +231,18 @@ function drawFacts(c) {
       wrong.length > 20 ? note('And ' + (wrong.length - 20) + ' more.') : null));
   }
 
+  if (c.unmapped.length > 0) {
+    const named = [...new Set(c.unmapped.flatMap((w) => w.sections))].map(sectionText);
+    body.push(el('p', { className: 'bad' }, plural(c.unmapped.length, 'withdrawal without an outline names', 'withdrawals without an outline name') + ' ground of this candidate' + (named.length > 0 ? ' (sec. ' + named.join(', ') + ')' : '') + ' and may close it to ' + c.commodityName.toLowerCase() + ', not counted in the figures: ' + c.unmapped.map((w) => (w.case_name ? w.case_name + ', ' : '') + w.case_number).join('; ') + '. Check the Master Title Plat.'));
+  }
+
   const saved = [];
   if (Math.round(c.availabilitySaved) !== Math.round(c.availability)) saved.push(Math.round(c.availabilitySaved) + '% was likely open');
   const beside = c.cellList.filter((x) => x.now === 'part_claimed');
   if (beside.length > 0) body.push(el('p', { className: 'bad' }, plural(beside.length, 'cell is', 'cells are') + ' partly claimed: ' + beside.slice(0, 10).map(title).join('; ') + (beside.length > 10 ? ' and others' : '') +
     '. BLM names only the quarter section of the claims there. Check the county records for where they lie; the claims and their holders are listed below.'));
   body.push(el('h3', {}, 'Why this ground'), !c.scored ? note('Not ranked yet: run a sync from Data health.') : table(['', 'Now'], [
-    row('Evidence of ' + c.commodityName.toLowerCase() + ' within ' + c.evidenceKm + ' km', kinds(c.evidence) + (agree(c.evidence) ? ': ' + agree(c.evidence) : '')),
+    row('Evidence of ' + c.commodityName.toLowerCase() + ' within ' + c.evidenceKm + ' km' + (c.sections.length > 1 ? ', best section' : ''), kinds(c.evidence) + (agree(c.evidence) ? ': ' + agree(c.evidence) : '')),
     row('Nearest claim entered in the last 12 months', nearOf(c)),
     row('Room for full lode claims', 'about ' + count(c.room)),
     row('Likely open', Math.round(c.availability) + '%'),
@@ -259,9 +266,9 @@ function drawFacts(c) {
     ].filter(Boolean))
     : note('Mineral ownership: the map shows federal hardrock minerals under all of its federal land, and no federal hardrock minerals under private land. It can still show other kinds or undetermined ones there: click the ground in the Explorer.'));
   const effect = (w) => (w.effect === 'closes' ? 'Closed' : w.effect === 'closes_nonmetallic' ? (c.metalsDoubt ? 'Counted as open, not certain, to ' : c.isMetal ? 'Open to ' : 'Closed to ') + c.commodityName.toLowerCase() + ' (closed except to metals)' : 'Not decided: counts as closed');
-  body.push(c.withdrawals.length === 0 ? note('No mapped withdrawal closes any of it.')
+  body.push(c.withdrawals.length === 0 ? note('No mapped withdrawal closes any of it.' + (c.unmapped.length > 0 ? ' One without an outline may: see the warning at the top.' : ''))
     : table(['Withdrawal', 'Effect', { text: 'Share', n: true }], c.withdrawals.slice(0, 20).map((w) => row((w.case_name || w.type_name || w.product_name || '(no name)') + ', ' + w.case_number, effect(w), num(percent(w.share))))));
-  for (const g of platGroups(c.platChecks)) body.push(note('Check the Master Title Plat, ' + g.most + percent(g.share) + ' of it: ' + g.why + ' It counts as open, and a claim there could be void (' + g.cases.join(', ') + ').'));
+  for (const g of platGroups(c.platChecks)) body.push(note('Check the Master Title Plat' + (g.share > 0 ? ', ' + g.most + percent(g.share) + ' of it' : '') + ': ' + g.why + ' It counts as open, and a claim there could be void (' + g.cases.join(', ') + ').'));
   if (c.metalsDoubt && c.land.metals_only >= 0.001) body.push(note(percent(c.land.metals_only) + ' of it is closed except to metals and counted as open to ' + c.commodityName.toLowerCase() + '. ' + c.metalsDoubt));
 
   body.push(el('h3', {}, 'Active claims on the outline'), c.claimsOn.length === 0 ? note('None, as BLM maps them.')
@@ -304,7 +311,7 @@ function drawMap(c) {
     map.fitBounds(box, { padding: 50, maxZoom: 15, animate: false });
     return;
   }
-  const CLAIM_COLOR = ['match', ['get', 'claim_type'], 'placer', '#9a6a00', ['mill site', 'tunnel site'], '#5f6368', '#0b4f9e']; // as on the Explorer
+  const CLAIM_COLOR = ['match', ['get', 'claim_type'], 'placer', COLOR.placer, ['mill site', 'tunnel site'], COLOR.site, COLOR.claim]; // as on the Explorer
   const tiles = (name) => [location.origin + '/tiles/' + name + '/{z}/{x}/{y}.pbf'];
   try {
     map = new maplibregl.Map({
@@ -315,14 +322,14 @@ function drawMap(c) {
         claims: { type: 'vector', tiles: tiles('claims'), minzoom: 10, maxzoom: 14 }, sections: { type: 'vector', tiles: tiles('sections'), minzoom: 11, maxzoom: 14 },
         outline: { type: 'geojson', data: shapes.outline }, cells: { type: 'geojson', data: shapes.cells },
       }, layers: [
-        { id: 'paper', type: 'background', paint: { 'background-color': '#f3f1e9' } },
+        { id: 'paper', type: 'background', paint: { 'background-color': COLOR.paper } },
         { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.45, 'raster-opacity': 0.9 } },
         { id: 'claims-fill', type: 'fill', source: 'claims', 'source-layer': 'claims', paint: { 'fill-color': CLAIM_COLOR, 'fill-opacity': 0.1 } },
         { id: 'claims-line', type: 'line', source: 'claims', 'source-layer': 'claims', paint: { 'line-color': CLAIM_COLOR, 'line-width': 1 } },
-        { id: 'sections-line', type: 'line', source: 'sections', 'source-layer': 'sections', paint: { 'line-color': '#b0281a', 'line-opacity': 0.5, 'line-width': 0.7 } },
-        { id: 'cells-fill', type: 'fill', source: 'cells', paint: { 'fill-color': ['case', ['get', 'bad'], '#b0281a', '#c2007a'], 'fill-opacity': ['case', ['get', 'bad'], 0.55, 0.15] } },
-        { id: 'cells-line', type: 'line', source: 'cells', paint: { 'line-color': '#c2007a', 'line-width': 0.6 } },
-        { id: 'outline-line', type: 'line', source: 'outline', paint: { 'line-color': '#c2007a', 'line-width': 3 } },
+        { id: 'sections-line', type: 'line', source: 'sections', 'source-layer': 'sections', paint: { 'line-color': COLOR.grid, 'line-opacity': 0.6, 'line-width': 0.7 } },
+        { id: 'cells-fill', type: 'fill', source: 'cells', paint: { 'fill-color': ['case', ['get', 'bad'], COLOR.closed, COLOR.candidate], 'fill-opacity': ['case', ['get', 'bad'], 0.55, 0.15] } },
+        { id: 'cells-line', type: 'line', source: 'cells', paint: { 'line-color': COLOR.candidate, 'line-width': 0.6 } },
+        { id: 'outline-line', type: 'line', source: 'outline', paint: { 'line-color': COLOR.candidate, 'line-width': 3 } },
       ] },
     });
     map.touchZoomRotate.disableRotation();

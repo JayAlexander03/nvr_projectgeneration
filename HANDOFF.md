@@ -555,7 +555,7 @@ Step 6 of Phase 2, built, reviewed twice by independent readers and checked in t
 - **The four triggers:**
   - *Tracked company stakes:* open claims whose current holder (listed or inferred) belongs to a tracked company, not yet alerted on for that company. A new claim has no named holder for two to four weeks (of the claims BLM entered in the last 7 days none has a listed one), so the memory is per claim and company: the alert comes when the holder becomes known, for as long as BLM entered the claim within `alert_company_days` (120). The alert says how many of the holders are inferred. A name the owner links to a company later is not news: the holder must be new to the app.
   - *Staking burst:* `alert_burst_claims` (20) or more open claims entered by BLM in one township within `alert_burst_days` (14), when at least one is new to the runs. Counted over the days, not within one run, because BLM keys a block over several days. No second alert for a township within 14 days unless the new claims are a burst by themselves.
-  - *Ground likely open:* claims newly in `claims.closed_claim` with under 10% of their shape under open claims, per township. Closed claims without a shape cannot be judged; the run's message counts them.
+  - *Claims closed, none active there now* (called "Ground likely open" until 28 December 2026): claims newly in `claims.closed_claim` with under 10% of their shape under open claims, per township. Closed claims without a shape cannot be judged; the run's message counts them.
   - *Notice or Plan:* a case new to BLM's list, whenever BLM made it, and a case that has left the list.
 - **Nothing alerts twice.** `app.alert_item` remembers what a run has looked at. The first run alerts on the last 7 days only (`alert_first_run_days`) and takes everything older as known. A later run looks back 30 days (`alert_lookback_days`) plus the days since the state the last run worked from, so a pause, or a source that failed for weeks, loses nothing.
 - **First run, 25 December 2026:** 25 alerts. 2 companies (Barrick Mining Corporation 99 claims in T2S R37E, Headwater Gold Inc 32; all inferred holders), 16 bursts (the largest 272 claims in T25N R8E, Idaho, no holder known yet), 3 for ground likely open, 4 new Notices. A second run straight after raised none. A reviewer recomputed all 25 from the base tables: no difference.
@@ -960,7 +960,7 @@ Step 1 of five agreed with the owner for the Explorer (one view at a time, judge
 - **Evidence** (`app.section_evidence`): bits of what lies within `evidence_km` (2) of each section, whatever the settings count, so that a change on the Rules page only ranks again (about 15 seconds) and never searches again. `judge` in `src/sync/targets.js` and `RANK` in `src/ranked.js` read them the same way.
 - **Open ground** (`app.section_open`): the shape and acres of each section, `free` and `partly` (partly claimed). A claim shape is a true outline when it is at most 1.3 times the acres recorded (`claim_exact_ratio`): the two groups are far apart. True outlines are 96% of the lode claims of New Mexico, 43% of Utah, 11% of Wyoming and 0.1% of Nevada. One lode in a quarter section leaves about 87% of it, four 48%, eight nothing. A claim without a shape is spread over the sections named for it.
 - **Closeness** (`app.section_close`) and **blocks** (`app.section_target`, `app.township_target`): see the glossary. The least room is applied in the browser, so it changes at once.
-- **On the map**: up to four commodities; the strongest fills, stripes mark a second. Ground that is not open can be shown hatched; it is never ranked and cannot be saved. The 40-acre cells are no longer coloured, since open ground is now cut exactly; they are used for outlining.
+- **On the map**: up to four commodities; the strongest fills, stripes mark a second. Ground that is not open can be shown too, with white lines through it; it is never ranked and cannot be saved. The 40-acre cells are no longer coloured, since open ground is now cut exactly; they are used for outlining.
 - **New claim beside a candidate**: the serial numbers on each cell are kept when it is saved (`claims_known`); any other one there raises an alert.
 - **Time**: `npm run sync -- targets` takes about 8 minutes, with the lands of step 3.
 - **Checked**: 24 of 25 known districts have two or three kinds of evidence, which 5% (gold, silver) or fewer of all sections have. The 25th, the Zuni Mountains, lies 9.5 km from its nearest mapped fluorite record: the point in the list is rough.
@@ -1031,7 +1031,7 @@ The last part of step 4, built after step 5. With it all five steps are built.
 - **Off the grid**: about 11,600 samples lie where no section is mapped. A click on such a dot still tells what it is.
 - **An independent review** found these three and eight smaller faults, all mended.
 - **For 27 minerals beyond the five followed** the places are kept but not the values, so the report gives the place only. To have the values, `src/sync/geochem.js` must store them and read the source again.
-- "More analyses" (Earth MRI, New Mexico, Oregon) moved to the same group; they keep their own squares and scale. The view "Geochemistry, by township" is unchanged.
+- "More analyses" (Earth MRI, New Mexico, Oregon) moved to the same group; they keep their own squares and scale. The view "Geochemistry, by township" became the layer "Township figures" later that day.
 
 ### Activity and Falling open join the Explorer, 28 December 2026
 
@@ -1060,6 +1060,61 @@ Step 5 of the five.
 - **Names**: old names (Newmont Mining Corp, Homestake) join a company only when the Companies page has a claimant spelled so. There is no way yet to tag a name that holds no active claim.
 - **Size**: about 1.4 GB more in the database, and in each daily backup before compression.
 - **An independent review** confirmed 11 defects, all mended; tests in `test/past-claims.test.js`.
+
+### What the app says about ground, 28 December 2026
+
+Step 1 of the design critique the owner asked for: six places where a screen could make ground look safer than the app knew.
+
+- **Withdrawals without an outline** (111 that close land or may) are in no figure and on no map. Where one names the section, the answer in the report is no longer green, and it says so. The warning now follows the ground into the outline, the candidate page, its card and its files (`src/unmapped.js`).
+- **Fluorite** counts as a metal with a doubt: a withdrawal without an outline that spares metals is told for it too, and the answer is not green where half the open ground or more hangs on that doubt.
+- **The evidence of a candidate is that of its best section.** Before, kinds found near different sections were added up, so the page could say 2 of 3 where the outline said 1.
+- **The alert "Ground likely open"** is now "Claims closed, none active there now". It only ever looked at claims, not at the land.
+- **"Check before staking"** is drawn from zoom 10 (it was 5): further out its brown stripes passed for strong evidence. Its key also stands under the view while it is drawn.
+- **The dotted edge of partly claimed ground** in Ranked ground starts at zoom 10, with the ground itself.
+
+### From a report to a candidate, 28 December 2026
+
+Step 2 of the critique. The owner agreed: the outline starts from the report, the panel button stays in a fixed place under View, and the evidence stays faintly visible while outlining.
+
+- **"Outline a candidate here"** in the report of a section loads its township, picks its free cells and fills in a name. The panel button does the same while a report is open and in view, else it starts at the middle of the map. After Cancel or a save the report comes back, if its section is still in view.
+- **While outlining**, the evidence of the commodity shows below the cells from any view, also where a block has little room. So free cells have no tint, and no state of a cell is orange or brown (`STATES` in `public/outline.js`). A click on a cell tells its evidence.
+- **The map keeps its place** between pages while the browser tab is open. Links that ask for a view or a commodity without a place still show the whole West.
+- **Find a township or section** by name (`src/find-place.js`): "T33N R53E", "Section 21, T33N R53E, NV". The same name lies in several states and meridians, so all are listed, nearest to the map first.
+- **Links from a candidate and from its alert** open the Explorer in its commodity.
+- **Sections without a number** (one township of Utah, and a few blocks): a withdrawal without an outline that names sections not on record there is told for them too.
+
+### A simpler panel, 28 December 2026
+
+Step 3 of the critique. The owner chose: geochemistry by township moves to the layers; Ranked ground, Recent staking and Falling open first in the list of views; layers a view does not draw are hidden; only the main setting and the key of a view show, the rest is folded.
+
+- **Every view has the same order**: main setting, key, stripes over open ground (Falling open, Geology, Closed claims: one tick for all three, `state.stripes`), "More settings", lists of what is in view. The fold says what in it is not as usual (`drawMore`).
+- **View stands above Commodity.** Where the view is about claims, "claims: any mineral" stands beside Commodity, since BLM does not record the mineral.
+- **"Nothing coloured" is now "Active claims and land managers"**, which is what it shows.
+- **Township figures** is a layer of the Geochemistry group, for Geology and for Active claims and land managers only. It takes the ground for itself: in Geology the rock units keep contacts and symbols only. A geophysics picture goes before it.
+- **Layers**: `isLeftOut` says what a view never draws, `isUnder` also what gives way for now. Only layers a view can draw are listed, the others are named in one line below, and "2 of 3 on" counts what is really drawn. Ticks are kept for the other views.
+
+### One meaning for each colour and stripe, 28 December 2026
+
+Step 4 of the critique. The list of signs stands at the top of `public/colours.js`, which holds every colour the map shares; the layers, the keys and `app.css` (as `--map-claim` ...) take them from there. `test/colours.test.js` fails if one is typed again elsewhere.
+
+- **Dark stripes mean likely open, and nothing else.** Broken stripes, with a dotted edge from zoom 10: partly claimed. In Ranked ground, evidence on ground that is not open now has white lines through it.
+- **Falling open and Closed claims stripe only the closed ground that is likely open**, from zoom 10 (tile layers `falling-open` and `past-open`, cut in the database when a tile is asked for: 0.3 seconds as a rule, about 1 at most). Overdue claims have no stripes: their ground is still claimed. Geology keeps stripes over all open ground.
+- **Red ground is closed, red words are a warning.** So the township and section lines are grey, the newest claims orange and closeness to recent claims plum. In both views by age, orange is the newest and blue or purple the oldest. The red of samples, analyses, young faults and geophysics stays, as on printed maps.
+- **One set of colours for who manages the land** (`MANAGERS` in `public/lands.js`): pale says only who manages it, solid says likely open. In a report, only the part of the surface that is not open is in red.
+- **Keys are drawn on the colour of the map's paper**, so they match the map in the dark theme.
+
+### The report, the menu and the other pages, 28 December 2026
+
+Step 5 of the critique, the last one. The choices are those the critique proposed; the owner did not answer them one by one.
+
+- **Every report has the same order**: the answer, the facts behind it, what to beware of, then what the view or the click is about (`ofView` in `drawReport`), then the rest, folded. Before, five views put their own part above the answer.
+- **One figure for room in a report**: that of the block, in the answer. Likely open gives acres only, and says what a block is. The evidence stands in the answer; it is a fact of its own only for a mineral that is not staked.
+- **Menu**: Explorer, Alerts, Candidates, Companies, Commodities, then apart at the right Rules and Data health. `test/pages.test.js` checks that every page has the same.
+- **Alerts** has the head of the other pages. Dismissing all is a quiet button below the list, and asks first.
+- **Companies**: a company opens with its facts; the form to check, change or delete it is folded, and opens by itself from the Explorer's link to add a website.
+- **Commodities**: the columns of 1 and 2 weeks, for daily prices, show only when a daily price is loaded (the owner keeps to monthly ones). Order: prices, commodities followed, add one, then yearly prices and how ground is ranked, both folded.
+- **Rules** opens with what is left for the owner to decide. The long lists are folded, and each says how many of its layers have a setting of the owner.
+- **An independent review** confirmed 4 small defects, all mended. A message that something could not be read stays in sight: above the answer in a report, beside the button in Alerts, and by opening the fold in Commodities.
 
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 

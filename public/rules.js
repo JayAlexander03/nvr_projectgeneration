@@ -45,7 +45,7 @@ let edits = 0; // counts the changes made, so that a preview asked for before on
 let busy = false;
 let timer = null;
 const drafts = new Map(); // key -> { layer, category, state, item, label, setting, whole, reason }
-const unfolded = new Set(['surface', 'designation']); // the groups left open when the page is drawn again
+const unfolded = new Set(); // the groups left open when the page is drawn again
 
 const key = (c) => [c.layer, c.category, c.state ?? '', c.item ?? ''].join('|');
 const ruleOf = (c) => data.rules.find((r) => key(r) === key(c)) ?? null;
@@ -150,15 +150,17 @@ function drawNational() {
   const measured = new Set(data.categories.map(key));
   const lost = extra((r) => r.item === '' && r.state === '' && !measured.has(key(r)));
   const types = of('withdrawal');
+  // A folded group says how many of its layers go by a setting of the owner.
+  const sized = (cs, text) => { const own = cs.filter((c) => ruleOf(c)?.setting).length; return text + (own > 0 ? ', ' + number.format(own) + ' with a setting of yours' : ''); };
   const checked = types.filter((c) => c.basis !== 'draft');
   const unchecked = types.filter((c) => c.basis === 'draft');
   $('national-list').replaceChildren(
     data.measured ? '' : el('p', { className: 'bad' }, 'The layers are not measured yet. Run: npm run sync -- rules'),
     ...(lost.length > 0 ? [el('p', {}, 'Your settings on layers that hold nothing at present:'), table(HEADS, lost.map(ruleLine), 'Settings on empty layers')] : []),
-    fold('surface', 'Who manages the surface', plural(of('surface').length, 'manager'), table(HEADS, of('surface').map((c) => line(c)), 'Who manages the surface')),
-    fold('designation', 'Areas set apart', plural(of('designation').length, 'kind'), table(HEADS, of('designation').map((c) => line(c)), 'Areas set apart')),
-    fold('checked', 'Withdrawals, types checked by the geologist', plural(checked.length, 'type'), table(HEADS, checked.map((c) => line(c)), 'Withdrawal types checked')),
-    fold('unchecked', 'Withdrawals, types not checked yet', plural(unchecked.length, 'type') + ', largest first', table(HEADS, unchecked.map((c) => line(c)), 'Withdrawal types not checked yet')));
+    fold('surface', 'Who manages the surface', sized(of('surface'), plural(of('surface').length, 'manager')), table(HEADS, of('surface').map((c) => line(c)), 'Who manages the surface')),
+    fold('designation', 'Areas set apart', sized(of('designation'), plural(of('designation').length, 'kind')), table(HEADS, of('designation').map((c) => line(c)), 'Areas set apart')),
+    fold('checked', 'Withdrawals, types checked by the geologist', sized(checked, plural(checked.length, 'type')), table(HEADS, checked.map((c) => line(c)), 'Withdrawal types checked')),
+    fold('unchecked', 'Withdrawals, types not checked yet', sized(unchecked, plural(unchecked.length, 'type') + ', largest first'), table(HEADS, unchecked.map((c) => line(c)), 'Withdrawal types not checked yet')));
 }
 
 const areaRow = (a) => ({ layer: 'area', category: String(a.id), label: a.name, state: '', item: '', most: 'open', area: a });
@@ -208,16 +210,16 @@ function drawState() {
     ...data.areas.filter((a) => a.level === 'state').map(areaLine),
     ...cases.map((c) => line(c)),
   ];
-  $('state-list').replaceChildren(
-    ...data.undecided.map((u) => {
+  $('undecided').hidden = data.undecided.length === 0;
+  $('undecided-list').replaceChildren(...data.undecided.map((u) => {
       const load = el('button', { type: 'button' }, 'Load this area');
       load.addEventListener('click', () => act('Reading the outlines from BLM.', async () => {
         const a = await ask('/api/rules/areas/address', 'POST', { name: u.name, level: 'state', state: u.state, law: u.law, url: u.url, where: u.where });
         return { area: a, said: u.name + ' was loaded: ' + acres(a.acres) + '. It is drafted as Conditional. Preview it, then apply.' };
       }));
-      return el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, 'You have not decided: ' + u.name + ' (' + u.state + '). '), u.why), load);
-    }),
-    table(HEADS, rows, 'State cases'));
+      return el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, u.name + ' (' + u.state + '). '), u.why), load);
+  }));
+  $('state-list').replaceChildren(table(HEADS, rows, 'State cases'));
 }
 
 function drawSpecial() {

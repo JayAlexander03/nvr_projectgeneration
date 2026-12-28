@@ -8,6 +8,7 @@ const { isBuilt } = require('./sync/targets');
 const { CANDIDATE, tell, reading, ringOf, CLAIM_ACRES } = require('./ranked');
 const { townshipName } = require('./tiles');
 const { WITHDRAWAL_COLUMNS, WITHDRAWAL_RULE, TYPE_NAME } = require('./explorer');
+const { unmappedOn, mayCloseTo } = require('./unmapped');
 const { readFacts, requireLand, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
 
 const STATUSES = ['Candidate', 'Reviewing', 'Project', 'Rejected'];
@@ -63,6 +64,8 @@ const inDoubt = (facts, commodity) => commodity.metals_doubt !== null && facts.m
 // Ground a withdrawal may close to this commodity, counted as open.
 const platDoubt = (effect, commodity) => effect === 'closes' || (effect === 'closes_nonmetallic' && (!commodity.is_metal || Boolean(commodity.metals_doubt)));
 const platCheck = (facts, commodity) => facts.plat >= 0.01 || (platDoubt('closes_nonmetallic', commodity) && facts.plat_nonmetal >= 0.01);
+// The withdrawals without an outline that name sections of a candidate and close them to its commodity, or may.
+const unmappedFor = (cases, commodity) => ({ closing: cases.filter((w) => mayCloseTo(w, commodity)), doubtful: cases.filter((w) => platDoubt(w.plat_effect, commodity)) });
 const availOf = (facts, commodity) => (commodity.is_metal ? facts.avail_metal : facts.avail_nonmetal);
 
 // The cells asked for, judged for the commodity; refused when any cannot be picked.
@@ -141,6 +144,12 @@ async function list(db) {
          FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code ORDER BY d.id`
     )
   ).rows.map((c) => ranked(c, rules, c.availability));
+  const grounds = (await db.query('SELECT x.candidate_id AS id, array_agg(DISTINCT q.section_id) AS sections FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) GROUP BY 1')).rows;
+  const cases = await unmappedOn(db, [...new Set(grounds.flatMap((g) => g.sections))]);
+  for (const c of candidates) {
+    const sections = new Set(grounds.find((g) => g.id === c.id)?.sections);
+    c.unmapped = unmappedFor(cases.filter((w) => w.places.some((s) => sections.has(s))), { is_metal: c.isMetal, metals_doubt: c.metalsDoubt }).closing.length;
+  }
   const commodities = (await db.query('SELECT code, name, followed FROM app.commodity_shown ORDER BY followed DESC, priority, code')).rows;
   return { statuses: STATUSES, candidates, commodities, scored: await isBuilt(db), asOf: await claimsAsOf(db) };
 }
@@ -238,12 +247,18 @@ async function read(db, id) {
     await db.query('SELECT id, body, created_at AS at FROM app.candidate_comment WHERE candidate_id = $1 ORDER BY created_at DESC, id DESC', [id]),
   ];
   const rules = await reading(db);
+  const unmapped = unmappedFor(await unmappedOn(db, [...new Set(cells.map((c) => c.section))]), commodity);
+  const labels = new Map(cells.map((c) => [c.section, c.sectionLabel]));
   const availability = 100 * mean(judgedCells, (c) => availOf(c.facts, commodity));
   return {
     ...ranked(found, rules, availability), land, availability,
     cellList: judgedCells.map(({ facts: f, ...c }) => ({ ...c, claims: f.claims, now: stateOf(f, commodity) })),
-    surface: surface.rows, designations: designations.rows.filter((d) => !d.plat_note), withdrawals: withdrawals.rows.filter((w) => !w.plat_note), platChecks: judgedCells.some((c) => platCheck(c.facts, commodity)) 
-      ? [...withdrawals.rows.filter((w) => platDoubt(w.plat_effect, commodity)), ...designations.rows.filter((d) => d.plat_note).map((d) => ({ case_number: d.name, plat_note: d.plat_note, share: d.share }))] : [], claimsOn: claims.rows, claimsOnTotal: claims.rows[0]?.total ?? 0,
+    surface: surface.rows, designations: designations.rows.filter((d) => !d.plat_note), withdrawals: withdrawals.rows.filter((w) => !w.plat_note),
+    unmapped: unmapped.closing.map((w) => ({ case_number: w.case_number, case_name: w.case_name, effect: w.effect, sections: w.places.map((s) => labels.get(s)).filter(Boolean) })),
+    platChecks: [...(judgedCells.some((c) => platCheck(c.facts, commodity))
+      ? [...withdrawals.rows.filter((w) => platDoubt(w.plat_effect, commodity)), ...designations.rows.filter((d) => d.plat_note).map((d) => ({ case_number: d.name, plat_note: d.plat_note, share: d.share }))] : []),
+      ...unmapped.doubtful.map((w) => ({ case_number: w.case_number, plat_note: w.plat_note, share: null }))],
+    claimsOn: claims.rows, claimsOnTotal: claims.rows[0]?.total ?? 0,
     // Private individuals share one row, and so do claims with no known holder: neither is one holder.
     neighbours: { km, holders: neighbours.rows.filter((r) => r.holder !== null && !r.masked).length, listed: neighbours.rows.length,
       masked: neighbours.rows.find((r) => r.masked)?.claims ?? 0, unknown: neighbours.rows.find((r) => r.holder === null)?.claims ?? 0, claims: neighbours.rows.reduce((sum, r) => sum + r.claims, 0), rows: neighbours.rows.slice(0, 20) },
@@ -342,4 +357,4 @@ function createCandidates(pool) {
   return { list: () => list(pool), shapes: () => shapes(pool), read: (id) => read(pool, known(id)), create, save, remove, comment };
 }
 
-module.exports = { createCandidates, EDIT_LOCK, ranked, mean, availOf, CLAIMS_ON, CELL_CLAIMS, HOLDER, HOLDER_NAME, refreshLand, stateOf, inDoubt, platCheck };
+module.exports = { createCandidates, EDIT_LOCK, ranked, mean, availOf, CLAIMS_ON, CELL_CLAIMS, HOLDER, HOLDER_NAME, refreshLand, stateOf, inDoubt, platCheck, unmappedFor };

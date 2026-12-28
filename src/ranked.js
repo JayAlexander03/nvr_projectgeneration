@@ -57,10 +57,11 @@ async function readRanked(db, sectionId) {
   return { evidence, parts, close: close.map((c) => ({ ...c, rank: ringOf(c.metres) })), km: Number(await getSetting(db, 'evidence_km')) };
 }
 
-// The evidence and the nearest recent claims of a candidate: those of its sections.
+// The evidence of a candidate is that of its best section: kinds found near different sections are never added up. The nearest
+// recent claims are those nearest to any of them.
 const CANDIDATE = (candidate, code) => `
-  (SELECT bit_or(e.facts) FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) JOIN app.section_evidence e ON e.section_id = q.section_id AND e.commodity_code = ${code}
-    WHERE x.candidate_id = ${candidate}) AS facts,
+  (SELECT e.facts FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) JOIN app.section_evidence e ON e.section_id = q.section_id AND e.commodity_code = ${code}
+    WHERE x.candidate_id = ${candidate} ORDER BY ${RANK('e.facts')} DESC NULLS LAST, e.section_id LIMIT 1) AS facts,
   (SELECT min(k.metres)::float8 FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) JOIN app.section_close k ON k.section_id = q.section_id AND k.days = ${Math.max(...PERIODS)}
     WHERE x.candidate_id = ${candidate}) AS "closeMetres",
   EXISTS (SELECT 1 FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) JOIN app.section_open o USING (section_id) WHERE x.candidate_id = ${candidate}) AS "closeKnown"`;
