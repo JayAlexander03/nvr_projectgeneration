@@ -100,9 +100,12 @@ async function goodGround() {
   await pool.query("INSERT INTO app.section_evidence VALUES ($1, 'f', 65)", [id + '10']);
   await pool.query(`INSERT INTO app.section_open SELECT section_id, CASE WHEN label = '01' THEN 'free' ELSE 'partly' END, 'NV', 250, 0, 250, geom, NULL FROM land.section`);
   await pool.query('INSERT INTO app.section_target VALUES ($1, $2, $3), ($4, $5, $6)', [id + '10', 'free', { l_f: 2, r_f: 12, c90: 4, q90: 24 }, id + '20', 'partly', { c90: 4, q90: 3 }]);
+  await pool.query("INSERT INTO app.open_manager SELECT section_id, part, 'BLM', 'NV', 1, NULL FROM app.section_open");
+  await pool.query("INSERT INTO app.township_open VALUES ('NV210260N0480E0', 'BLM', 40, 0)");
+  await pool.query(`INSERT INTO app.named_area (kind, status, name, label, acres, at, geom) VALUES ('acec', 'closed', 'Quiet', E'Quiet\\nACEC', 200000, ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326), ${box(-117, 39, 0.01)})`);
   await pool.query('INSERT INTO app.township_target VALUES ($1, $2)', ['NV210260N0480E0', { t_f_2: 12, n_f_2: 1, a_f: 2, t_c90_4: 24, n_c90_4: 2 }]);
 }
-const noGround = () => pool.query('TRUNCATE app.section_evidence, app.section_open, app.section_target, app.township_target');
+const noGround = () => pool.query('TRUNCATE app.section_evidence, app.section_open, app.section_target, app.township_target, app.open_manager, app.township_open, app.named_area');
 
 test('serves a tile for every layer, cut from the stored shapes', async () => {
   await doubtfulArea();
@@ -259,7 +262,10 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
   assert.ok((await tile('section-evidence', 12)).includes('a_f'));
   assert.equal((await readSetup(pool)).ranked.built, false);
   await pool.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('cell_targets', 'ok', now())");
-  const { ranked } = await readSetup(pool);
+  const { ranked, lands } = await readSetup(pool);
+  assert.deepEqual(lands, { built: true, statuses: ['closed'], opened: [] });
+  // Zoomed in, a name is written on every tile the area fills.
+  for (const z of [5, 9, 11, 14]) assert.ok((await tile('area-names', z)).includes('Quiet\nACEC'), 'zoom ' + z);
   assert.deepEqual([ranked.built, ranked.found, ranked.periods, ranked.least], [true, [{ code: 'f', sections: 1 }], [30, 90, 180, 365], 20]);
   place = await read();
   assert.deepEqual(place.ranked.evidence.f, { rank: 2, record: true, deposit: false, geochem: true, samples: ['rock'], records: ['producer'] });

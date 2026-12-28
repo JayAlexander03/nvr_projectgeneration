@@ -112,7 +112,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 369 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 370 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -954,7 +954,7 @@ Step 1 of five agreed with the owner for the Explorer (one view at a time, judge
 - **Closeness** (`app.section_close`) and **blocks** (`app.section_target`, `app.township_target`): see the glossary. The least room is applied in the browser, so it changes at once.
 - **On the map**: up to four commodities; the strongest fills, stripes mark a second. Ground that is not open can be shown hatched; it is never ranked and cannot be saved. The 40-acre cells are no longer coloured, since open ground is now cut exactly; they are used for outlining.
 - **New claim beside a candidate**: the serial numbers on each cell are kept when it is saved (`claims_known`); any other one there raises an alert.
-- **Time**: `npm run sync -- targets` takes about 6 minutes.
+- **Time**: `npm run sync -- targets` takes about 8 minutes, with the lands of step 3.
 - **Checked**: 24 of 25 known districts have two or three kinds of evidence, which 5% (gold, silver) or fewer of all sections have. The 25th, the Zuni Mountains, lies 9.5 km from its nearest mapped fluorite record: the point in the list is rough.
 - **To know**: rock samples are mostly but not always in place (some are float, dumps or drill core). No open source of heavy mineral concentrates for the whole West answers programs; the setting works on the 434 held (Oregon 412, Earth MRI 18, New Mexico 4). The USGS concentrate file could be downloaded by hand in a browser and loaded later.
 
@@ -970,6 +970,17 @@ Step 2 of the five. The view "Recent staking" of the Explorer; the owner has sti
 - **To know**: of the 12 months to 24 December 2026, 5,126 new claims in the 11 states have no known place; 4,702 of them are the Wyoming batch BLM entered without a location. 93 of the 332 Notices and Plans of that time have no shape either: the panel says so and points to the Activity page.
 - **A group's id lasts until the next regroup.** A page left open across one draws its map anew at the next click and asks for a second click.
 - An independent review found 14 faults, among them a zoom button that did nothing; all are mended.
+
+### Open ground and lands, 28 December 2026 (migration 060)
+
+Step 3 of the five. The view "Open ground and lands" of the Explorer; the owner has still to look at it. It takes the place of the view "Availability"; the figure itself stays in the reports.
+
+- **Solid is likely open**, in the colour of its manager; pale is everything else. The open ground is that of Ranked ground (`app.section_open`), so the two views agree. "Only ground likely open" leaves out managers, named areas and withdrawals.
+- **Below zoom 8** each township has the colour of whoever manages most of its open ground, stronger with the share that is open (`app.township_open`).
+- **Named areas** (`app.named_area`): `land.designation` holds them cut into pieces, so they are joined per name, also where BLM and the Forest Service each hold a part. Acquired land is left out: it is no area of its own and keeps its stripes.
+- **Worked out in the step `targets`** by `src/sync/lands.js`, from the same land and in the same transaction, and again after an edit on the Rules page.
+- **To know**: BLM's land map names the reservations only. Parks, refuges, forests and bases have their manager but no name; other open maps would have to be loaded for those.
+- An independent review found 10 faults, all real: names of areas lost behind township labels and in some tiles, closed areas missing on the opening map, gaps in the key. All are mended.
 
 ### Closed land the app still misses (not built)
 

@@ -155,7 +155,9 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .staker { padding: 4px 0 16px; border-bottom: 1px solid var(--line); }
 .links { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
 .links button { text-decoration: underline; padding: 0; min-height: 32px; width: auto; }
-#ranked-key .swatch + .swatch { margin-left: -6px; }
+#lands-key .managers { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+#lands-key .managers .swatch { display: inline-block; }
+#ranked-key .swatch + .swatch, #lands-key .swatch + .swatch { margin-left: -6px; }
 .ramp { width: 44px; border: 0; background: linear-gradient(90deg, #c6dbef 0 20%, #6baed6 20% 40%, #3182bd 40% 60%, #08519c 60% 80%, #08306b 80%); }
 #panel .note { font-size: 13.5px; margin-top: 14px; }
 #panel .note:empty { display: none; }

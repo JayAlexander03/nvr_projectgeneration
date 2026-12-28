@@ -12,6 +12,7 @@ const { connect, inTransaction } = require('../db');
 const { recordSync, getSetting } = require('./run');
 const scores = require('./scores');
 const { OTHER_CODES } = require('./geochem');
+const lands = require('./lands');
 
 const { near, GRID } = scores;
 const CLAIM_ACRES = 20.66; // a full lode claim, 1,500 by 600 feet
@@ -202,7 +203,7 @@ async function stageOpen(db, states = null, onDone = async () => {}) {
   let done = 0;
   await together(db, areas.map((a) => [[OPEN, [a.state, a.ids]]]), async () => { done += 1; await onDone(done, areas.length); });
   await db.query('ANALYZE app.section_open_stage');
-  await together(db, wanted.map((state) => [[LINK, [state]]]));
+  await together(db, [...await lands.landJobs(db, wanted), ...wanted.map((state) => [[LINK, [state]]])]);
   return wanted;
 }
 
@@ -211,6 +212,7 @@ async function storeOpen(db, states) {
   await db.query('DELETE FROM app.section_link WHERE state = ANY ($1)', [states]);
   await db.query('INSERT INTO app.section_open SELECT * FROM app.section_open_stage');
   await db.query('INSERT INTO app.section_link SELECT * FROM app.section_link_stage ON CONFLICT DO NOTHING');
+  await lands.storeLands(db, states);
 }
 
 // --------------------------------------------------------------- closeness
@@ -416,8 +418,8 @@ const syncTargets = (db, arcgis, { onProgress = () => {} } = {}) => recordSync(d
     await finish(merged);
     return merged;
   });
-  await db.query('TRUNCATE app.section_evidence_stage, app.section_open_stage, app.section_link_stage').catch(() => {});
-  for (const t of ['section_evidence', 'section_open', 'section_link', 'section_close', 'section_target', 'township_target']) await db.query('VACUUM (ANALYZE) app.' + t).catch(() => {});
+  await db.query('TRUNCATE ' + ['section_evidence_stage', 'section_open_stage', 'section_link_stage', ...lands.STAGES].map((t) => 'app.' + t).join(', ')).catch(() => {});
+  for (const t of ['section_evidence', 'section_open', 'section_link', 'section_close', 'section_target', 'township_target', ...lands.TABLES]) await db.query('VACUUM (ANALYZE) app.' + t).catch(() => {});
   return result;
 });
 
@@ -431,7 +433,8 @@ async function followClaims(db, claimantIds = null) {
 // After the settings of the Rules page scored the land of some states again. Nothing before the first full run.
 async function followLand(db, states) {
   if (!(await isBuilt(db))) return;
-  const done = await stageOpen(db, states);
+  // Before its first run, all of them: half a map would show the other states as closed.
+  const done = await stageOpen(db, (await lands.isBuilt(db)) ? states : null);
   await inTransaction(db, async () => {
     await storeOpen(db, done);
     await rebuildClose(db);

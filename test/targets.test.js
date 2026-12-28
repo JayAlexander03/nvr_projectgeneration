@@ -53,7 +53,7 @@ test.after(async () => {
 // Two rows of six sections, S00 to S51 (column, row), all BLM land; the last column is another township.
 test.beforeEach(async () => {
   await db.query(`TRUNCATE claims.claim, claims.claim_owner, claims.claim_placement, land.state, land.township, land.section, land.surface, land.designation, land.withdrawal, geo.mrds, geo.sample,
-                  geo.assay, geo.deposit, app.section_evidence, app.section_open, app.section_link, app.section_close, app.section_target, app.township_target, meta.sync_run CASCADE`);
+                  geo.assay, geo.deposit, app.section_evidence, app.section_open, app.section_link, app.section_close, app.section_target, app.township_target, app.open_manager, app.township_open, app.named_area, meta.sync_run CASCADE`);
   await db.query("UPDATE meta.setting SET value = 'NV' WHERE key = 'states'");
   await db.query("UPDATE app.commodity SET mrds_aliases = '{Gold}' WHERE code = 'au'");
   await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)})`);
@@ -109,6 +109,28 @@ test('open ground: a true outline closes exactly itself, a named quarter only wh
   assert.deepEqual(await s('S11'), {}, 'wilderness');
   // The outline mode judges its cells by the same shares.
   assert.equal(targets.CLAIM_ACRES, 20.66);
+});
+
+test('open ground has its manager, a township its share, and an area set apart is one piece with one name', async () => {
+  // The Forest Service holds the north half of S00 and touches S10; S50 is private.
+  await db.query('DELETE FROM land.surface');
+  await db.query(`INSERT INTO land.surface (agency_code, admin_state, land_class, geom) VALUES ('USFS', 'NV', 'open', ${at(0, 0, 0, 0.5, 1, 0.5)}), ('BLM', 'NV', 'open', ${at(0, 0, 0, 0, 1, 0.5)}),
+                  ('BLM', 'NV', 'open', ${at(1, 0, 0, 0, 4, 1)}), ('BLM', 'NV', 'open', ${at(0, 1, 0, 0, 6, 1)}), ('PVT', 'NV', 'private', ${at(5, 0)})`);
+  // One wilderness cut into two pieces and held by two agencies; one far away of the same name; a doubt, a study area without a name, acquired land.
+  await db.query(`INSERT INTO land.designation (kind, name, agency, source_code, closes_land, plat_note, geom) VALUES
+    ('wilderness', 'Quiet', 'BLM', 'blm_wilderness_wsa', true, NULL, ${at(3, 1)}), ('wilderness', 'Quiet Wilderness', 'USFS', 'usfs_wilderness', true, NULL, ${at(4, 1)}), ('wilderness', 'Quiet', 'BLM', 'blm_wilderness_wsa', true, NULL, ${at(40, 1)}),
+    ('acec', 'Dry Lake', 'BLM', 'blm_acec', false, 'Look.', ${at(1, 0)}), ('wilderness_study_area', NULL, 'BLM', 'blm_wsa', false, NULL, ${at(2, 0)}), ('acquired_land', 'Forest, acquired land', 'USFS', 'usfs_acquired', false, 'Bought.', ${at(2, 1)})`);
+  await run();
+  const managers = await rows("SELECT section_id AS id, agency_code AS agency, round(share::numeric, 2)::float8 AS share, geom IS NULL AS whole FROM app.open_manager WHERE section_id IN ('S00', 'S10', 'S50', 'S31') ORDER BY 1, 2");
+  assert.deepEqual(managers, [{ id: 'S00', agency: 'BLM', share: 0.5, whole: false }, { id: 'S00', agency: 'USFS', share: 0.5, whole: false }, { id: 'S10', agency: 'BLM', share: 1, whole: true }]);
+  const townships = await rows('SELECT plss_id AS id, agency_code AS agency, round(open)::int AS open, round(open_nm)::int AS nm FROM app.township_open ORDER BY 1');
+  assert.deepEqual(townships, [{ id: 'T1', agency: 'BLM', open: 80, nm: 80 }, { id: 'T2', agency: 'BLM', open: 50, nm: 50 }]);
+  const areas = await rows('SELECT status, label, ST_NumGeometries(geom) AS parts FROM app.named_area ORDER BY status, label, ST_XMin(geom)');
+  assert.deepEqual(areas, [{ status: 'check', label: 'Dry Lake\nACEC', parts: 1 }, { status: 'closed', label: 'Quiet\nWilderness', parts: 1 }, { status: 'closed', label: 'Quiet\nWilderness', parts: 1 }, { status: 'study', label: null, parts: 1 }]);
+  // Again for one state, as after an edit on the Rules page. Bought land that is closed there is an area too.
+  await db.query("UPDATE land.designation SET closes_land = true, plat_note = NULL WHERE kind = 'acquired_land'");
+  await targets.followLand(db, ['NV']);
+  assert.deepEqual([(await rows('SELECT count(*)::int AS n FROM app.open_manager'))[0].n, (await rows('SELECT count(*)::int AS n FROM app.named_area'))[0].n], [9, 5]);
 });
 
 test('blocks join open ground of one rank side by side, never across a corner, a rank or a township line', async () => {

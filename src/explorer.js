@@ -62,6 +62,9 @@ async function readSetup(db) {
     commodities: commodities.rows,
     ranked: { built: await isBuilt(db), found: ground, periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), rules: await readEvidenceRules(db) },
     staking: await readStakingSetup(db),
+    lands: (await db.query(
+      `SELECT EXISTS (SELECT 1 FROM app.open_manager) AS built, ARRAY(SELECT DISTINCT status FROM app.named_area) AS statuses,
+              ARRAY(SELECT DISTINCT agency_code FROM app.open_manager WHERE agency_code NOT IN ('BLM', 'USFS')) AS opened`)).rows[0],
     days: Number(await getSetting(db, 'activity_window_days')),
     nearbyKm: Number(await getSetting(db, 'nearby_km')),
     states: covered,

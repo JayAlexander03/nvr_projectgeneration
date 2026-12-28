@@ -42,7 +42,7 @@
     <select id="colour">
       <option value="ranked">Ranked ground</option>
       <option value="staking">Recent staking</option>
-      <option value="availability">Availability</option>
+      <option value="lands">Open ground and lands</option>
       <option value="split">Private land over federal minerals</option>
       <option value="geochem">Geochemistry, by township</option>
       <option value="">Nothing coloured</option>
@@ -86,6 +86,11 @@
       </ul>
       <p id="operations-note" class="note" hidden></p>
       <label class="layer"><input type="checkbox" id="earlier"> Also those entered earlier, fainter</label>
+    </div>
+    <div id="lands-box" hidden>
+      <label class="layer"><input type="checkbox" id="only-open"> Only ground likely open</label>
+      <ul class="key scores" id="lands-key"></ul>
+      <p id="lands-note" class="note"></p>
     </div>
     <ul class="key scores" id="score-key" hidden></ul>
     <p id="score-note" class="note" hidden></p>

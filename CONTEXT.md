@@ -79,6 +79,12 @@ How near open ground lies to claims BLM entered in the last 30, 90, 180 or 365 d
 **Availability**
 The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for fluorite, and other minerals the government may not call metals, it carries a warning. Rare earths are metals (owner, 26 December 2026).
 
+**Open ground and lands**
+The view of the Explorer that shows the land rules at work: ground likely open in the solid colour of its manager, all other land pale, and closed areas hatched with their names.
+
+**Named area**
+An area set apart, such as an ACEC or a wilderness, joined to one piece with one name. Parts more than about 10 km apart are shown as areas of their own.
+
 **Rule**
 A setting of the owner over a land layer, made on the Rules page: Closed, Metals only, Conditional or Open. A layer without one counts as the app reads its source and the law.
 

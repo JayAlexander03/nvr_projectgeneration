@@ -13,10 +13,9 @@ const BUFFER = 64;
 const townshipName = (column) => `CASE WHEN ${column} ~ '^T' THEN regexp_replace(${column}, '(T|R)0+(?=[0-9])', '\\1', 'g')
                                       ELSE 'T' || replace(${column}, ' ', ' R') END`;
 
-// The scores of a cell as tile attributes: a_metal and a_nonmetal for availability,
-// s_metal and s_nonmetal for private land over federal minerals (missing where minerals are not mapped).
+// The scores of a cell as tile attributes: s_metal and s_nonmetal for private land over federal minerals
+// (missing where minerals are not mapped).
 const scoreColumns = (level, id) => `
-  round(l.avail_metal)::int AS a_metal, round(l.avail_nonmetal)::int AS a_nonmetal,
   (SELECT jsonb_build_object('s_metal', round(e.split_metal)::int, 's_nonmetal', round(e.split_nonmetal)::int)
      FROM app.cell_minerals e WHERE e.grid_level = '${level}' AND e.cell_id = ${id}) AS minerals`;
 
@@ -113,13 +112,13 @@ const LAYERS = {
                             -- g_au, g_ag ...: the geochemistry figure. Missing where there are too few samples: that is not zero.
                             (SELECT jsonb_object_agg('g_' || g.commodity_code, round(g.score)::int) FROM app.township_geochem g JOIN app.commodity_shown c ON c.code = g.commodity_code
                               WHERE g.plss_id = t.plss_id AND g.score IS NOT NULL) AS geochem
-                       FROM land.township t LEFT JOIN app.cell_land l ON l.grid_level = 'township' AND l.cell_id = t.plss_id, tile
+                       FROM land.township t, tile
                       WHERE t.geom && tile.box`,
   },
   'section-scores': {
     minzoom: 11, detailFrom: 11,
     sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.section_id, ${scoreColumns('section', 's.section_id')}
-                       FROM land.section s LEFT JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = s.section_id, tile
+                       FROM land.section s, tile
                       WHERE s.geom && tile.box`,
   },
   // Ranked ground, zoomed out: the attributes of app.township_target.
@@ -136,6 +135,36 @@ const LAYERS = {
                      UNION ALL
                      SELECT ${shape('o.geom_nm')}, o.section_id, o.part, 'other', g.found
                        FROM app.section_open o JOIN app.section_target g USING (section_id, part), tile WHERE o.geom_nm IS NOT NULL AND o.geom && tile.box`,
+  },
+  // Open ground and lands: per township zoomed out, then the ground itself with its manager.
+  'township-open': {
+    minzoom: 3, maxzoom: 7, detailFrom: 11,
+    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, o.agency_code, ceil(o.open)::int AS open, ceil(o.open_nm)::int AS open_nm /* a little is not none */
+                       FROM app.township_open o JOIN land.township t USING (plss_id), tile WHERE t.geom && tile.box`,
+  },
+  // `holds` as in section-target.
+  'open-ground': {
+    minzoom: 8, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('coalesce(m.geom, o.geom)')} AS geom, o.part, m.agency_code, CASE WHEN o.geom_nm IS NULL AND o.acres_nm > 0 THEN 'both' ELSE 'metal' END AS holds
+                       FROM app.section_open o JOIN app.open_manager m USING (section_id, part), tile WHERE o.geom && tile.box
+                     UNION ALL
+                     SELECT ${shape('CASE WHEN m.geom IS NULL THEN o.geom_nm ELSE ST_CollectionExtract(ST_Intersection(m.geom, o.geom_nm), 3) END')}, o.part, m.agency_code, 'other'
+                       FROM app.section_open o JOIN app.open_manager m USING (section_id, part), tile WHERE o.geom_nm IS NOT NULL AND o.geom && tile.box`,
+  },
+  // The areas set apart, whole: land.designation holds them cut up.
+  'named-areas': {
+    minzoom: 3, detailFrom: 12,
+    sql: (shape, z) => `SELECT ${shape('a.geom')} AS geom, a.kind, a.status, a.name FROM app.named_area a, tile WHERE a.geom && tile.box AND a.acres >= ${z < 5 ? 20000 : 0}`,
+  },
+  // Where their names go: zoomed out only those of the larger ones. Zoomed in, in the tile of its point and wherever an area fills enough of a tile.
+  'area-names': {
+    minzoom: 3, detailFrom: 3,
+    sql: (shape, z) => (z < 10
+      ? `SELECT ${shape('a.at')} AS geom, a.status, a.label, a.acres FROM app.named_area a, tile WHERE a.label IS NOT NULL AND a.acres >= ${{ 3: 500000, 4: 300000, 5: 150000, 6: 60000, 7: 15000, 8: 3000 }[z] ?? 0} AND a.at && tile.box`
+      : `SELECT ${shape('ST_PointOnSurface(c.g)')} AS geom, c.status, c.label, c.acres
+           FROM (SELECT a.status, a.label, a.acres, a.at && e.b AS home, ST_Area(a.geom) AS area, e.b, ST_ClipByBox2D(a.geom, e.b::box2d) AS g
+                   FROM app.named_area a, (SELECT ST_Envelope(ST_Transform(edge, 4326)) AS b FROM tile) e WHERE a.label IS NOT NULL AND a.geom && e.b) c, tile
+          WHERE NOT ST_IsEmpty(c.g) AND (c.home OR ST_Area(c.g) > 0.03 * ST_Area(c.b))`),
   },
   // Recent staking: the claims of one holder that touch, for each period of src/sync/staking-groups.js. `newest` is in days since 1970.
   'staking-groups': {
@@ -235,7 +264,7 @@ function tileQuery(name, z) {
             SELECT ST_TileEnvelope($1, $2, $3) AS edge,
                    ST_Transform(ST_TileEnvelope($1, $2, $3, margin => ${BUFFER / EXTENT}), 4326) AS box)
           SELECT ST_AsMVT(row, '${name}', ${EXTENT}, 'geom') AS tile
-            FROM (${layer.sql(shape)}) AS row WHERE row.geom IS NOT NULL`;
+            FROM (${layer.sql(shape, z)}) AS row WHERE row.geom IS NOT NULL`;
 }
 
 // Changes when a sync has finished or an edit has changed a score.
