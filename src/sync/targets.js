@@ -442,4 +442,4 @@ async function followLand(db, states) {
   });
 }
 
-module.exports = { syncTargets, followLand, followClaims, rebuildEvidence, stageEvidence, storeEvidence, stageOpen, storeOpen, rebuildClose, rebuildBlocks, isBuilt, reading, judge, isExact, EXACT, joinBlocks, ringOf, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS, DEPOSIT_BIT, FULL_FROM };
+module.exports = { syncTargets, followLand, followClaims, rebuildEvidence, stageEvidence, storeEvidence, samplesSql, stageOpen, storeOpen, rebuildClose, rebuildBlocks, isBuilt, reading, judge, isExact, EXACT, joinBlocks, ringOf, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS, DEPOSIT_BIT, FULL_FROM };

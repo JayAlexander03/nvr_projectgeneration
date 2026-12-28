@@ -4,6 +4,7 @@
 const { countsFor, showsUncounted } = require('./scores');
 
 const { RANK } = require('./ranked');
+const { PLACES, NEAR_FROM, FAR_FROM } = require('./samples');
 
 const EXTENT = 4096;
 const BUFFER = 64;
@@ -272,13 +273,18 @@ const LAYERS = {
     minzoom: 6, detailFrom: 12,
     sql: (shape) => `SELECT ${shape('f.geom')} AS geom, f.name, f.trace FROM geo.young_fault f, tile WHERE f.geom && tile.box`,
   },
-  // Samples with their place among those of the same kind and method: r_au, r_ag ... And v_f, the fluorine in ppm.
+  // Samples with their place, 0 to 100, among those of their kind and method: r_au, r_ag ... for the commodities on show.
+  // Zoomed out only the strongest (src/sync/sample-dots.js).
   samples: {
-    minzoom: 10, detailFrom: 10,
-    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.medium, round(p.au_rank)::int AS r_au, round(p.ag_rank)::int AS r_ag,
-                            round(p.cu_rank)::int AS r_cu, round(p.ree_rank)::int AS r_ree, CASE WHEN p.f > 0 THEN round(p.f)::int END AS v_f
-                       FROM geo.sample p, tile
-                      WHERE NOT p.corner_only AND (coalesce(p.au_rank, p.ag_rank, p.cu_rank, p.ree_rank) IS NOT NULL OR p.f > 0) AND p.geom && tile.box`,
+    minzoom: FAR_FROM, detailFrom: FAR_FROM,
+    sql: (shape, z) => (z < NEAR_FROM
+      ? `SELECT ${shape('g.geom')} AS geom, g.sample_id::int AS id, g.medium, g.found
+           FROM (SELECT f.sample_id, f.medium, f.geom, jsonb_object_agg('r_' || f.mineral_code, f.place) AS found
+                   FROM app.sample_far f JOIN app.commodity_shown c ON c.code = f.mineral_code, tile WHERE f.zoom = ${z} AND f.geom && tile.box GROUP BY 1, 2, 3) g, tile`
+      : `SELECT ${shape('p.geom')} AS geom, p.id::int AS id, p.medium, f.found
+           FROM geo.sample p CROSS JOIN tile CROSS JOIN LATERAL (
+             SELECT jsonb_object_agg('r_' || x.code, floor(x.place)::int) AS found FROM ${PLACES} x JOIN app.commodity_shown c ON c.code = x.code) f
+          WHERE NOT p.corner_only AND f.found IS NOT NULL AND p.geom && tile.box`),
   },
 };
 

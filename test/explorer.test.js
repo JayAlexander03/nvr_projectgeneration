@@ -241,18 +241,18 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
   const read = async () => (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
   let place = await read();
   assert.deepEqual(place.estate, { mapped: false, classes: [], under: null });
-  assert.deepEqual([place.geochem.figures, place.geochem.samples.au], [[], { total: 0, nearest: [] }]);
+  assert.deepEqual([place.geochem.figures, place.geochem.samples.au], [[], undefined]);
 
   await pool.query("UPDATE land.section SET state = 'UT'");
   await pool.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('minerals_ut', 'ok', now())");
   await pool.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_ut', 'UT', 'X', 'hardrock', ${box(-117, 39, 0.005, 0.01)})`);
   await pool.query("INSERT INTO app.cell_minerals VALUES ('section', 'NV210260N0480E0SN010', 50, 25, 10, 0)");
   await pool.query("INSERT INTO app.township_geochem VALUES ('NV210260N0480E0', 'au', 7, 81, 20), ('NV210260N0480E0', 'cu', 2, NULL, 0)");
-  await pool.query(`INSERT INTO geo.sample (sample_key, medium, au, au_rank, f, more_than, corner_only, geom) VALUES
-    ('a', 'sediment', 0.02, 91, 1200, '{f}', false, ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326)),
-    ('b', 'rock', -10, NULL, NULL, '{}', false, ST_SetSRID(ST_MakePoint(-116.997, 39.004), 4326)),
-    ('c', 'soil', 5, 99, NULL, '{}', true, ST_SetSRID(ST_MakePoint(-116.997, 39.004), 4326)),
-    ('d', 'soil', 5, 99, NULL, '{}', false, ST_SetSRID(ST_MakePoint(-116, 39.004), 4326))`);
+  await pool.query(`INSERT INTO geo.sample (sample_key, medium, au, au_rank, f, f_rank, more_than, corner_only, geom) VALUES
+    ('a', 'sediment', 0.02, 91, 1200, 88, '{f}', false, ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326)),
+    ('b', 'rock', -10, NULL, NULL, NULL, '{}', false, ST_SetSRID(ST_MakePoint(-116.997, 39.004), 4326)),
+    ('c', 'soil', 5, 99, NULL, NULL, '{}', true, ST_SetSRID(ST_MakePoint(-116.997, 39.004), 4326)),
+    ('d', 'soil', 5, 99, NULL, NULL, '{}', false, ST_SetSRID(ST_MakePoint(-116, 39.004), 4326))`);
   await finishSync();
   const { version } = await readSetup(pool);
   place = await read();
@@ -261,8 +261,8 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
   assert.deepEqual(place.estate.under, { split: 50, metal: 25, nonMetal: 10, unshown: 0 });
   assert.deepEqual(place.geochem.figures.map((x) => [x.code, x.sites, x.score]).sort(), [['au', 7, 81], ['cu', 2, null]]);
   // A value that says nothing, a sample placed only on a map corner and one far away are left out.
-  assert.deepEqual(place.geochem.samples.au.nearest.map((x) => [x.id, x.rank]), [['a', 91]]);
-  assert.deepEqual(place.geochem.samples.f.nearest[0].values, [{ element: 'f', ppm: 1200, more: true }]);
+  assert.deepEqual([place.geochem.samples.au.total, place.geochem.samples.au.strongest.map((x) => [x.medium, x.place])], [1, [['sediment', 91]]]);
+  assert.deepEqual(place.geochem.samples.f.strongest[0].values, [{ element: 'f', ppm: 1200, more: true }]);
   const tile = async (name, z) => { const [, x, y] = tileAt(-116.997, 39.003, z); return Buffer.from(await (await fetch(`${base}/tiles/${name}/${z}/${x}/${y}.pbf?v=${version}`)).arrayBuffer()); };
   await goodGround();
   let t = await tile('township-target', 9);

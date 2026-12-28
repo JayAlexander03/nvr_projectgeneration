@@ -11,6 +11,7 @@ const { mappedStates } = require('./sync/cell-minerals');
 const { near, GRID } = require('./sync/scores');
 const { labelOf } = require('./rules-page');
 const { TESTED, FAILED, UNTESTED } = require('./sync/geochem');
+const { samplesNear } = require('./samples');
 const { layerList, dataVersion, townshipName } = require('./tiles');
 
 // A surface manager or designation next door that only shares a boundary
@@ -79,7 +80,7 @@ async function readSetup(db) {
     version: await dataVersion(db), // in the tile addresses, so the browser drops its own copies too
     scored: await scoredAt(db),
     mineralStates: await mappedStates(db),
-    geochem: { tested: TESTED, failed: FAILED, untested: UNTESTED },
+    geochem: { tested: TESTED, failed: FAILED, untested: UNTESTED, dots: (await db.query('SELECT EXISTS (SELECT 1 FROM app.sample_far) AS yes')).rows[0].yes },
     sampled: (await db.query('SELECT EXISTS (SELECT 1 FROM app.township_geochem) AS yes')).rows[0].yes,
     claims: { ...claims, asOf },
     withdrawalsWithoutShape: hidden,
@@ -181,30 +182,10 @@ async function nearbyMinerals(db, sectionId, km) {
   return rows;
 }
 
-// The geochemistry of a section: the figure of its township, and the nearest samples with a value that says something.
-const SAMPLES = 8;
-async function readGeochem(db, section, km) {
-  const figures = (await db.query('SELECT commodity_code AS code, sites, blank_sites AS blanks, score::float8 AS score, top_share::float8 AS "topShare" FROM app.township_geochem WHERE plss_id = $1', [section.plss_id])).rows;
-  const { rows } = await db.query(
-    `SELECT p.sample_key AS id, p.medium, p.collected, p.more_than AS "moreThan", p.au::float8, p.ag::float8, p.cu::float8, p.la::float8, p.ce::float8, p.y::float8, p.f::float8,
-            p.au_rank::float8 AS r_au, p.ag_rank::float8 AS r_ag, p.cu_rank::float8 AS r_cu, p.ree_rank::float8 AS r_ree,
-            ST_Distance(p.geom::geography, s.geom::geography) / 1000 AS km
-       FROM land.section s JOIN geo.sample p ON p.geom && ${around('s.geom', '$2::float8')} AND ${near('p.geom', 's.geom', '$2::float8')}
-      WHERE s.section_id = $1 AND NOT p.corner_only ORDER BY km, p.sample_key`,
-    [section.section_id, km]
-  );
-  const samples = {};
-  for (const code of ['au', 'ag', 'cu', 'ree', 'f']) {
-    const usable = rows.filter((r) => (code === 'f' ? r.f !== null : r['r_' + code] !== null));
-    samples[code] = {
-      total: usable.length,
-      nearest: usable.slice(0, SAMPLES).map((r) => ({
-        id: r.id, medium: r.medium, km: r.km, rank: r['r_' + code] ?? null,
-        values: (code === 'ree' ? ['la', 'ce', 'y'] : [code]).map((e) => ({ element: e, ppm: r[e], more: r.moreThan.includes(e) })),
-      })),
-    };
-  }
-  return { figures, samples, minSites: Number(await getSetting(db, 'geochem_min_sites')) };
+// The geochemistry of a section: the figure of its township, and the samples near it. Of a point where there is no section, the samples only.
+async function readGeochem(db, section, here, args, km, clicked) {
+  const figures = !section ? [] : (await db.query('SELECT commodity_code AS code, sites, blank_sites AS blanks, score::float8 AS score, top_share::float8 AS "topShare" FROM app.township_geochem WHERE plss_id = $1', [section.plss_id])).rows;
+  return { figures, samples: await samplesNear(db, { here, args, km, clicked, around, near }), minSites: Number(await getSetting(db, 'geochem_min_sites')) };
 }
 
 // Analyses near a section, per commodity shown: the richest first, as they were taken of what looked best. What was worked up
@@ -334,7 +315,10 @@ async function rulesAt(db, area, args) {
   return Promise.all(rows.map(async ({ layer, category, state, item, ...r }) => ({ ...r, label: await labelOf(db, { layer, category, state, item }) })));
 }
 
-async function readPlace(db, lon, lat) {
+// `sample`: the one whose dot was clicked. Its own position counts, as a dot on the map is off by up to some hundred metres.
+async function readPlace(db, lon, lat, sample = null) {
+  const dot = sample === null ? null : (await db.query('SELECT ST_X(geom) AS lon, ST_Y(geom) AS lat FROM geo.sample WHERE id = $1', [sample])).rows[0];
+  if (dot) ({ lon, lat } = dot);
   const pointAt = (i) => 'ST_SetSRID(ST_MakePoint($' + i + '::float8, $' + (i + 1) + '::float8), 4326)';
   const point = pointAt(1);
   const section = (
@@ -483,7 +467,7 @@ async function readPlace(db, lon, lat) {
     ranked: section ? await readRanked(db, section.section_id) : null,
     candidates,
     estate: { mapped, classes: estate, under },
-    geochem: section ? await readGeochem(db, section, scores.nearbyKm) : null,
+    geochem: await readGeochem(db, section, ...asked, Number(await getSetting(db, 'nearby_km')), sample),
     minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
     deposits: section ? await nearbyDeposits(db, section.section_id, scores.nearbyKm) : [],
     assays: section ? await nearbyAssays(db, section.section_id, scores.nearbyKm) : {},

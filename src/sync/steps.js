@@ -27,6 +27,7 @@ const { SOURCES: ESTATE_SOURCES, syncMineralEstate } = require('./mineral-estate
 const { syncCellMinerals } = require('./cell-minerals');
 const { syncLandRules, waiting } = require('./land-rules');
 const { syncGeochem, syncTownshipGeochem } = require('./geochem');
+const { syncSampleDots } = require('./sample-dots');
 const { createScienceBase } = require('../sciencebase');
 const { syncPrices } = require('./prices');
 const { syncDeposits } = require('./deposits');
@@ -90,6 +91,8 @@ const STEPS = {
   // The USGS samples are read again only when the USGS changed them.
   geochem: { source: 'usgs_geochem', run: syncGeochem },
   'township-geochem': { source: 'township_geochem', after: ['geochem', 'grid'], run: syncTownshipGeochem },
+  // The same samples as dots of the Geology view. Shown only.
+  'sample-dots': { source: 'sample_dots', after: ['geochem'], run: syncSampleDots },
   // The USGS publishes prices once a year: each sync asks whether there is a new file. No score reads them.
   prices: { source: 'usgs_prices', run: (db) => syncPrices(createScienceBase())(db) },
   // Metal prices of the day. The bank publishes in the morning of Chile, so half a day apart catches each one.

@@ -240,6 +240,24 @@
           <li><span class="fault-line young"></span>Moved in the last 2.6 million years. From zoom 6, names from zoom 9</li>
         </ul>
       </details>
+      <details class="group" data-panel="geochemistry" open>
+        <summary>Geochemistry <span class="on-count"></span></summary>
+        <label class="layer"><input type="checkbox" data-group="samples"> <span id="samples-name">Samples</span></label>
+        <div id="samples-box" class="under">
+          <label class="layer"><input type="checkbox" data-medium="rock"></label>
+          <label class="layer"><input type="checkbox" data-medium="soil"></label>
+          <label class="layer"><input type="checkbox" data-medium="sediment"></label>
+          <ul class="key sample-classes"></ul>
+          <p class="note sample-note"></p>
+        </div>
+        <label class="layer"><input type="checkbox" data-group="assays"> More analyses</label>
+        <ul class="key" data-for="assays">
+          <li><span class="square low"></span><span id="assay-low"></span></li>
+          <li><span class="square high"></span><span id="assay-high"></span></li>
+          <li><span class="square top"></span><span id="assay-top"></span></li>
+          <li>Earth MRI, New Mexico and old Oregon assays. Oregon's lie in the middle of the section, or quarter section, they name. From zoom 8.</li>
+        </ul>
+      </details>
       <details class="group" data-panel="geophysics">
         <summary>Geophysics <span class="on-count"></span></summary>
         <label for="overlay" class="unseen">Geophysics overlay</label>
@@ -254,21 +272,7 @@
       </details>
       <details class="group" data-panel="reference">
         <summary>For reference <span class="on-count"></span></summary>
-        <p class="note">The Rules page says which samples count as evidence. The rest ranks nothing.</p>
-        <label class="layer"><input type="checkbox" data-group="samples"> Geochemical samples</label>
-        <ul class="key" data-for="samples">
-          <li><span class="dot low"></span><span id="sample-low"></span></li>
-          <li><span class="dot high"></span><span id="sample-high"></span></li>
-          <li><span class="dot top"></span><span id="sample-top"></span></li>
-          <li>Rock samples have a dark edge. From zoom 10.</li>
-        </ul>
-        <label class="layer"><input type="checkbox" data-group="assays"> More analyses</label>
-        <ul class="key" data-for="assays">
-          <li><span class="square low"></span><span id="assay-low"></span></li>
-          <li><span class="square high"></span><span id="assay-high"></span></li>
-          <li><span class="square top"></span><span id="assay-top"></span></li>
-          <li>Earth MRI, New Mexico and old Oregon assays. Oregon's lie in the middle of the section, or quarter section, they name. From zoom 8.</li>
-        </ul>
+        <p class="note">Nothing here is ranked.</p>
         <label class="layer"><input type="checkbox" data-group="reports"> Technical reports</label>
         <ul class="key" data-for="reports">
           <li><span class="sheet"></span>Project with a report on the commodity picked, from Nevada's survey and nearly all there. From zoom 5</li>

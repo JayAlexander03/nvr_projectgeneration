@@ -86,6 +86,8 @@ const ROUTINE = [
   /^Of [\d,]+ sections, [\d,]+ have a matching mineral record nearby and [\d,]+ recent staking nearby\.$/,
   /^[\d,]+ areas of rock and [\d,]+ pieces of faults, from \d+ maps\.$/,
   /^[\d,]+ pieces of young faults in the covered states\.$/,
+  /^The samples have not changed since the last time\.$/,
+  /^[\d,]+ samples can be drawn, [\d,]+ of them in the highest tenth for one mineral or more\.$/,
   /^Shown only: no ranking reads them\.$/,
   /^[\d,]+ claims, [\d,]+ of them closed by \d{4}-\d\d-\d\d\.$/,
   /^[\d,]+ name no section of the covered states\.$/,

@@ -106,6 +106,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/deposits.js` | Step `deposits`: the USGS list of known deposits. No score reads it |
 | `src/sync/mineral-estate.js`, `src/sync/cell-minerals.js` | Steps `minerals-*`: who owns the minerals in seven states; step `cell-minerals`: the shares per township and section |
 | `src/sync/geochem.js` | Steps `geochem` and `township-geochem`: USGS samples, their ranks, and a figure per township |
+| `src/samples.js`, `src/sync/sample-dots.js`, `public/geochem.js` | The samples as dots: their places, what is drawn zoomed out (step `sample-dots`, migrations 064 and 065), the key and the part of the report |
 | `db/migrations/044_shown_beside_the_scores.sql`, `src/sync/assays.js`, `src/sync/reports.js`, `src/sync/potential.js`, `src/sync/oregon-text.js` | Six sources shown beside the scores, never in them: tables `geo.assay`, `geo.assay_value`, `geo.report`, `geo.potential`, `app.assay_level`, the column `geo.mrds.geology`; steps `assays-emri`, `assays-nm`, `assays-or`, `reports-nv`, `potential-ut` |
 | `src/sync/steps.js` | The 77 sync steps in running order; add new ones here |
 | `scripts/sync.js` | `npm run sync` runs every step, due or not (states and grid only when missing); `npm run sync -- <step>` runs one. Only `npm start` keeps to the steps that are due |
@@ -988,7 +989,7 @@ Step 3 of the five. The view "Open ground and lands" of the Explorer; the owner 
 
 ### Geophysics overlays, 28 December 2026
 
-The first part of step 4 of the five. Rock units and faults are built too (below); the geochemistry of that step is not. The owner wants pictures only for now: no value is read from them, and nothing is ranked by them.
+The first part of step 4 of the five. Rock units and faults, and the geochemistry, are built too (below). The owner wants pictures only for now: no value is read from them, and nothing is ranked by them.
 
 - **Six pictures**, one at a time, over any view (Layers, Geophysics), with a slider for their strength: magnetic; Bouguer gravity; isostatic gravity of Nevada only; and from the radiometric survey potassium, thorium and uranium. It lies over the land managers and under everything else. While one is on, the claims per township are left out where it lies, since they would hide it; in "Open ground and lands" the open ground is striped instead of filled from zoom 8; while a candidate is outlined no picture is drawn, because the pale cells would take its colours.
 - **Made by `npm run geophysics`**, by hand, not by the sync: it copies two files of the USGS (151 MB, checked against their checksums), the three radiometric grids (30 MB) and 24 pictures of the Nevada Bureau of Mines and Geology, and draws tiles into `data/geophysics`. That folder is in neither git nor the backup: on a new PC, run it again. Afterwards the app asks no outside server for them.
@@ -1002,7 +1003,7 @@ The first part of step 4 of the five. Rock units and faults are built too (below
 
 ### Geology: rock units and faults, 28 December 2026
 
-The second part of step 4. The geochemistry of that step is not built.
+The second part of step 4.
 
 - **The view "Geology"**: rock units in the colours of the USGS, their contacts from zoom 7 and symbols from zoom 10, active claims over them. The key lists only the units in view, youngest first. Stripes (a tick, on at first) show the ground likely open from zoom 8, with a dotted edge where it is partly claimed. Over a geophysics picture the units lose their colour and keep contacts and symbols.
 - **Faults** are two ticks under Layers, Faults, and can lie over any view. Those of the geologic maps go with the Geology view until the geologist ticks or unticks them: solid, dashed where the place is less sure, dotted under younger ground, heavier for thrust, reverse and detachment. The young faults (moved in the last 2.6 million years, with names) are off at first and drawn from zoom 6.
@@ -1014,9 +1015,24 @@ The second part of step 4. The geochemistry of that step is not built.
 - `USGS_Faults` on the owner's list was not loaded: it covers southern California only.
 - **An independent review** found 13 faults: 12 are mended; the last (taking a state off the list stops the step) cannot happen from the app and was left.
 
+### Geochemistry: samples as dots, 28 December 2026 (migrations 064 and 065)
+
+The last part of step 4, built after step 5. With it all five steps are built.
+
+- **On the map**: the USGS samples of the commodity picked. The shape is the kind (rock, soil, stream sediment), the colour the place among samples of the same kind and method: highest 5%, highest 10%, upper half, the rest. A tick for each kind, with what the Rules page makes of it. On with the Geology view until the geologist ticks or unticks it, and possible over any other view (Layers, Geochemistry).
+- **Upper half means the same as in Ranked ground**: a sample in which nothing was found stays below it. A test compares the two (`test/samples.test.js`). No ranking changed.
+- **Zoomed out** (below zoom 10) only the highest 10%, one dot for several (`app.sample_far`), from step `sample-dots`: about two minutes, and at once when the samples have not changed. Much sampled ground therefore shows more dots.
+- **The report** counts the samples of each kind and lists the eight strongest; a dot that was clicked goes first, with its value.
+- **Crude methods**: 273,220 gold and 218,893 silver samples were measured by a method that sees only rich ones, and nothing was found. They have no place, but are drawn small and hollow and counted in the report: without them the few finds look common (all silver finds by such methods in stream sediment stand in the highest tenth).
+- **Rare earths**: `ree_rank` is the average of three places, so only 6 to 7% reached 90. The dots use `ree_place`, the average placed again; it never crosses 50, so it agrees with the ranking.
+- **Off the grid**: about 11,600 samples lie where no section is mapped. A click on such a dot still tells what it is.
+- **An independent review** found these three and eight smaller faults, all mended.
+- **For 27 minerals beyond the five followed** the places are kept but not the values, so the report gives the place only. To have the values, `src/sync/geochem.js` must store them and read the source again.
+- "More analyses" (Earth MRI, New Mexico, Oregon) moved to the same group; they keep their own squares and scale. The view "Geochemistry, by township" is unchanged.
+
 ### Closed claims by company, 28 December 2026
 
-Step 5 of the five, built before the geochemistry of step 4, which is still open.
+Step 5 of the five.
 
 - **The view**: quarter sections from zoom 9 and townships further out, coloured by when the last claim there closed (up to 5, 10, 20 years ago, and older). A slider picks 5, 10, 20 years or since 1976. The eight largest holders in view have an outline and a name; the list in the panel leads to them. Stripes show the ground likely open. Ground whose holder BLM hides or does not name is behind a tick, off at first.
 - **The report** has a part "Who held it before": each holder of the section, with its claims, claim names, the last closing, company page and website. First in this view, folded in the others.

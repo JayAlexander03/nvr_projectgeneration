@@ -62,7 +62,7 @@ The two kinds of mining claim. A lode claim holds minerals in solid rock, a plac
 A deposit on the USGS list of critical mineral deposits. Shown as a diamond, and one of the three kinds of evidence.
 
 **Geochemistry**
-The samples of rock, soil, stream sediment and heavy mineral concentrates. A good one near a section can count as evidence. The 0 to 100 figure of a township, where its sediment and soil samples stand among all of the same kind and method, is only shown.
+The samples of rock, soil, stream sediment and heavy mineral concentrates. A good one near a section can count as evidence. The 0 to 100 figure of a township, where its sediment and soil samples stand among all of the same kind and method, is only shown. On the map each sample is a dot, coloured by its place among all of the same kind and method.
 
 **Analysis**
 A laboratory result of one sample from Earth MRI, New Mexico or Oregon. It counts as evidence like a sample of the USGS, and feeds no township figure.

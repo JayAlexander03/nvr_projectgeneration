@@ -358,9 +358,9 @@ textarea { padding: 8px 10px; resize: vertical; }
 .dot.notice { background: #0b62c4; }
 .dot.plan { background: #1c2018; }
 .dot.uncounted { background: #fff; box-shadow: inset 0 0 0 2px #00798c, 0 0 0 1px rgb(0 0 0 / .2); }
-.dot.low { background: #b9b3a5; }
-.dot.high { background: #d08a1e; }
-.dot.top { background: #8c1c13; }
+.sample-icon { flex: none; width: 16px; height: 16px; vertical-align: -3px; }
+.under { margin-left: 22px; }
+.under .key { margin-left: 0; }
 .swatch.hardrock { background: rgb(0 121 140 / .4); }
 .swatch.leased { background: rgb(122 82 48 / .4); }
 .swatch.potential-high { background: rgb(138 75 8 / .45); border: 1.6px solid #8a4b08; }

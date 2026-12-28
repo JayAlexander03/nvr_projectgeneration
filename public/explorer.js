@@ -7,6 +7,7 @@ import { createStaking, emptyPoints, groupCard, operationCard, periodText, staki
 import { EDGES, MANAGERS, createLands, landAreas, landGround, landManagers } from '/lands.js';
 import { createPast, pastBlock, pastFills, pastMarks, pastSources, yearsText } from '/past.js';
 import { FAULT_GROUPS, createRocks, faultLines, rockBlock, rockFills } from '/rocks.js';
+import { MEDIA, createSamples, drawKey, sampleBlock, sampleLayers } from '/geochem.js';
 import { HUES, KIND_WORDS, createRanked, hatched, targetLayers } from '/ranked.js';
 
 const $ = (id) => document.getElementById(id);
@@ -81,7 +82,6 @@ const ESTATE = {
 const WHY_NOT = { placer: 'black sand or placer', phosphate: 'part of phosphate rock', trace: 'probably only a trace', sample: 'a sample without a known resource',
   group: 'a point for deposits that are listed one by one', place: 'the source gives two places for it', beside: 'a mine next to it counts already' };
 const DEPOSITS = { lode: ['lode', 'In solid rock: held by a lode claim'], placer: ['placer', 'In loose sand or gravel: held by a placer claim'], both: ['lode and placer', 'The source names both'] };
-const ELEMENTS = { au: 'Au', ag: 'Ag', cu: 'Cu', la: 'La', ce: 'Ce', y: 'Y', f: 'F' };
 
 // Map colours. The interface colours are in app.css.
 const COLOR = {
@@ -151,11 +151,12 @@ const state = {
   onlyOpen: Boolean(saved.onlyOpen), // of open ground and lands
   rocksOpen: saved.rocksOpen !== false, // of geology: stripes over the ground likely open
   years: [5, 10, 20, 0].includes(saved.years) ? saved.years : 10, pastOpen: saved.pastOpen !== false, pastHidden: Boolean(saved.pastHidden), // of closed claims: the period, stripes over the ground likely open, and holders BLM hides
+  media: Array.isArray(saved.media) ? MEDIA.map(([m]) => m).filter((m) => saved.media.includes(m)) : MEDIA.map(([m]) => m), // the kinds of sample drawn
   overlay: typeof saved.overlay === 'string' ? saved.overlay : '', strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : 60, // the geophysics picture, and how strong in percent
 };
 const remember = () => {
   try {
-    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, carried: state.carried, shut: state.shut, operations: state.operations, earlier: state.earlier, onlyOpen: state.onlyOpen, rocksOpen: state.rocksOpen, years: state.years, pastOpen: state.pastOpen, pastHidden: state.pastHidden, overlay: state.overlay, strength: state.strength }));
+    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, carried: state.carried, shut: state.shut, operations: state.operations, earlier: state.earlier, onlyOpen: state.onlyOpen, rocksOpen: state.rocksOpen, years: state.years, pastOpen: state.pastOpen, pastHidden: state.pastHidden, media: state.media, overlay: state.overlay, strength: state.strength }));
     sessionStorage.setItem('nvr.explorer.colour', state.colour);
   } catch { /* private window */ }
 };
@@ -169,6 +170,7 @@ let ranked = null; // the colours of ranked ground, once the map is up
 let staking = null; // recent staking, once the map is up
 let lands = null; // open ground and lands, once the map is up
 let rocks = null; // geology, once the map is up
+let samples = null; // the dots of the samples, once the map is up
 let past = null; // closed claims by company, once the map is up
 let outline = null; // the outline mode, once the map is up
 const outlining = () => outline !== null && outline.active;
@@ -270,9 +272,7 @@ function buildStyle() {
 
     { id: 'assays', type: 'symbol', ...from('assays'), minzoom: 8, layout: {
       'icon-image': 'assay-low', 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.35, 11, 0.6, 14, 1], 'icon-allow-overlap': true } },
-    { id: 'samples', type: 'circle', ...from('samples'), minzoom: 10, paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2, 14, 5],
-      'circle-stroke-color': ['match', ['get', 'medium'], 'rock', COLOR.ink, '#ffffff'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 13, 1.2] } },
+    ...sampleLayers,
     { id: 'minerals-uncounted', type: 'circle', ...from('mrds'), minzoom: 8, paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 1.5, 11, 3, 14, 5], 'circle-color': '#ffffff',
       'circle-stroke-color': ['match', ['coalesce', ['get', 'deposit_kind'], ''], ['placer', 'both'], COLOR.placer, COLOR.mineral], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 2] } },
@@ -325,10 +325,11 @@ function addLabels() {
   }
 }
 
-const OFF_AT_FIRST = ['samples', 'assays', 'reports', 'potential', 'survey-places', 'districts', 'estate', 'open-withdrawals', 'young-faults'];
+const OFF_AT_FIRST = ['assays', 'reports', 'potential', 'survey-places', 'districts', 'estate', 'open-withdrawals', 'young-faults'];
 // Active claims are always drawn: no ground is judged without them.
-// Until the geologist ticks or unticks them, faults go with the Geology view.
-const isOn = (group) => group === 'claims' || (state.layers[group] ?? (group === 'faults' ? state.colour === 'rocks' : !OFF_AT_FIRST.includes(group)));
+// Until the geologist ticks or unticks them, these go with the Geology view.
+const WITH_ROCKS = ['faults', 'samples'];
+const isOn = (group) => group === 'claims' || (state.layers[group] ?? (WITH_ROCKS.includes(group) ? state.colour === 'rocks' : !OFF_AT_FIRST.includes(group)));
 // Fills that would hide or be mistaken for the colours of the scores.
 const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill', 'estate-fill', 'potential-fill'];
 const UNDER_CELLS = [...UNDER_SCORES, 'designations-fill', 'wsa-fill', 'withdrawals-fill'];
@@ -394,20 +395,20 @@ function drawPanel() {
     else if (group === 'claims' && !isUnder('claims-fill')) { if (overlay()) key.append(el('li', { className: 'drawn' }, 'Claims per township are left out where the geophysics picture lies')); }
     else if (left.length < GROUPS[group].length) key.append(el('li', { className: 'drawn' }, 'Outlines only ' + why + (group === 'claims' ? ', from zoom 10' : '')));
   }
-  for (const panel of document.querySelectorAll('#layers .group')) {
+  for (const panel of document.querySelectorAll('#layers .group, #panel [data-panel="geochemistry"]')) {
     if (panel.dataset.panel === 'geophysics') { panel.querySelector('.on-count').textContent = overlay() ? 'on' : ''; continue; }
     const boxes = [...panel.querySelectorAll('input[data-group]')];
     panel.querySelector('.on-count').textContent = boxes.filter((box) => box.checked).length + ' of ' + boxes.length + ' on';
   }
 }
 
-// The commodities whose geochemical samples can be drawn one by one, and those with a figure per township.
-const isSampled = (c) => ['au', 'ag', 'cu', 'ree', 'f'].includes(c.code);
+// The commodities whose samples can be compared, and those with a figure per township.
+const isSampled = (c) => c.code === 'f' || hasFigure(c);
 // What the samples were measured for, where it is not the mineral itself.
 const measured = (c) => ({ ree: 'lanthanum, cerium and yttrium', f: 'fluorine', magnesite: 'magnesium', ba: 'barium' }[c.code] ?? c.name.toLowerCase());
 const hasFigure = (c) => c.code in setup.geochem.tested;
 const figureTest = (c) => 'Tested against known mines it scores ' + setup.geochem.tested[c.code].toFixed(2) + ', where 0.5 is chance and 1 is perfect.';
-const noFigure = (c) => (c.code === 'f' ? 'There is no township figure for fluorite: fluorine was measured in too few samples. Tick Geochemical samples, under For reference, to see them.'
+const noFigure = (c) => (c.code === 'f' ? 'There is no township figure for fluorite: fluorine was measured in too few samples. Tick the samples, under Geochemistry, to see them.'
   : setup.geochem.failed.includes(c.code) ? 'No figure for ' + c.name.toLowerCase() + ': in the samples it is no higher at the known mines than elsewhere, so it would mislead.'
     : setup.geochem.untested.includes(c.code) ? 'No figure for ' + c.name.toLowerCase() + ': too few mines of it are known to test whether the samples say anything.'
       : ['p', 'na'].includes(c.code) ? 'No figure for ' + c.name.toLowerCase() + ': it is leased, not staked, so none was worked out.'
@@ -462,6 +463,9 @@ function applyScores() {
   const isLands = state.colour === 'lands';
   const isRocks = state.colour === 'rocks';
   const isPast = state.colour === 'past';
+  // Part of the Geology view, so its key stands by the rock units there; in the other views it is a layer like the rest.
+  const chemistry = document.querySelector('#panel [data-panel="geochemistry"]');
+  if (inRocks()) $('rocks-box').after(chemistry); else document.querySelector('#layers [data-panel="geophysics"]').before(chemistry);
   $('score-note').hidden = !steps && !((isRanked || isStaking || isLands || isRocks || isPast) && (!isScored || outlining()));
   if (outlining()) $('score-note').textContent = 'The view is not coloured while a candidate is outlined.';
   else if (isRanked && !isScored) $('score-note').textContent = 'Not ranked yet: run a sync from Data health.';
@@ -475,8 +479,9 @@ function applyScores() {
   applyStaking();
   applyPast();
   applyLands();
-  for (const box of document.querySelectorAll('#panel input[data-group="faults"]')) box.checked = isOn('faults');
-  for (const group of ['claims', 'surface', 'estate', 'potential', 'designations', 'withdrawals', 'faults']) applyVisibility(group);
+  for (const group of WITH_ROCKS) document.querySelector('#panel input[data-group="' + group + '"]').checked = isOn(group);
+  for (const group of ['claims', 'surface', 'estate', 'potential', 'designations', 'withdrawals', ...WITH_ROCKS]) applyVisibility(group);
+  drawSamples();
   drawPanel();
 }
 
@@ -718,7 +723,6 @@ function applyCommodity() {
     : 'The USGS list names no ' + c.name.toLowerCase() + ' deposit here: it is a list of critical minerals, so no mark does not mean no deposit';
   for (const li of document.querySelectorAll('.deposit-kinds')) li.hidden = !listed;
   $('minerals-key').textContent = c.name + ' mines and occurrences, from zoom 8';
-  drawSamples(c);
   drawAssays(c);
   map.setFilter('reports', ['has', 'c_' + c.code]);
   $('outline-start').disabled = Boolean(refusal());
@@ -728,14 +732,13 @@ function applyCommodity() {
   if (lastPlace) drawReport(lastPlace);
 }
 
-// Samples of the commodity picked: by their place among like samples, or for fluorine by the amount.
-function drawSamples(c) {
-  const [field, high, top] = c.code === 'f' ? ['v_f', 1000, 5000] : ['r_' + c.code, 80, 95];
-  map.setFilter('samples', ['has', field]);
-  map.setPaintProperty('samples', 'circle-color', ['step', ['coalesce', ['get', field], 0], '#b9b3a5', high, '#d08a1e', top, '#8c1c13']);
-  const texts = !isSampled(c) ? ['Single samples are only kept for gold, silver, copper, rare earth elements and fluorite'] : c.code === 'f' ? ['Fluorine under 1,000 ppm', '1,000 to 4,999 ppm', '5,000 ppm and more']
-    : [c.name + ': like most samples of its kind and method', 'Higher than 80% of them', 'Higher than 95% of them'];
-  ['low', 'high', 'top'].forEach((id, i) => { $('sample-' + id).textContent = texts[i] ?? ''; $('sample-' + id).closest('li').hidden = texts[i] === undefined; });
+// The dots of the commodity picked, and their key.
+function drawSamples() {
+  const c = commodity();
+  $('samples-name').textContent = 'Samples: ' + measured(c);
+  $('samples-box').hidden = !isOn('samples');
+  drawKey({ el }, { box: $('samples-box'), media: state.media, roles: setup.ranked.rules.samples, zoom: map.getZoom(), reason: isSampled(c) ? '' : noFigure(c), isReady: setup.geochem.dots, outlining: outlining() });
+  if (samples) samples.apply({ code: c.code, media: state.media });
 }
 
 // What the laboratory measured is the element: fluorite is about half fluorine. Rare earths are all of them here, not three.
@@ -1032,36 +1035,16 @@ function surveyBlock(place) {
     districts.length === 0 ? null : el('p', { className: 'note' }, 'Outlines drawn by the survey, partly around mines the app counts already. The app does not use them to find ground.'));
 }
 
-const ppm = (v) => {
-  const n = Math.abs(v.ppm);
-  return (v.ppm < 0 ? 'less than ' : v.more ? 'more than ' : '') + (n >= 100 ? count(Math.round(n)) : String(Number(n.toPrecision(3)))) + ' ppm';
-};
-
-// A sample in which nothing was found is not known to beat any other; of rare earths, one or two of three may be missing.
-function higherThan({ rank, values }) {
-  const missing = values.filter((v) => v.ppm < 0).length;
-  return missing === values.length ? 'not found' : (missing > 0 ? 'about ' : '') + Math.round(rank) + '%';
-}
-
 function geochemBlock(place) {
   const c = commodity();
-  const { figures, samples, minSites } = place.geochem;
+  const { figures, samples: found, minSites } = place.geochem;
   const f = figures.find((x) => x.code === c.code);
-  const near = samples[c.code] ?? { total: 0, nearest: [] };
   const what = measured(c);
-  if (!isSampled(c) && !hasFigure(c)) return block('Geochemistry', el('p', { className: 'note' }, noFigure(c)));
-  const figure = c.code === 'f' ? 'Fluorine was measured in too few samples for a figure of the township.'
+  if (!isSampled(c)) return block('Geochemistry', el('p', { className: 'note' }, noFigure(c)));
+  const figure = !place.section ? null : c.code === 'f' ? 'Fluorine was measured in too few samples for a figure of the township.'
     : f && f.score !== null ? 'The township stands at ' + Math.round(f.score) + ' of 100 for ' + what + ', from ' + plural(f.sites, 'sediment and soil site') + (f.blanks > 0 ? ' and ' + count(f.blanks) + ' more where a crude method found nothing, counted as ordinary' : '') + '. Around 50 is ordinary.'
     : 'Not enough samples in the township for a figure: ' + plural(f?.sites ?? 0, 'site') + ' with a usable value, ' + minSites + ' needed.';
-  if (!isSampled(c)) return block('Geochemistry', el('p', {}, figure), el('p', { className: 'note' }, 'From USGS sediment and soil samples, mostly of the 1970s to 1990s, each compared with others of its kind and method in the eleven states. Single samples are not kept for ' + what + '. ' + figureTest(c) + ' The figure ranks nothing.'));
-  return block('Geochemistry', el('p', {}, figure),
-    near.total === 0 ? el('p', { className: 'note' }, 'No sample with a usable value here or within ' + place.scores.nearbyKm + ' km.')
-      : el('div', {},
-        el('p', { className: 'note' }, (near.total > near.nearest.length ? 'The ' + near.nearest.length + ' nearest of ' + count(near.total) + ' samples. ' : '') + 'USGS samples, mostly of the 1970s to 1990s. ' +
-          (c.code === 'f' ? '' : 'The place compares each with others of its kind and method in the eleven states. ' + figureTest(c) + ' ') + 'The Rules page says which kinds count as evidence.'),
-        table(['Sample', 'Value', ...(c.code === 'f' ? [] : [{ text: 'Higher than', n: true }]), { text: 'Distance', n: true }], near.nearest.map((s) => row(
-          s.medium[0].toUpperCase() + s.medium.slice(1), s.values.map((v) => (s.values.length > 1 ? ELEMENTS[v.element] + ' ' : '') + ppm(v)).join(', '),
-          ...(c.code === 'f' ? [] : [num(higherThan(s))]), num(s.km < 0.05 ? 'here' : s.km.toFixed(1) + ' km'))))));
+  return sampleBlock({ el, tag, table, row, num, plural, block }, { near: found[c.code], km: setup.nearbyKm, evidenceKm: setup.ranked.rules.km, what, roles: setup.ranked.rules.samples, figure, about: figure && hasFigure(c) ? 'The figure ranks nothing. ' + figureTest(c) : null });
 }
 
 function estateBlock(place) {
@@ -1111,7 +1094,9 @@ function drawReport(place) {
   // Who staked here lately, if that was clicked. Then the answer, and the four facts behind it.
   if (place.cards) body.push(...place.cards);
   const geology = rockBlock({ el, tag, table, row, num, share, part, block }, place.rocks, Boolean(section), { rocks: setup.rocks.units.length > 0, young: setup.rocks.young });
-  if (state.colour === 'rocks') body.push(geology);
+  const chemistry = section || place.dot ? geochemBlock(place) : null;
+  if (place.dot && chemistry) body.push(chemistry);
+  if (state.colour === 'rocks') body.push(geology, place.dot ? null : chemistry);
   const history = place.past ? pastBlock({ el, table, row, plural, count, date, block }, place.past, setup.past) : null;
   if (state.colour === 'past' && history) body.push(history);
   if (section) body.push(answerBox(place));
@@ -1233,7 +1218,7 @@ function drawReport(place) {
       place.minerals.some((m) => m.commodity === c.code) ? fold('minerals', count(nearby.points) + ' within ' + place.scores.nearbyKm + ' km', mineralBlock(place)) : null,
       fold('reports', total(place.reports), reportBlock(place)),
       fold('assays', count(place.assays[c.code]?.total ?? 0), assayBlock(place)),
-      fold('geochem', hasFigure(c) && township !== null ? Math.round(township) + ' of 100' : 'no figure', geochemBlock(place)),
+      state.colour === 'rocks' || place.dot ? null : fold('geochem', hasFigure(c) && township !== null ? Math.round(township) + ' of 100' : 'no figure', chemistry),
       fold('potential', count(place.potential.length), potentialBlock(place)));
   }
   body.push(fold('survey', '', surveyBlock(place))); // also where there is no section: some big mines lie on such ground
@@ -1266,7 +1251,7 @@ function setReportOpen(open, lon, lat) {
 }
 
 let latestAsk = 0;
-async function showPlace(lon, lat) {
+async function showPlace(lon, lat, dot = null) {
   latestAsk += 1;
   const mine = latestAsk;
   setReportOpen(true, lon, lat);
@@ -1274,7 +1259,8 @@ async function showPlace(lon, lat) {
   $('report-sub').textContent = '';
   $('report-body').replaceChildren();
   try {
-    const place = await ask('/api/explorer/place?lon=' + lon.toFixed(6) + '&lat=' + lat.toFixed(6));
+    const place = await ask('/api/explorer/place?lon=' + lon.toFixed(6) + '&lat=' + lat.toFixed(6) + (dot === null ? '' : '&sample=' + dot));
+    place.dot = dot;
     await mapUp;
     if (mine === latestAsk) drawReport(place);
   } catch (err) {
@@ -1538,6 +1524,7 @@ async function start() {
     map.addImage('assay-low', square([185, 179, 165]), { pixelRatio: 2 });
     map.addImage('assay-high', square([208, 138, 30]), { pixelRatio: 2 });
     map.addImage('assay-top', square([140, 28, 19]), { pixelRatio: 2 });
+    samples = createSamples(map);
     map.addImage('report', sheet(), { pixelRatio: 2 });
     addLabels();
     lands = createLands(map); // after the labels of the grid: the name of an area goes before that of a township
@@ -1562,6 +1549,7 @@ async function start() {
     const isWide = lands !== null && map.getZoom() < lands.nearFrom;
     if (isWide !== wasWide && (inLands() || inPast())) applyLands();
     if (inPast()) applyPast();
+    if (samples && isOn('samples')) drawSamples();
     wasWide = isWide;
   });
   map.on('click', (event) => {
@@ -1574,12 +1562,19 @@ async function start() {
     }
     const staked = inStaking() ? staking.pick(event.point) : null;
     cameFrom = null;
+    const dot = staked?.any || !samples || !isOn('samples') ? null : samples.pick(event.point);
     if (staked?.any) showStaking(staked, lng, lat);
+    else if (dot) showPlace(...dot.at, dot.id);
     else showPlace(lng, lat);
   });
   map.on('moveend', () => { if (staking && inStaking()) staking.moved(); if (past && inPast()) past.moved(); });
   map.on('idle', () => { if (inRocks()) drawRockKey(); });
 
+  $('samples-box').addEventListener('change', () => {
+    state.media = [...document.querySelectorAll('#samples-box input:checked')].map((x) => x.dataset.medium);
+    remember();
+    drawSamples();
+  });
   $('panel').addEventListener('change', (event) => {
     const group = event.target.dataset.group;
     if (!group) return;
@@ -1587,6 +1582,7 @@ async function start() {
     remember();
     applyVisibility(group);
     if (inLands()) applyLands();
+    if (group === 'samples') drawSamples();
     drawPanel();
     drawZoomNote();
   });
