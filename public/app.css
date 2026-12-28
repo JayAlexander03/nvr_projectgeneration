@@ -143,8 +143,8 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .swatch.partly { background: #f6c38b; border: 2px dotted #1c2018; }
 #ranked-box label:not(.layer) { display: block; margin: 12px 0 6px; }
 #ranked-box .group { margin-top: 14px; }
-#staking-box > label:not(.layer), #past-box > label:not(.layer) { display: block; margin: 12px 0 6px; }
-#staking-days, #past-years { width: 100%; margin: 0; accent-color: var(--contour); }
+#staking-box label:not(.layer), #falling-box label:not(.layer), #past-box > label:not(.layer) { display: block; margin: 12px 0 6px; }
+#staking-days, #staking-year, #past-years { width: 100%; margin: 0; accent-color: var(--contour); }
 #staking-box h2.small, #rocks-box h2.small, #past-box h2.small { font-size: 16px; margin: 16px 0 4px; }
 #busiest, #largest { list-style: none; margin: 0; padding: 0; }
 #busiest li + li, #largest li + li { border-top: 1px solid var(--line); }
@@ -291,29 +291,21 @@ textarea { padding: 8px 10px; resize: vertical; }
 .said.bad { color: var(--red); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* ------------------------------------------------------------ Activity */
+/* ------------------------------------ Recent staking and Falling open */
 
-.activity #summary { font-weight: 600; margin-bottom: 4px; }
-.activity #panel label[for] { display: block; font-weight: 600; margin: 14px 0 4px; }
-.activity h2.small { font-size: 17px; margin: 22px 0 6px; }
-.activity .key { margin-left: 0; }
-.swatch.heat1 { background: #fdd49e; }
-.swatch.heat2 { background: #fc8d59; }
-.swatch.heat3 { background: #e34a33; }
-.swatch.heat4 { background: #b30000; }
-.swatch.heat5 { background: #67000d; }
-#year-box { margin-top: 6px; }
-#year { width: 100%; accent-color: var(--contour); margin: 0; }
-#year-bars { display: flex; align-items: flex-end; gap: 1px; height: 44px; margin: 4px 8px 0; }
-#year-bars span { flex: 1; background: var(--muted); opacity: .55; }
-#year-bars span.on { background: var(--contour); opacity: 1; }
+.bars { display: flex; align-items: flex-end; gap: 1px; height: 44px; margin: 6px 8px 0; }
+.bars[hidden] { display: none; }
+.bars span { flex: 1; background: var(--muted); opacity: .55; }
+.bars span.on { background: var(--contour); opacity: 1; }
 #year-shown { font-variant-numeric: tabular-nums; }
-#hotspots { margin: 0; padding: 0; list-style: none; counter-reset: spot; }
-#hotspots li + li { border-top: 1px solid var(--line); }
-#hotspots button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14.5px; padding: 0 6px; }
-#hotspots button::before { counter-increment: spot; content: counter(spot) "."; color: var(--muted); min-width: 1.8em; }
-#hotspots button span:first-of-type { flex: 1; }
-#panel[aria-busy] #summary { opacity: .6; }
+#panel .some-here .group { margin: 12px 0; border-bottom: 1px solid var(--line); }
+#some > summary { overflow: hidden; }
+#some-count { max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#some-clear { margin-top: 10px; }
+#falling-free-box[hidden] { display: none; }
+#report td button.plain { text-align: left; padding: 0; text-decoration: underline; }
+#report td button.plain:hover { background: none; }
+#some-who { width: 100%; }
 @media (max-width: 600px) { #report-close { width: auto; } }
 
 /* --------------------------------------------------------- Commodities */
@@ -345,15 +337,8 @@ textarea { padding: 8px 10px; resize: vertical; }
 .key.scores { margin-left: 0; margin-top: 8px; }
 .dot.placer { background: #9a6a00; }
 .dot.mineral { background: #00798c; }
-#rank-note:empty { display: none; }
 
-/* -------------------------------------------------------- Falling open */
-
-#month-bars { display: flex; align-items: flex-end; gap: 2px; height: 44px; margin: 8px 0; }
-#month-bars span { flex: 1; background: var(--contour); opacity: .8; }
-#month-bars[hidden] { display: none; }
-
-/* Notices and Plans of Operations on the Activity map */
+/* Notices and Plans of Operations on the map */
 .dot { flex: none; display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .35); }
 .dot.notice { background: #0b62c4; }
 .dot.plan { background: #1c2018; }

@@ -353,7 +353,7 @@ async function showName(p) {
       $('back').hidden = false;
       const which = query.has('company') ? 'company=' + encodeURIComponent(query.get('company')) : 'name=' + encodeURIComponent(query.get('name'));
       const p = await ask('/api/companies/staker?' + which);
-      $('back').append(' · ', el('a', { href: '/activity.html?when=alt&' + which }, 'Its new claims on the Activity map'));
+      $('back').append(' · ', el('a', { href: '/explorer.html?colour=staking&days=365&' + which }, 'Its new claims on the map'));
       if (p.kind === 'company') showCompany(p);
       else await showName(p);
       $('profile').hidden = false;

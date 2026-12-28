@@ -391,7 +391,6 @@ test('the Commodities page edits names and order, and the map follows', async ()
   assert.equal((await send('/api/commodities', 'POST', { code: 'coal' })).status, 201);
   await db.query("UPDATE app.cell_mrds SET score = 100 WHERE commodity_code IN ('w', 'coal')");
   assert.equal((await rows("SELECT count(*)::int AS n FROM app.section_ground WHERE commodity_code = 'coal'"))[0].n, 0, 'leased: no ground to stake');
-  assert.ok(!(await codes('/api/falling-open/setup')).includes('coal'));
   assert.match((await send('/api/candidates', 'POST', { name: 'Coal', commodity: 'coal', cells: ['x'] })).data.error, /leased from BLM/);
 
   assert.equal((await send('/api/commodities/w', 'DELETE')).status, 200);
@@ -425,34 +424,4 @@ test('a record that is only shown never counts, nor hides one that does', async 
   assert.equal(await points(), 0);
   place = (await send('/api/explorer/place?lon=-116.997&lat=39.003')).data;
   assert.deepEqual(place.minerals.map((m) => m.id), ['10'], 'shown once');
-});
-
-test('Falling open ranks townships by the evidence on their open ground, or by number of claims', async () => {
-  const other = 'NV210270N0480E0';
-  await db.query(`INSERT INTO land.township VALUES ('${other}', 'NV', '27N 48E', ${box(-117, 39.5, 0.1)})`);
-  await mineral('10000001', -116.95, 39.55, ['Gold']);
-  await mineral('10000002', -116.95, 39.05, ['Silver']);
-  await syncAvailability(db);
-  await syncProspectivity(db);
-  await db.query('INSERT INTO app.township_target VALUES ($1, $2), ($3, $4)', [other, { t_au_1: 90, t_au_3: 4, a_au: 3 }, T, { t_ag_1: 9, a_au: 2 }]);
-  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('cell_targets', 'ok', now())");
-  await db.query('TRUNCATE claims.closed_claim');
-  for (const [serial, plss] of [['K1', T], ['K2', T], ['K3', other]]) {
-    await db.query(
-      `INSERT INTO claims.closed_claim (serial_number, geo_state, claim_type, closed_about, closed_basis, plss_id, is_listed, first_seen, last_seen)
-       VALUES ($1, 'NV', 'lode', now()::date - 5, 'blm_modified', $2, true, now(), now())`,
-      [serial, plss]
-    );
-  }
-  const top = async (q) => (await send('/api/falling-open?' + q)).data.top.map((t) => [t.plss_id, t.n, t.evidence]);
-  assert.deepEqual(await top(''), [[other, 1, 3], [T, 2, null]]);
-  assert.deepEqual(await top('rank=ag'), [[T, 2, 1], [other, 1, null]]);
-  assert.deepEqual(await top('rank=claims'), [[T, 2, null], [other, 1, null]]);
-  assert.equal((await send('/api/falling-open?rank=lead')).status, 400);
-  const township = (await send('/api/falling-open/township/' + T + '?rank=ag')).data;
-  assert.deepEqual(township.scores, { name: 'Silver', evidence: 1, points: 1, availability: 1, holdingNote: null, metalsDoubt: null, metalsOnly: null });
-  const fluorite = (await send('/api/falling-open/township/' + T + '?rank=f')).data.scores;
-  const land = (await rows("SELECT avail_metal AS metal, avail_nonmetal AS nonmetal FROM app.cell_land WHERE grid_level = 'township' AND cell_id = $1", [T]))[0];
-  assert.deepEqual([fluorite.availability, fluorite.metalsOnly, /nonmetallic/.test(fluorite.metalsDoubt)], [Math.round(land.metal), Math.round(land.metal - land.nonmetal), true]);
-  assert.equal((await send('/api/falling-open/township/' + T + '?rank=claims')).data.scores, null);
 });

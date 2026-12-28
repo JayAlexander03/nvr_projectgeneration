@@ -5,6 +5,7 @@ const { countsFor, showsUncounted } = require('./scores');
 
 const { RANK } = require('./ranked');
 const { PLACES, NEAR_FROM, FAR_FROM } = require('./samples');
+const { GROUND, CLOSED, TODAY, STATES } = require('./falling-open');
 
 const EXTENT = 4096;
 const BUFFER = 64;
@@ -27,6 +28,12 @@ const scoreColumns = (level, id) => `
 // The day BLM entered an active claim `c`, in days since 1970, for the claims of the last year. A little more than a
 // year, as recent staking counts back from the day of the last sync.
 const ENTERED = "CASE WHEN c.blm_created > now() - interval '430 days' THEN (c.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' END AS entered";
+// Who leads the claim (the company, or the name of a claimant linked to none), and in the states the app covers, as in its counts,
+// the year it was located and, where its payment is overdue, the day it was due.
+const CLAIM = `coalesce(o.tier, 'none') AS tier, ${ENTERED}, o.company_id AS company, CASE WHEN o.company_id IS NULL AND NOT a.is_masked THEN a.name_norm END AS holder,
+  CASE WHEN c.geo_state = ANY (${STATES}) THEN extract(year FROM o.location_date)::int END AS located,
+  CASE WHEN c.geo_state = ANY (${STATES}) AND o.next_payment_due < ${TODAY} THEN o.next_payment_due - DATE '1970-01-01' END AS due`;
+const OWNER = 'LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claimant a ON a.id = o.claimant_id';
 const LAYERS = {
   states: {
     minzoom: 0, detailFrom: 10,
@@ -41,7 +48,7 @@ const LAYERS = {
                        FROM claims.township_claims n JOIN land.township t USING (plss_id), tile
                       WHERE t.geom && tile.box`,
   },
-  // Every township that holds an open or a closed claim, for the Falling open map.
+  // Every township that holds an active or a closed claim: Falling open zoomed out, coloured by the counts of /api/explorer/falling.
   'claim-townships': {
     minzoom: 3, maxzoom: 9, detailFrom: 10,
     sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${townshipName('t.label')} AS label
@@ -50,16 +57,24 @@ const LAYERS = {
                         AND (EXISTS (SELECT 1 FROM claims.township_claims n WHERE n.plss_id = t.plss_id)
                           OR EXISTS (SELECT 1 FROM claims.township_closed k WHERE k.plss_id = t.plss_id))`,
   },
+  // The ground of closed claims, each shape once: whether active claims lie on it now, and when the last claim of any kind, lode, placer or site closed.
+  'falling-ground': {
+    minzoom: 9, detailFrom: 9,
+    sql: (shape) => `SELECT ${shape('x.geom')} AS geom, x.ground, x.day, x.lode, x.placer, x.site FROM (
+                         SELECT k.geom, ${GROUND} AS ground, ${[['day', 'true'], ['lode', "k.claim_type = 'lode'"], ['placer', "k.claim_type = 'placer'"], ['site', "k.claim_type IN ('mill site', 'tunnel site')"]]
+                           .map(([name, is]) => `max(k.closed_about) FILTER (WHERE ${is}) - DATE '1970-01-01' AS ${name}`).join(', ')}
+                           FROM claims.closed_claim k, tile WHERE k.geom && tile.box AND ${CLOSED} GROUP BY k.geom, 2) x, tile`,
+  },
   claims: {
     minzoom: 10, detailFrom: 10,
-    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.serial_number, c.claim_name, c.claim_type, coalesce(o.tier, 'none') AS tier, ${ENTERED}
-                       FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number), tile WHERE c.is_open AND c.geom && tile.box`,
+    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.serial_number, c.claim_name, c.claim_type, ${CLAIM}
+                       FROM claims.claim c ${OWNER}, tile WHERE c.is_open AND c.geom && tile.box`,
   },
   // Claims without a shape of their own, on the section their description names.
   'placed-claims': {
     minzoom: 10, detailFrom: 10,
-    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.serial_number, p.section_id, p.basis, c.claim_name, c.claim_type, coalesce(o.tier, 'none') AS tier, ${ENTERED}
-                       FROM claims.claim_placement p JOIN claims.claim c USING (serial_number) LEFT JOIN claims.claim_owner o USING (serial_number), tile
+    sql: (shape) => `SELECT ${shape('p.geom')} AS geom, p.serial_number, p.section_id, p.basis, c.claim_name, c.claim_type, ${CLAIM}
+                       FROM claims.claim_placement p JOIN claims.claim c USING (serial_number) ${OWNER}, tile
                       WHERE c.is_open AND p.geom && tile.box`,
   },
   surface: {
@@ -187,7 +202,8 @@ const LAYERS = {
   // Notices and Plans of Operations that BLM lists, a point for each.
   operations: {
     minzoom: 3, detailFrom: 3,
-    sql: (shape) => `SELECT ${shape('ST_PointOnSurface(p.geom)')} AS geom, p.serial_number, p.kind, (p.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' AS entered
+    sql: (shape) => `SELECT ${shape('ST_PointOnSurface(p.geom)')} AS geom, p.serial_number, p.kind, (p.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' AS entered,
+                            extract(year FROM coalesce(p.effective_date, p.disposition_date))::int AS year
                        FROM claims.operation p, tile WHERE p.is_listed AND p.geom && tile.box`,
   },
   // Every section with evidence, open or not: a_au ... is how many kinds agree.
@@ -304,8 +320,9 @@ function tileQuery(name, z) {
 }
 
 // Changes when a sync has finished or an edit has changed a score.
+// The day is part of it: a payment is overdue from the day after it was due.
 const dataVersion = async (db) => (
-  await db.query("SELECT coalesce(max(id), 0) || '-' || (SELECT extract(epoch FROM changed_at) FROM app.score_state) AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')")
+  await db.query("SELECT coalesce(max(id), 0) || '-' || (SELECT extract(epoch FROM changed_at) FROM app.score_state) || '-' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD') AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')")
 ).rows[0].v;
 
 // Builds tiles and keeps the latest ones in memory. `db` should allow as many

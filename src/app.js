@@ -11,12 +11,11 @@ const geophysics = require('./geophysics');
 const { createCommodities } = require('./scores');
 const { readPrices } = require('./prices');
 const { createCompanies } = require('./companies/companies');
-const { readActivity, readTownship, readActivitySetup, readOperations } = require('./activity');
-const { readFallingOpen, readFallingTownship, readFallingSetup } = require('./falling-open');
+const { readFalling } = require('./falling-open');
 const { createArcgisClient } = require('./arcgis');
 const { createCells } = require('./cells');
 const { readEvidenceRules, saveEvidenceRules } = require('./ranked');
-const { readGroups, readGroup, readOperation } = require('./staking');
+const { readGroups, readGroup, readOperation, readLocated, readParty } = require('./staking');
 const { readLargest } = require('./past');
 const { createCandidates } = require('./candidates');
 const { exportCandidate } = require('./export');
@@ -102,6 +101,21 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     res.set('cache-control', 'no-store').json(await readGroup(db, /^\d{1,15}$/.test(req.params.id) ? Number(req.params.id) : NaN));
   });
 
+  // The claims located in one year and still active: ?year=2012, narrowed by &type=, &tier=, &company= or &name=.
+  app.get('/api/explorer/located', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readLocated(db, req.query));
+  });
+
+  // Closed or overdue claims per township: ?list=closed|overdue&when=recent|alt|all, narrowed by &type= and &tier=.
+  app.get('/api/explorer/falling', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readFalling(db, req.query));
+  });
+
+  // The cases that name a company or claimant, and the claims it holds under another leader: ?company=12 or ?name=...
+  app.get('/api/explorer/party', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readParty(db, req.query));
+  });
+
   app.get('/api/explorer/operations/:serial', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readOperation(db, req.params.serial.toUpperCase()));
   });
@@ -114,44 +128,16 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
   // The map library, from node_modules: nothing is fetched from outside.
   app.use('/vendor/maplibre-gl', express.static(path.join(MAPLIBRE, 'dist'), { immutable: true, maxAge: '7d' }));
 
-  // ------------------------------------------------------------- Activity
-
-  app.get('/api/activity/setup', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await readActivitySetup(db));
+  // Two pages that became views of the Explorer: old links open the same thing there. A browser keeps the place after the #.
+  const moved = (page, colour, rest) => app.get(page, (req, res) => {
+    const kept = new URLSearchParams({ colour });
+    const one = (name) => (typeof req.query[name] === 'string' ? req.query[name] : '');
+    const type = ['mill site', 'tunnel site'].includes(one('type')) ? 'site' : one('type');
+    for (const [name, value] of Object.entries({ type, tier: one('tier'), ...rest(one) })) if (value) kept.set(name, value);
+    res.redirect('/explorer.html?' + kept);
   });
-
-  // New claims per township: ?when=recent|alt|year&year=2024&tier=&type=&company=12 or &name=...
-  app.get('/api/activity', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await readActivity(db, req.query));
-  });
-
-  // Notices and Plans of Operations, each marked new or not for the same period.
-  app.get('/api/activity/operations', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await readOperations(db, req.query));
-  });
-
-  app.get('/api/activity/township/:plss', async (req, res) => {
-    const found = /^[A-Z0-9]{5,40}$/.test(req.params.plss) ? await readTownship(db, req.params.plss, req.query) : null;
-    if (!found) return res.status(404).json({ error: 'No township with that number.' });
-    res.set('cache-control', 'no-store').json(found);
-  });
-
-  // --------------------------------------------------------- Falling open
-
-  app.get('/api/falling-open/setup', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await readFallingSetup(db));
-  });
-
-  // Closed or overdue claims per township: ?list=closed|overdue&when=recent|alt|all&type=&state=&ground=open&tier=&rank=au|...|claims
-  app.get('/api/falling-open', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await readFallingOpen(db, req.query));
-  });
-
-  app.get('/api/falling-open/township/:plss', async (req, res) => {
-    const found = /^[A-Z0-9]{5,40}$/.test(req.params.plss) ? await readFallingTownship(db, req.params.plss, req.query) : null;
-    if (!found) return res.status(404).json({ error: 'No township with that number.' });
-    res.set('cache-control', 'no-store').json(found);
-  });
+  moved('/activity.html', 'staking', (one) => ({ company: one('company'), name: one('name'), ...(one('when') === 'year' ? { year: one('year') } : { days: one('when') === 'alt' ? '365' : '90' }) }));
+  moved('/falling-open.html', 'falling', (one) => ({ list: one('list') || 'closed', when: one('when') || 'recent', free: one('ground') === 'open' ? '1' : '', commodity: one('rank') === 'claims' ? '' : one('rank') }));
 
   // ------------------------------------------------------------ Companies
 

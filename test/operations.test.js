@@ -121,40 +121,22 @@ test('the sync stores each case once, under its plain case number, and keeps a c
   assert.equal((await rows('SELECT count(*)::int AS n FROM claims.operation WHERE is_listed'))[0].n, 4);
 });
 
-test('the Activity page reads the cases, each marked new or not, with the company its named party belongs to', async () => {
+test('the cases that name a company or a claimant, for Recent staking', async () => {
   const big = (await db.query("INSERT INTO claims.company (name) VALUES ('Big Gold') RETURNING id")).rows[0].id;
   await db.query(
     `INSERT INTO claims.claimant (name_raw, name_norm, customer_id, is_masked, company_id, company_basis) VALUES
        ('BIG SUB INC', (SELECT $2), 'c1', false, $1, 'owner'), ('LONE STAKER', 'LONE STAKER', 'c2', false, NULL, NULL)`,
     [big, require('../src/sync/claimants').normalizeName('Big Sub  Inc.')]
   );
-  const { status, data } = await send('/api/activity/operations');
-  assert.equal(status, 200);
-  assert.deepEqual([data.when, data.days, data.unlisted], ['recent', 90, 0]);
-  assert.deepEqual(data.operations.map((o) => [o.serial, o.kind, o.isNew, o.companyId, o.company, o.claimant, o.plss, o.lon, o.lat]), [
-    ['NVNV100000004', 'notice', true, null, null, null, null, null, null],
-    ['NVNV100000001', 'notice', true, big, 'Big Gold', null, A, -116.945, 39.055],
-    ['NVNV100000002', 'notice', false, null, null, null, null, null, null],
-    ['NVNV100000003', 'plan', false, null, null, 'LONE STAKER', A, -116.925, 39.025],
-  ]);
-  const first = data.operations[1];
-  assert.deepEqual(
-    [first.name, first.operator, first.interest, first.commodity, first.disposition, first.product, first.acres, first.state, first.entered, first.effective, first.expires, first.decided],
-    ['NVNV100000001 project', 'Big Sub  Inc.', 'Operator', 'GOLD', 'Authorized', 'SURFACE MANAGEMENT-NOTICE', 4.5, 'NV', daysAgo(5), daysAgo(4), '2028-02-05', daysAgo(4)]
-  );
+  assert.deepEqual((await send('/api/explorer/party?company=' + big)).data.cases, ['NVNV100000001']);
+  assert.deepEqual((await send('/api/explorer/party?name=LONE%20STAKER')).data.cases, ['NVNV100000003']);
+  assert.deepEqual((await send('/api/explorer/party?company=999')).data, { cases: [], shared: [] });
+  for (const q of ['', '?company=x', '?company=1&name=X']) assert.equal((await send('/api/explorer/party' + q)).status, 400, q);
 
-  const marks = async (q) => Object.fromEntries((await send('/api/activity/operations?' + q)).data.operations.map((o) => [o.serial.slice(-1), o.isNew]));
-  assert.deepEqual(await marks('when=alt'), { 1: true, 2: true, 3: false, 4: true });
-  // In the year view a case is new in the year it took effect or, with no such day, the year it was decided.
-  await db.query("UPDATE claims.operation SET disposition_date = $1 WHERE serial_number = 'NVNV100000002'", [(thisYear - 1) + '-02-02']);
-  assert.deepEqual(await marks('when=year&year=' + (thisYear - 1)), { 1: daysAgo(4).startsWith(String(thisYear - 1)), 2: true, 3: true, 4: false });
-  // A company or claimant narrows the cases to those naming it; tier and claim type do not apply.
-  assert.deepEqual(await marks('company=' + big + '&tier=large&type=placer'), { 1: true });
-  assert.deepEqual(await marks('name=LONE%20STAKER'), { 3: false });
-  assert.equal((await send('/api/activity/operations?company=999')).status, 404);
-  assert.equal((await send('/api/activity/operations?when=week')).status, 400);
-
-  await db.query("UPDATE claims.operation SET is_listed = false WHERE serial_number = 'NVNV100000004'");
-  const later = (await send('/api/activity/operations')).data;
-  assert.deepEqual([later.unlisted, later.operations.length], [1, 3]);
+  // In the year view a case counts in the year it took effect or, with no such day, the year it was decided.
+  await db.query("UPDATE claims.operation SET effective_date = NULL, disposition_date = $1 WHERE serial_number = 'NVNV100000002'", [(thisYear - 1) + '-02-02']);
+  const year = async (y) => (await send('/api/explorer/located?year=' + y)).data.operations;
+  const expected = (await rows('SELECT count(*)::int AS n FROM claims.operation WHERE is_listed AND extract(year FROM coalesce(effective_date, disposition_date)) = $1', [thisYear - 1]))[0].n;
+  assert.ok(expected >= 1);
+  assert.deepEqual([(await year(thisYear - 1)).recent, (await year(thisYear - 1)).all, (await year(1990)).recent], [expected, 4, 0]);
 });

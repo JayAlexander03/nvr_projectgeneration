@@ -132,6 +132,8 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query(`INSERT INTO geo.young_fault (name, trace, geom) VALUES ('Y', 'seen', ST_Multi(${crack}))`);
   await pool.query(`INSERT INTO app.past_cell VALUES ('X', 1, '2020-01-01', NULL, ${box(-117, 39, 0.01)})`);
   await pool.query("INSERT INTO app.past_township SELECT plss_id, '{1,1,1,1}', '{0,0,0,0}', '2020-01-01', NULL FROM land.township");
+  await pool.query(`INSERT INTO claims.closed_claim (serial_number, geo_state, claim_type, closed_about, closed_basis, is_listed, first_seen, last_seen, open_share, geom)
+                    VALUES ('C1', 'NV', 'lode', now()::date - 5, 'blm_modified', true, now(), now(), 0, ST_Multi(${box(-117, 39, 0.01)}))`);
   await goodGround();
   for (const [name, layer] of Object.entries(LAYERS)) {
     const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));

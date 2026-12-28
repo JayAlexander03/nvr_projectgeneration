@@ -143,10 +143,10 @@ A quarter-quarter section, or a lot, as BLM draws it; approximate where BLM has 
 Candidate, Reviewing, then Project or Rejected. Changed manually. Comments can be added.
 
 **Activity**
-New claims, Notices and Plans of Operations across the 11 states, shown as a hotspot map over the last 90 days or 12 months.
+New claims, Notices and Plans of Operations. On the map it is the Explorer view Recent staking: by the day BLM entered a claim, or by the year it was located.
 
 **Falling open**
-Claims recently closed or past their next payment date, ranked by the evidence on the open ground of the township.
+Ground that has lost its claim, or may soon: claims BLM closed lately, and active claims past their payment date. A view of the Explorer. Whether the ground is likely open is told apart from it, by the stripes and the report.
 
 **Sync**
 The weekly copy of every source into the local database. The app starts it by itself when a source is more than 7 days old, and it keeps dated history.

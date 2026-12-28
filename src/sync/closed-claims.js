@@ -1,4 +1,4 @@
-// Copies BLM's closed claims into claims.closed_claim, for the Falling open page.
+// Copies BLM's closed claims into claims.closed_claim, for the Falling open view of the Explorer.
 //
 // The layer is a rolling year: a claim leaves it about twelve months after it
 // closed. Nothing is deleted here, so the history grows from the first sync on.

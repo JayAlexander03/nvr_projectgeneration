@@ -50,8 +50,8 @@ const CASE = { notice: 'Notice', plan: 'Plan of Operations' };
 const at = (p, zoom = 9) => (p && p.lon !== null && p.lon !== undefined ? '#' + zoom + '/' + p.lat + '/' + p.lon : '');
 const place = (p) => p.label + ', ' + p.state;
 const explorer = (p, text) => el('a', { href: '/explorer.html' + at(p, 11.5) }, text);
-// An alert stays until it is dismissed, so its links ask for the longer period of the page they lead to.
-const activity = (query, p, zoom) => '/activity.html?when=alt' + (query ? '&' + query : '') + at(p, zoom);
+// An alert stays until it is dismissed, so its links ask for the longer period of the view they lead to.
+const staking = (query, p, zoom) => '/explorer.html?colour=staking&days=365' + (query ? '&' + query : '') + at(p, zoom);
 const inferredNote = (inferred, n) => (!inferred ? ''
   : ' The holder is inferred from claims of the same name nearby' + (inferred < n ? ' for ' + count(inferred) + ' of them' : '') + '; no listing names it yet.');
 
@@ -66,7 +66,7 @@ function describe(a) {
       text: d.company + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) + spread + '.' + unplaced + inferredNote(d.inferred, a.n),
       links: [
         a.companyId ? el('a', { href: '/companies.html?company=' + a.companyId }, 'Company profile') : null,
-        a.companyId ? el('a', { href: activity('company=' + a.companyId, d.places[0]) }, 'Its new claims on the Activity map') : null,
+        a.companyId ? el('a', { href: staking('company=' + a.companyId, d.places[0]) }, 'Its new claims on the map') : null,
       ],
     };
   }
@@ -75,7 +75,7 @@ function describe(a) {
     return {
       text: place(d) + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) +
         (d.fresh < a.n ? ', ' + count(d.fresh) + ' of them since the last run' : '') + '.' + (who ? ' Lead holders: ' + who + '.' : ''),
-      links: [el('a', { href: activity('', d) }, 'Activity map'), explorer(d, 'Explorer')],
+      links: [el('a', { href: staking('', d, 11.5) }, 'Recent staking there')],
     };
   }
   if (a.kind === 'ground_open') {
@@ -83,7 +83,7 @@ function describe(a) {
       text: place(d) + ': ' + plural(a.n, 'claim') + ' closed by BLM ' + (d.from === d.to ? 'about ' + date(d.from) : 'between about ' + date(d.from) + ' and ' + date(d.to)) +
         ', on ground likely open: no active claim is recorded on it' + (d.acres ? ' (' + count(d.acres) + ' acres on record)' : '') + '. ' +
         plural(d.openClaims, 'active claim') + ' in the township. Land status is not checked.',
-      links: [el('a', { href: '/falling-open.html?when=alt&ground=open' + at(d) }, 'Falling open map'), explorer(d, 'Explorer, for the land status')],
+      links: [el('a', { href: '/explorer.html?colour=falling&when=alt&free=1' + at(d, 11.5) }, 'The ground on the map')],
     };
   }
   if (a.kind === 'candidate_conflict') {
@@ -103,8 +103,8 @@ function describe(a) {
       ? 'New ' + what + ' in BLM\'s list, ' + (d.disposition || 'status not given').toLowerCase() + ', entered by BLM on ' + date(d.entered) + ': ' + facts + '.'
       : what + ' no longer in BLM\'s list of open cases, first missed on ' + date(d.gone) + ': ' + facts + '. BLM gives no reason: it may be closed, expired or withdrawn.') +
       (located ? '' : ' BLM gives it no shape, so it is not on the map.'),
-    // The Activity map draws the cases BLM lists, so a case that left the list has only its place to show.
-    links: !located ? [] : a.kind === 'operation_new' ? [el('a', { href: activity('', d, 10) }, 'Activity map'), explorer(d, 'Explorer')]
+    // The map draws the cases BLM lists, so a case that left the list has only its place to show.
+    links: !located ? [] : a.kind === 'operation_new' ? [el('a', { href: staking('operations=1', d, 11.5) }, 'The case on the map')]
       : [explorer(d, 'Where it was, on the Explorer')],
   };
 }

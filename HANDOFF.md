@@ -38,8 +38,8 @@ exploration and land status reports), vrify.com (prospectivity).
 | Inferred owners | Joined and loaded on 24 December 2026 (migration 009, step `inferred-owners`, source `claims_inferred`). Runs after the claims and all ten listings |
 | Claims without a shape | Placed on sections on 25 December 2026 (migrations 011 and 012, step `claims-on-grid`, source `claims_on_grid`): 7,533 of the 15,129, on 10,036 sections. 6,914 in the 11 states cannot be placed. The rule was measured against the claims that have a shape and corrected the same day. See section 10 |
 | Explorer map (item 6 of the Phase 1 order) | Built, reviewed and checked in the browser on 25 December 2026: vector tiles from PostGIS, MapLibre from npm, OpenStreetMap background, a report on the section clicked, claim search. It is the start page. See section 10 |
-| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes; the app now makes them itself after every sync (step `checks`). See section 10, Phase 2 |
-| Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The owner confirmed the sample sections and the district list. See section 10, Phase 3 |
+| Phase 2, claim monitoring | Started 25 December 2026. Steps 1 to 6 of 7 are built: the company table, the review file loaded as 195 provisional companies, the owner and tier of every claim (migrations 013 to 021, step `claim-owners`), the Companies page, the Activity page with Notices and Plans of Operations, the closed-claims sync and the Falling open page, and in-app alerts with the Alerts page. Step 7, the two acceptance checks, passes; the app now makes them itself after every sync (step `checks`). The Activity and Falling open pages became views of the Explorer on 28 December 2026. See section 10, Phase 2 |
+| Phase 3, prospectivity | Built on 25 December 2026, all seven steps: MRDS loaded, availability and prospectivity for every township and section, the Commodities page, the scored grid and mineral records in the Explorer, and Falling open ranked by prospectivity, a ranking since dropped (migrations 022 to 024; steps `mrds`, `availability`, `prospectivity`). Acceptance: 22 of 25 known districts score 60 or more; 20 of 20 sample sections agree with a second method. The owner confirmed the sample sections and the district list. See section 10, Phase 3 |
 | Phase 4, candidates | Built on 25 December 2026: 40-acre cells copied one township at a time, outlining in the Explorer, the Candidates page, export as KML, GeoJSON and Shapefile, a check of every candidate after each sync with an alert, and links from Falling open (migration 025, step `candidates`). The acceptance check passes. See section 10, Phase 4 |
 | Phase 5, more evidence | Built, loaded and reviewed on 25 December 2026: Forest Service withdrawals, mine records of ten more sources, mineral ownership, geochemistry (migrations 026 to 030). The Forest Service rules were answered on 26 December (migration 031); the sheet on mineral codes still waits for the geologist. See section 10, Phase 5 |
 | git | Local branch `master` tracks `main` on GitHub. The owner pushes, so `git status` shows what GitHub lacks. On 25 December 2026 GitHub held the work up to the Data health page; the claimant, inferred-owner, land and Explorer commits were local |
@@ -67,9 +67,9 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/claims-on-grid.js` | Places open claims without a shape on the section BLM's land description or their listing names, and counts open claims per township. Reads only the local database; runs last |
 | `src/sync/claim-owners.js` | Step `claim-owners`: the lead holder and tier of every claim, a co-held claim counted once at its highest tier. `rebuildClaimOwners` is the part to call after a company is edited |
 | `src/companies/companies.js`, `public/companies.html`, `public/companies.js` | The Companies page: stakers ranked, a profile per staker, and the owner's edits (the app's first data-changing routes besides starting a sync) |
-| `src/activity.js`, `public/activity.html`, `public/activity.js` | The Activity page: new claims per township on a map, by period, tier, claim type and holder, with a report per township |
-| `src/sync/closed-claims.js`, `src/falling-open.js`, `public/falling-open.html`, `public/falling-open.js` | Step `closed-claims`, which copies BLM's closed claims and keeps them, and the Falling open page: closed claims and overdue payments per township |
-| `src/sync/operations.js` | Steps `notices` and `plans`: BLM's open Notices and Plans of Operations into `claims.operation`; the Activity page shows them (`readOperations` in `src/activity.js`) |
+| `src/claim-filters.js` | The choices that narrow the claims of the Explorer views Recent staking and Falling open: claim type, group of holders, one company or claimant |
+| `src/sync/closed-claims.js`, `src/falling-open.js`, `public/falling.js` | Step `closed-claims`, which copies BLM's closed claims and keeps them, and the Falling open view of the Explorer: closed claims and overdue payments |
+| `src/sync/operations.js` | Steps `notices` and `plans`: BLM's open Notices and Plans of Operations into `claims.operation`; Recent staking shows them (`src/staking.js`) |
 | `db/migrations/017_closed_claims.sql`, `018_operations.sql`, `019_operation_case_numbers.sql` | `claims.closed_claim` and `claims.township_closed`; more columns on `claims.operation`; 019 empties that table once so the cases are stored again under BLM's full case number |
 | `src/sync/alerts.js`, `src/alerts.js`, `public/alerts.html`, `public/alerts.js`, `public/alerts-badge.js` | Step `alerts`, run last, which raises the alerts; the Alerts page and its routes; the count beside "Alerts" in the bar of every page |
 | `db/migrations/020_alerts.sql`, `021_alert_memory.sql` | `app.alert` and `app.alert_item` (what the runs remember), and the alert settings |
@@ -244,10 +244,8 @@ claimant names, so it belongs with Phase 2.
 | Page | What it shows | Main actions |
 | --- | --- | --- |
 | Explorer | Main map: claims, land status, MRDS points, scored grid that refines with zoom | Pick commodity, toggle layers, outline quarter-quarters, save a candidate |
-| Activity | Hotspot map of new claims across the 11 states, plus Notices and Plans of Operations | 90 days or 12 months, time slider, filter by claimant or claim type |
 | Companies | Stakers ranked by recent activity and market capitalization; a profile per company | Tag unmatched claimants to a parent company and ticker |
 | Candidates | Saved areas as a pipeline, each with scores, land status, neighbouring claimants | Change status, comment, export outline |
-| Falling open | Claims recently closed or past their next payment date, ranked by evidence on the open ground | Open in Explorer, save as candidate |
 | Commodities | Priority list, MRDS aliases, critical-mineral status, weights | Edit weights and aliases |
 | Rules | Every land layer in three groups, National, State and Special, with what it counts as and why; own areas; history | Set a layer, one state or one area to Closed, Metals only, Conditional or Open; preview, apply, undo; add an area from a file or a map address |
 | Data health | Last sync per source, counts, snapshot dates, warnings | Run a sync, import a manual report export |
@@ -574,6 +572,8 @@ Step 7. Both pass on the copy of 24 December. Since 26 December the app makes th
 
 ### Falling open page and closed-claims sync, 25 December 2026
 
+The page itself was removed on 28 December 2026: see "Activity and Falling open join the Explorer". What is said of the sync and the measure of the ground stands.
+
 Step 4 of Phase 2, built, reviewed by three independent readers and checked in the browser.
 
 - **The sync (step `closed-claims`, about 2 minutes, weekly, after `claims` and `grid`)** copies BLM's closed-claims layer into `claims.closed_claim`. The layer is a rolling year, so nothing is deleted here: a claim that leaves BLM's list is kept and marked `is_listed = false`. History before 22 December 2025 is in no source the app reads.
@@ -589,6 +589,8 @@ Step 4 of Phase 2, built, reviewed by three independent readers and checked in t
 
 ### Notices and Plans of Operations, 25 December 2026
 
+The Activity page and its route described here were removed on 28 December 2026: see "Activity and Falling open join the Explorer". The sync and the measurements stand.
+
 Step 5 of Phase 2, built, reviewed with step 4 and checked in the browser.
 
 - **The sync (steps `notices` and `plans`, a few seconds each)** copies BLM's two layers into `claims.operation`, keyed by BLM's case number as written (`NVNV106038148`: state, office, number). BLM lists open cases only (Authorized or Pending); a case that leaves its layer is kept, with `is_listed = false` and the sync that first missed it. Should one case number be in both layers, the plan stands.
@@ -599,6 +601,8 @@ Step 5 of Phase 2, built, reviewed with step 4 and checked in the browser.
 
 ### Activity page, 25 December 2026
 
+Removed on 28 December 2026: see "Activity and Falling open join the Explorer". Kept here for its measurements.
+
 Step 3 of Phase 2, built, reviewed by three independent readers and checked in the browser.
 
 - **What it counts:** open claims per township, for one of three periods. "Entered by BLM in the last 90 days" and "in the last 12 months" use `blm_created` on whole days in UTC, the same cut as the Companies page. "Located in one year" uses the location date, with a slider from 1980 to this year and a bar per year above it. The page names the date in each case. Only open claims exist in the data, so a past year shows what was kept.
@@ -608,7 +612,6 @@ Step 3 of Phase 2, built, reviewed by three independent readers and checked in t
 - **Measured:** 578,065 of 605,411 open claims have a township, in 6,250 townships. Of the 27,346 without, 7,596 have no shape and could not be placed (4,828 in Wyoming) and 19,750 lie outside the township grid (Alaska 10,521, South Dakota 9,063). They are counted in the totals and reported as not on the map. Last 90 days: 18,752 claims, 17,299 of them in 867 townships. 42,193 open claims have no location date and are in no year.
 - A reviewer recomputed 21 filter combinations and 56 township reports with separate SQL, and every claim's township: no difference. The slowest request took 0.8 seconds.
 - Known and left: a few sliver townships narrower than a screen pixel are not drawn below zoom 9, though counted; a claim co-held by a masked person and a named claimant counts under the named one's tier here, while the Companies page's Private Individuals line counts every claim with a masked holder (1,330 against 1,340 in 90 days).
-- Still to come on this page: Notices and Plans of Operations (step 5).
 
 ### Explorer, 25 December 2026
 
@@ -952,7 +955,7 @@ The owner asked for less text. Agreed in two steps, display only: no data, score
 
 ### Ranked ground, 27 December 2026 (migrations 056 and 057)
 
-Step 1 of five agreed with the owner for the Explorer (one view at a time, judged by eye on the map, no list or table). The next steps: 2 Recent staking (built, below), 3 Open ground and lands, 4 Geology with geophysics (needs GDAL: ask before installing), 5 Closed claims by company. The owner looks after each before the next starts. Activity and Falling open go into the Explorer once its views do all they do.
+Step 1 of five agreed with the owner for the Explorer (one view at a time, judged by eye on the map, no list or table). The next steps: 2 Recent staking (built, below), 3 Open ground and lands, 4 Geology with geophysics (needs GDAL: ask before installing), 5 Closed claims by company. The owner looks after each before the next starts. Activity and Falling open have since joined the Explorer (below).
 
 - **Evidence** (`app.section_evidence`): bits of what lies within `evidence_km` (2) of each section, whatever the settings count, so that a change on the Rules page only ranks again (about 15 seconds) and never searches again. `judge` in `src/sync/targets.js` and `RANK` in `src/ranked.js` read them the same way.
 - **Open ground** (`app.section_open`): the shape and acres of each section, `free` and `partly` (partly claimed). A claim shape is a true outline when it is at most 1.3 times the acres recorded (`claim_exact_ratio`): the two groups are far apart. True outlines are 96% of the lode claims of New Mexico, 43% of Utah, 11% of Wyoming and 0.1% of Nevada. One lode in a quarter section leaves about 87% of it, four 48%, eight nothing. A claim without a shape is spread over the sections named for it.
@@ -972,7 +975,7 @@ Step 2 of the five. The view "Recent staking" of the Explorer; the owner has sti
 - **An edit of a company** works out only the stakers it touches (under 2 seconds). Saving a name, note or website without a change of tier no longer touches the claims at all.
 - **Websites** are typed by the owner on the Companies page; none is looked up. Only http and https addresses are taken.
 - **On the map**: a colour means the same age in every period. The eight busiest holders in view have a wide outline and a label on their three largest groups. Circles stand for groups up to zoom 8, the outlines from zoom 6, each claim from zoom 10. Notices are white dots, Plans black ones.
-- **To know**: of the 12 months to 24 December 2026, 5,126 new claims in the 11 states have no known place; 4,702 of them are the Wyoming batch BLM entered without a location. 93 of the 332 Notices and Plans of that time have no shape either: the panel says so and points to the Activity page.
+- **To know**: of the 12 months to 24 December 2026, 5,126 new claims in the 11 states have no known place; 4,702 of them are the Wyoming batch BLM entered without a location. 93 of the 332 Notices and Plans of that time have no shape either: the panel says so.
 - **A group's id lasts until the next regroup.** A page left open across one draws its map anew at the next click and asks for a second click.
 - An independent review found 14 faults, among them a zoom button that did nothing; all are mended.
 
@@ -1029,6 +1032,19 @@ The last part of step 4, built after step 5. With it all five steps are built.
 - **An independent review** found these three and eight smaller faults, all mended.
 - **For 27 minerals beyond the five followed** the places are kept but not the values, so the report gives the place only. To have the values, `src/sync/geochem.js` must store them and read the source again.
 - "More analyses" (Earth MRI, New Mexico, Oregon) moved to the same group; they keep their own squares and scale. The view "Geochemistry, by township" is unchanged.
+
+### Activity and Falling open join the Explorer, 28 December 2026
+
+Asked for by the owner once the five steps were built. The two pages are gone from the app; git history has them (up to commit `800bb72`).
+
+- **Falling open is a view of its own** (`public/falling.js`): "Closed lately" (90 days, 12 months or all stored, a bar per month) or "Payment overdue, may lapse". Closed ground is green where no active claim lies on it now, yellow where claims lie on part, grey where it is claimed again. Below zoom 9 (closed) or 10 (overdue) each township has one colour, from `GET /api/explorer/falling`; a click zooms in. From there closed claims are drawn as ground: BLM maps many claims on the same quarter sections, so the tile layer `falling-ground` holds each shape once. Stripes show what is likely open: no active claim is not the same as open.
+- **The report** has a part "Falling open", first in this view and folded in the others: closed and overdue claims of the section, with a button that outlines a candidate on the ground of a closed one.
+- **Recent staking gained** "Located in one year" (1980 to this year, a bar per year, claims still active only) and "Only some claims": one company or claimant, claim type, group of holders. In one year there are no group outlines: a dot per holder and township to zoom 10, then the claims. The filters are not remembered between sessions, so nothing stays hidden unseen. Falling open has the claim type, and the group of holders for overdue claims only.
+- **A claim counts under its lead holder** everywhere now. The Activity page also counted it for a second holder; on 28 December no claim of the last 12 months had a second company, but seven claimants without a company held 185 of them only beside a leader. Under a chosen company or claimant the panel says how many of its claims are shown under others, and whose.
+- **Dropped at the owner's choice**: the report per township, the lists of the 20 top townships and the list ranked by evidence. The filter by state went with them: the map shows the state.
+- **Covered states only**: the tiles hold every active claim, but the year located and the overdue day only for the states in the settings, so that the map agrees with the counts. The day is part of the tiles' version, as a payment falls due overnight.
+- **An independent review** found 14 faults, among them colours of a former choice left on the townships and a report opened on the wrong section; all are mended.
+- **Old links and bookmarks** to `/activity.html` and `/falling-open.html` open the matching view with the same choices, except the state. Alerts and Companies link to the views directly.
 
 ### Closed claims by company, 28 December 2026
 

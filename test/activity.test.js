@@ -1,5 +1,5 @@
-// The Activity page's counts per township, through the server, against a
-// scratch database. Needs the container: npm run db:up
+// The claims located in one year, for Recent staking, and the links of the two pages that became views of the Explorer,
+// against a scratch database. Needs the container: npm run db:up
 'use strict';
 
 const test = require('node:test');
@@ -7,7 +7,6 @@ const assert = require('node:assert/strict');
 const { connect, createPool } = require('../src/db');
 const { createApp } = require('../src/app');
 const { syncClaimOwners } = require('../src/sync/claim-owners');
-const { readFilters } = require('../src/activity');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 let scratch;
@@ -107,98 +106,66 @@ test.after(async () => {
   await scratch.drop();
 });
 
-const byId = (townships) => Object.fromEntries(townships);
+const located = async (q) => (await send('/api/explorer/located?' + q)).data;
+const groups = (data) => data.groups.map((g) => [g.kind, g.companyId, g.name, g.claims, g.at[0]]);
 
-test('tells the page its windows, years and types', async () => {
-  const { data } = await send('/api/activity/setup');
-  assert.deepEqual(data, { days: 90, altDays: 365, firstYear: 1980, thisYear, types: ['lode', 'placer', 'mill site', 'tunnel site'], townshipsReady: true, extent: [-120, 35, -114, 42] });
-});
-
-test('counts claims per township by the day BLM entered them', async () => {
-  const { status, data } = await send('/api/activity');
-  assert.equal(status, 200);
-  // Day 90 is inside the window whatever the hour; day 91 is outside; a closed claim never counts.
-  assert.deepEqual([data.when, data.days, data.total, data.unmapped, byId(data.townships)], ['recent', 90, 5, 1, { [A]: 4 }]);
-  assert.deepEqual(data.top, [{ plss_id: A, n: 4, label: 'T26N R48E', state: 'NV', lon: -116.95, lat: 39.05 }]);
-  assert.deepEqual(data.tiers, { large: 2, private: 1, untracked: 1, none: 1 });
-  assert.deepEqual(data.types, { lode: 4, placer: 1 });
-  assert.deepEqual(data.states, [{ state: 'NV', n: 5 }]);
-  assert.equal(data.since, new Date(Date.parse(data.today) - 90 * 86400000).toISOString().slice(0, 10));
-  assert.equal(data.years, undefined);
-
-  const alt = (await send('/api/activity?when=alt')).data;
-  assert.deepEqual([alt.when, alt.days, alt.total, byId(alt.townships)], ['alt', 365, 7, { [A]: 5, [B]: 1 }]);
-  assert.deepEqual(alt.tiers, { large: 2, private: 1, untracked: 2, none: 2 });
-  assert.deepEqual(alt.top.map((t) => [t.plss_id, t.n]), [[A, 5], [B, 1]]);
-
-  // The window is cut on UTC days whatever time zone the connection keeps.
-  const { readActivity } = require('../src/activity');
-  for (const zone of ['Pacific/Auckland', 'America/Los_Angeles']) {
-    const far = createPool({ database: scratch.name, options: '-c TimeZone=' + zone });
-    try {
-      const there = await readActivity(far, {});
-      assert.deepEqual([zone, there.total, there.since], [zone, 5, data.since]);
-    } finally {
-      await far.end();
-    }
-  }
-});
-
-test('filters by tier, claim type and holder', async () => {
-  const count = async (q) => { const { data } = await send('/api/activity?when=alt&' + q); return [data.total, byId(data.townships)]; };
-  assert.deepEqual(await count('tier=large'), [2, { [A]: 2 }]);
-  assert.deepEqual(await count('tier=none'), [2, { [A]: 1, [B]: 1 }]);
-  assert.deepEqual(await count('tier=private&type=placer'), [1, { [A]: 1 }]);
-  assert.deepEqual(await count('type=placer&tier=large'), [0, {}]);
-  // A claim held by two counts for each of them, also where the other leads.
-  assert.deepEqual(await count('company=1'), [2, { [A]: 2 }]);
-  assert.deepEqual(await count('name=LONE%20STAKER'), [3, { [A]: 2 }]);
-  assert.equal((await send('/api/activity?company=1')).data.staker, 'Big Gold');
-  // The masked claimant and a name tagged to a company are not stakers to filter on.
-  for (const q of ['company=99', 'name=XXXXXXXXXX', 'name=BIG%20SUB', 'name=NOBODY']) assert.equal((await send('/api/activity?' + q)).status, 404, q);
-  assert.equal((await send('/api/activity?name=LONE%00STAKER')).status, 400);
-  assert.equal((await send('/api/activity/township/' + A + '?company=99')).status, 404);
-  for (const q of ['when=week', 'when=year', 'when=year&year=1979', 'when=year&year=' + (thisYear + 1), 'when=year&year=2020.5', 'tier=huge',
-    'type=oil', 'company=abc', 'company=1&name=X', 'name=' + 'x'.repeat(301)]) {
-    assert.equal((await send('/api/activity?' + q)).status, 400, q);
-  }
-  // A repeated or empty choice is no choice.
-  assert.equal((await send('/api/activity?tier=&type=&tier[]=x')).data.total, 5);
-  assert.throws(() => readFilters({ when: 'year', year: '2020', company: '1', name: 'X' }, { days: 90, altDays: 365, thisYear }), /not a claimant/);
-});
-
-test('counts by the year a claim was located, with every year for the slider', async () => {
-  const { data } = await send('/api/activity?when=year&year=' + (thisYear - 1));
-  // The earliest location date among a claim's holders decides: a2 belongs to the year before.
-  assert.deepEqual([data.when, data.year, data.days, data.since, data.total, byId(data.townships)], ['year', thisYear - 1, null, null, 3, { [A]: 3 }]);
+test('counts the active claims located in a year by township and holder, with every year for the slider', async () => {
+  const data = await located('year=' + (thisYear - 1));
+  // The earliest location date among a claim's holders decides: a2 belongs to the year before. a5 is closed.
+  assert.deepEqual([data.year, data.total, data.missing], [thisYear - 1, 3, 0]);
   assert.deepEqual(data.years, [{ year: thisYear - 2, n: 1 }, { year: thisYear - 1, n: 3 }]); // 1975 is before the slider
   assert.equal(data.undated, 3); // b1, b2 and a6: no listing dates them
-  const before = (await send('/api/activity?when=year&type=lode&year=' + (thisYear - 2))).data;
-  assert.deepEqual([before.total, byId(before.townships)], [1, { [A]: 1 }]);
-  assert.deepEqual(before.years, [{ year: thisYear - 2, n: 1 }, { year: thisYear - 1, n: 2 }]);
+  assert.deepEqual(groups(data).sort((x, y) => x[0].localeCompare(y[0])), [
+    ['claimant', null, 'LONE STAKER', 1, -116.95], ['company', 1, 'Big Gold', 1, -116.95], ['private', null, null, 1, -116.95],
+  ]);
+  assert.equal(new Set(data.groups.map((g) => g.id)).size, 3);
+  assert.deepEqual(data.groups[0].box, [-117, 39, -116.9, 39.1]);
+  assert.equal(data.masked, 'Private Individuals');
 });
 
-test('reports one township under the same choices', async () => {
-  const { status, data } = await send('/api/activity/township/' + A + '?when=alt');
-  assert.equal(status, 200);
-  assert.deepEqual(data.township, { plss_id: A, label: 'T26N R48E', state: 'NV', lon: -116.95, lat: 39.05, openClaims: 40 });
-  assert.equal(data.total, 5);
-  assert.deepEqual(data.stakers, [
-    { companyId: 1, name: 'Big Gold', masked: false, n: 2 },
-    { companyId: null, name: 'LONE STAKER', masked: false, n: 2 },
-    { companyId: null, name: 'Private Individuals', masked: true, n: 1 },
-  ]);
-  assert.deepEqual(data.claims.map((c) => [c.serial, c.holder, c.tier, c.placed, c.inferred]), [
-    ['a6', null, null, false, null],
-    ['a4', 'Private Individuals', 'private', true, false], ['a1', 'Big Gold', 'large', false, false],
-    ['a2', 'Big Gold', 'large', false, false], ['a3', 'LONE STAKER', 'untracked', false, false],
-  ]);
-  const other = (await send('/api/activity/township/' + B + '?when=alt')).data;
-  assert.deepEqual([other.township.openClaims, other.total, other.stakers, other.claims.map((c) => [c.serial, c.holder, c.tier])],
-    [null, 1, [], [['b1', null, null]]]);
-  const year = (await send('/api/activity/township/' + A + '?when=year&company=1&year=' + (thisYear - 1))).data;
-  assert.deepEqual(year.claims.map((c) => c.serial), ['a1']);
-  assert.equal((await send('/api/activity/township/NV999999N9999E0')).status, 404);
-  assert.equal((await send('/api/activity/township/' + encodeURIComponent("x' OR 1=1"))).status, 404);
-  assert.equal((await send('/api/activity/township/' + A + '?tier=huge')).status, 400);
+test('narrows them by claim type, group of holders and holder', async () => {
+  const year = 'year=' + (thisYear - 1);
+  const total = async (q) => { const data = await located(year + '&' + q); return [data.total, data.groups.reduce((sum, g) => sum + g.claims, 0)]; };
+  assert.deepEqual(await total('type=lode'), [2, 2]);
+  assert.deepEqual(await total('type=placer&tier=private'), [1, 1]);
+  assert.deepEqual(await total('type=site'), [0, 0]);
+  assert.deepEqual(await total('tier=large'), [1, 1]);
+  assert.deepEqual(await total('company=1'), [1, 1]);
+  assert.deepEqual(await total('name=LONE%20STAKER'), [1, 1]);
+  assert.deepEqual((await located(year + '&company=1')).years, [{ year: thisYear - 2, n: 1 }, { year: thisYear - 1, n: 1 }]);
+  // The masked claimant and a name tagged to a company are not stakers to filter on.
+  for (const q of ['company=99', 'name=XXXXXXXXXX', 'name=BIG%20SUB', 'name=NOBODY']) assert.deepEqual(await total(q), [0, 0], q);
+  for (const q of ['', 'year=1979', 'year=' + (thisYear + 1), 'year=2020.5', year + '&tier=huge', year + '&type=oil', year + '&company=abc', year + '&company=1&name=X',
+    year + '&name=LONE%00STAKER', year + '&name=' + 'x'.repeat(301)]) {
+    assert.equal((await send('/api/explorer/located?' + q)).status, 400, q);
+  }
+  assert.deepEqual(await total('tier=&type=&tier[]=x'), [3, 3]); // a repeated or empty choice is no choice
+});
+
+test('says which claims of a holder are drawn under someone else', async () => {
+  // a2 is held by Big Gold, which leads it, and by Lone Staker.
+  assert.deepEqual((await send('/api/explorer/party?name=LONE%20STAKER')).data.shared, [{ name: 'Big Gold', claims: 1 }]);
+  assert.deepEqual((await send('/api/explorer/party?company=1')).data.shared, []);
+});
+
+test('a report from a year opens on one of the claims, not the middle of the township', async () => {
+  await db.query("UPDATE claims.claim SET geom = ST_Multi(ST_MakeEnvelope(-116.99, 39.01, -116.98, 39.02, 4326)) WHERE serial_number = 'a1'");
+  const [big] = (await located('company=1&year=' + (thisYear - 1))).groups;
+  assert.deepEqual([big.place, big.at], [[-116.985, 39.015], [-116.95, 39.05]]);
+});
+
+test('links to the old Activity and Falling open pages open the same thing on the Explorer', async () => {
+  const to = async (path) => {
+    const reply = await fetch(base + path, { redirect: 'manual' });
+    assert.equal(reply.status, 302, path);
+    const url = new URL(reply.headers.get('location'), base);
+    assert.equal(url.pathname, '/explorer.html');
+    return Object.fromEntries(url.searchParams);
+  };
+  assert.deepEqual(await to('/activity.html'), { colour: 'staking', days: '90' });
+  assert.deepEqual(await to('/activity.html?when=alt&company=12'), { colour: 'staking', days: '365', company: '12' });
+  assert.deepEqual(await to('/activity.html?when=year&year=2012&type=mill%20site&tier=large&name=A%26B'), { colour: 'staking', type: 'site', tier: 'large', name: 'A&B', year: '2012' });
+  assert.deepEqual(await to('/falling-open.html'), { colour: 'falling', list: 'closed', when: 'recent' });
+  assert.deepEqual(await to('/falling-open.html?when=alt&ground=open&rank=ag'), { colour: 'falling', list: 'closed', when: 'alt', free: '1', commodity: 'ag' });
+  assert.deepEqual(await to('/falling-open.html?list=overdue&rank=claims'), { colour: 'falling', list: 'overdue', when: 'recent' });
 });

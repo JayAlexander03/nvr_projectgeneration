@@ -1,4 +1,4 @@
-// The closed-claims sync and the Falling open page, against a scratch
+// The closed-claims sync and the Falling open view of the Explorer, against a scratch
 // database. Needs the container: npm run db:up
 'use strict';
 
@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { connect, createPool } = require('../src/db');
 const { createApp } = require('../src/app');
 const { syncClosedClaims } = require('../src/sync/closed-claims');
+const { fallingAt } = require('../src/falling-open');
 const { syncClaimOwners } = require('../src/sync/claim-owners');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
@@ -176,60 +177,47 @@ test('the closed-claims sync stores, places and measures each closed claim, and 
   assert.equal((await rows('SELECT count(*)::int AS n FROM claims.closed_claim WHERE is_listed'))[0].n, 4);
 });
 
-test('the page counts closed claims per township, by period, type, state and ground', async () => {
-  const { status, data } = await send('/api/falling-open');
+test('counts closed claims per township, by period, type and ground', async () => {
+  const { status, data } = await send('/api/explorer/falling');
   assert.equal(status, 200);
   // In 90 days: k1, k2 (on the 90th day), k4, k5 (no shape), s1 and o3. k3 is 91 days old, k6 400; ak is not covered.
-  assert.deepEqual([data.list, data.when, data.days, data.since, data.total, data.unmapped], ['closed', 'recent', 90, daysAgo(90), 6, 1]);
-  assert.deepEqual(data.townships, [[A, 5]]);
-  assert.deepEqual(data.top, [{ plss_id: A, n: 5, evidence: null, availability: null, label: 'T26N R48E', state: 'NV', lon: -116.95, lat: 39.05 }]);
-  assert.deepEqual(data.ground, { open: 3, claimed: 2, unknown: 1 });
-  assert.deepEqual(data.states, [{ state: 'NV', n: 6 }]);
-  assert.deepEqual(data.types, { lode: 6 });
-  assert.equal(data.tiers, undefined);
-  assert.equal(data.buckets.reduce((sum, [, n]) => sum + n, 0), 6);
+  assert.deepEqual([data.total, data.unmapped, data.ground], [6, 1, { free: 3, claimed: 2, unknown: 1 }]);
+  assert.deepEqual(data.townships, [[A, 3, 0, 2]]);
+  assert.equal(data.months.reduce((sum, [, n]) => sum + n, 0), 6);
 
-  const count = async (q) => { const r = (await send('/api/falling-open?' + q)).data; return [r.total, Object.fromEntries(r.townships)]; };
-  assert.deepEqual(await count('when=alt'), [7, { [A]: 6 }]);
-  assert.deepEqual(await count('when=all'), [8, { [A]: 6, [B]: 1 }]);
-  assert.deepEqual(await count('when=all&type=placer'), [1, { [A]: 1 }]);
-  assert.deepEqual(await count('when=all&ground=open'), [4, { [A]: 3, [B]: 1 }]); // not k2 and o3 (covered), k3 (half) nor k5 (no shape)
-  assert.deepEqual((await send('/api/falling-open?when=all')).data.ground, { open: 4, partly: 1, claimed: 2, unknown: 1 });
-  assert.deepEqual(await count('when=all&state=UT'), [0, {}]);
-  assert.deepEqual(await count('tier=large'), [6, { [A]: 5 }]); // a choice of the other list is ignored
+  const count = async (q) => { const r = (await send('/api/explorer/falling?' + q)).data; return [r.total, Object.fromEntries(r.townships.map(([id, ...n]) => [id, n]))]; };
+  assert.deepEqual(await count('when=alt'), [7, { [A]: [3, 1, 2] }]);
+  assert.deepEqual(await count('when=all'), [8, { [A]: [3, 1, 2], [B]: [1, 0, 0] }]);
+  assert.deepEqual(await count('when=all&type=placer'), [1, { [A]: [0, 1, 0] }]);
+  assert.deepEqual(await count('type=site'), [0, {}]);
+  assert.deepEqual(await count('tier=large'), [6, { [A]: [3, 0, 2] }]); // a choice of the other list is ignored
+  for (const q of ['list=sold', 'when=week', 'type=gold', 'type=constructor', 'tier=huge']) assert.equal((await send('/api/explorer/falling?' + q)).status, 400, q);
 
-  for (const q of ['list=sold', 'when=week', 'type=gold', 'state=AK', 'state=N%27V', 'ground=shut', 'tier=huge']) {
-    assert.equal((await send('/api/falling-open?' + q)).status, 400, q);
-  }
-
-  const setup = (await send('/api/falling-open/setup')).data;
-  assert.deepEqual(setup.stored, { closed: 9, closedFrom: daysAgo(400), elsewhere: 1 });
-  assert.deepEqual([setup.days, setup.altDays, setup.states, setup.extent], [90, 365, ['NV', 'UT'], [-120, 35, -114, 42]]);
-  assert.equal(setup.synced.closed, today);
+  const { readFallingSetup } = require('../src/falling-open');
+  const setup = await readFallingSetup(db);
+  assert.deepEqual([setup.built, setup.today, setup.closedFrom, setup.days, setup.altDays], [true, today, daysAgo(400), 90, 365]);
 });
 
-test('a township lists its closed claims with the ground now and the last holder listed', async () => {
+test('a place lists its closed claims with the ground now and the last holder listed', async () => {
   // k1's listing named two holders over time: the later one stands, though it is no longer current.
   await holds('K1', await claimant('OLD HOLDER'), { seen: '2026-11-01', current: false });
   await holds('K1', await claimant('LAST HOLDER'), { seen: '2026-12-01', current: false });
   await holds('K4', await claimant('XXXXXXXXXX', { masked: true }), { current: false });
-  const { status, data } = await send('/api/falling-open/township/' + A + '?when=alt');
-  assert.equal(status, 200);
-  assert.deepEqual(data.township, { plss_id: A, label: 'T26N R48E', state: 'NV', lon: -116.95, lat: 39.05, openClaims: 4 });
-  assert.deepEqual([data.total, data.uncovered], [6, 3]);
-  assert.deepEqual(data.claims.map((c) => [c.serial, c.closed, c.basis, c.ground, c.holder]), [
+  const at = async (shape) => (await fallingAt(db, '(SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS geom)', [JSON.stringify(shape)])).closed;
+  const all = await at(box(-117, 39, 0.1));
+  assert.equal(all.total, 6);
+  assert.deepEqual(all.claims.map((c) => [c.serial, c.closed, c.basis, c.ground, c.holder]), [
     ['O3', '2027-01-01', 'seen', 'claimed', null],
-    ['S1', daysAgo(3), 'seen', 'open', null],
-    ['K1', daysAgo(10), 'blm_modified', 'open', 'LAST HOLDER'],
-    ['K4', daysAgo(31), 'blm_modified', 'open', 'Private Individuals'],
+    ['S1', daysAgo(3), 'seen', 'free', null],
+    ['K1', daysAgo(10), 'blm_modified', 'free', 'LAST HOLDER'],
+    ['K4', daysAgo(31), 'blm_modified', 'free', 'Private Individuals'],
     ['K2', daysAgo(90), 'blm_modified', 'claimed', null],
     ['K3', daysAgo(91), 'blm_modified', 'partly', null],
   ]);
-  assert.deepEqual([data.claims[2].name, data.claims[2].type, data.claims[2].acres], ['k1 renamed', 'lode', 20.66]);
-  const other = (await send('/api/falling-open/township/' + B)).data;
-  assert.deepEqual([other.total, other.township.label], [0, 'T7N R3E']);
-  assert.equal((await send('/api/falling-open/township/NV999999')).status, 404);
-  assert.equal((await send('/api/falling-open/township/' + A + '?when=never')).status, 400);
+  assert.deepEqual([all.claims[2].name, all.claims[2].type], ['k1 renamed', 'lode']);
+  // A neighbour that shares only its edge (k2 begins where this box ends) is not on it; a point lies on what covers it.
+  assert.deepEqual((await at(box(-116.99, 39.01))).claims.map((c) => c.serial), ['K1']);
+  assert.deepEqual((await at({ type: 'Point', coordinates: [-116.985, 39.015] })).claims.map((c) => c.serial), ['K1']);
 });
 
 test('the overdue list holds open claims whose payment date has passed', async () => {
@@ -247,22 +235,15 @@ test('the overdue list holds open claims whose payment date has passed', async (
   await holds('O8', lone, { due: daysAgo(115) });
   await syncClaimOwners(db);
 
-  const { data } = await send('/api/falling-open?list=overdue&when=alt&ground=open');
-  assert.deepEqual([data.list, data.when, data.days, data.since, data.total, data.unmapped], ['overdue', null, null, null, 3, 1]);
-  assert.deepEqual(data.townships, [[A, 2]]);
-  assert.deepEqual(data.tiers, { large: 1, untracked: 2 });
-  assert.deepEqual(data.buckets, [[daysAgo(115), 2], [daysAgo(1), 1]]);
-  assert.equal(data.ground, undefined);
-  assert.equal((await send('/api/falling-open?list=overdue&tier=large')).data.total, 1);
-  assert.equal((await send('/api/falling-open?list=overdue&type=placer')).data.total, 1);
+  const { data } = await send('/api/explorer/falling?list=overdue&when=alt');
+  assert.deepEqual([data.total, data.unmapped, data.ground, data.townships], [3, 1, { overdue: 3 }, [[A, 2]]]);
+  // Covered states only, in the report and on the tiles as in the counts.
+  await db.query("UPDATE claims.claim SET geom = ST_Multi(ST_MakeEnvelope(-116.95, 39.03, -116.94, 39.04, 4326)) WHERE serial_number = 'O8'");
+  assert.equal((await send('/api/explorer/falling?list=overdue&tier=large')).data.total, 1);
+  assert.equal((await send('/api/explorer/falling?list=overdue&type=placer')).data.total, 1);
 
-  const here = (await send('/api/falling-open/township/' + A + '?list=overdue')).data;
-  assert.equal(here.total, 2);
-  assert.equal(here.uncovered, undefined);
-  assert.deepEqual(here.claims.map((c) => [c.serial, c.due, c.holder, c.tier, c.located]), [
-    ['O2', daysAgo(115), 'Big Gold', 'large', '2020-05-01'],
-    ['O4', daysAgo(1), 'LONE STAKER', 'untracked', '2020-05-01'],
-  ]);
+  const { overdue } = await fallingAt(db, '(SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS geom)', [JSON.stringify(box(-117, 39, 0.1))]);
+  assert.deepEqual([overdue.total, overdue.claims.map((c) => [c.serial, c.due, c.holder])], [2, [['O2', daysAgo(115), 'Big Gold'], ['O4', daysAgo(1), 'LONE STAKER']]]);
 });
 
 test('a claim that opens again and closes again is stored afresh, never dated before it was last seen open', async () => {
@@ -288,4 +269,13 @@ test('the township tiles hold every township with an open or a closed claim', as
   assert.equal(reply.status, 200);
   const text = Buffer.from(await reply.arrayBuffer()).toString('latin1');
   assert.ok(text.includes(A) && text.includes(B)); // B has no open claim
+});
+
+test('the ground tiles hold each closed shape once, and the claim tiles the day an overdue payment was due', async () => {
+  const text = async (path) => { const reply = await fetch(base + path); assert.equal(reply.status, 200, path); return Buffer.from(await reply.arrayBuffer()).toString('latin1'); };
+  const ground = await text('/tiles/falling-ground/9/89/195.pbf');
+  for (const word of ['falling-ground', 'free', 'partly', 'claimed', 'placer']) assert.ok(ground.includes(word), word);
+  assert.ok(!ground.includes('K1'));
+  const claims = await text('/tiles/claims/10/179/' + Math.floor(((1 - Math.asinh(Math.tan((39.015 * Math.PI) / 180)) / Math.PI) / 2) * 1024) + '.pbf');
+  for (const word of ['due', 'company', 'located']) assert.ok(claims.includes(word), word);
 });

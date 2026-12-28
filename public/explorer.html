@@ -13,8 +13,6 @@
   <span class="brand">NV Resources</span>
   <nav aria-label="Pages">
     <a href="/explorer.html" aria-current="page">Explorer</a>
-    <a href="/activity.html">Activity</a>
-    <a href="/falling-open.html">Falling open</a>
     <a href="/candidates.html">Candidates</a>
     <a href="/companies.html">Companies</a>
     <a href="/commodities.html">Commodities</a>
@@ -42,6 +40,7 @@
     <select id="colour">
       <option value="ranked">Ranked ground</option>
       <option value="staking">Recent staking</option>
+      <option value="falling">Falling open</option>
       <option value="lands">Open ground and lands</option>
       <option value="rocks">Geology</option>
       <option value="past">Closed claims by company</option>
@@ -61,7 +60,7 @@
       </div>
       <label for="least">Room for at least this many claims</label>
       <input id="least" type="number" min="1" step="1">
-      <details class="group" id="also">
+      <details class="group" id="also" data-panel="also">
         <summary>Other commodities <span class="on-count" id="also-count"></span></summary>
         <div id="also-list"></div>
       </details>
@@ -74,9 +73,20 @@
       <p id="ranked-note" class="note"></p>
     </div>
     <div id="staking-box" hidden>
-      <label for="staking-days">Entered by BLM in the last <strong id="staking-period"></strong></label>
-      <input id="staking-days" type="range" min="0" max="3" step="1" list="staking-stops">
-      <datalist id="staking-stops"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
+      <label for="staking-by">Claims</label>
+      <select id="staking-by"><option value="entered">Entered by BLM lately</option><option value="located">Located in one year</option></select>
+      <div id="entered-box">
+        <label for="staking-days">Entered in the last <strong id="staking-period"></strong></label>
+        <input id="staking-days" type="range" min="0" max="3" step="1" list="staking-stops">
+        <datalist id="staking-stops"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
+      </div>
+      <div id="located-box" hidden>
+        <label for="staking-year">Located in <strong id="year-shown"></strong></label>
+        <div class="bars" id="year-bars" aria-hidden="true"></div>
+        <input id="staking-year" type="range" step="1">
+        <p id="located-note" class="note" role="status"></p>
+      </div>
+      <div class="some-here"></div>
       <ul class="key scores" id="staking-key"></ul>
       <h2 class="small">Busiest in view</h2>
       <ol id="busiest"></ol>
@@ -87,8 +97,40 @@
         <li><span class="dot plan"></span>Plan of Operations</li>
       </ul>
       <p id="operations-note" class="note" hidden></p>
-      <label class="layer"><input type="checkbox" id="earlier"> Also those entered earlier, fainter</label>
+      <label class="layer"><input type="checkbox" id="earlier"> Also the other cases, fainter</label>
     </div>
+    <div id="falling-box" hidden>
+      <label for="falling-list">Claims</label>
+      <select id="falling-list"><option value="closed">Closed lately</option><option value="overdue">Payment overdue, may lapse</option></select>
+      <div id="falling-when-box">
+        <label for="falling-when">Closed about</label>
+        <select id="falling-when"><option value="recent"></option><option value="alt"></option><option value="all"></option></select>
+        <div class="bars" id="month-bars" aria-hidden="true"></div>
+      </div>
+      <div class="some-here"></div>
+      <ul class="key scores" id="falling-key"></ul>
+      <label class="layer" id="falling-free-box"><input type="checkbox" id="falling-free"> Only ground with no active claim now</label>
+      <p id="falling-note" class="note" role="status"></p>
+      <label class="layer"><input type="checkbox" id="falling-open"> Stripes over ground likely open</label>
+      <p id="falling-open-key" class="note"></p>
+    </div>
+    <details class="group" id="some" data-panel="some" hidden>
+      <summary>Only some claims <span class="on-count" id="some-count"></span></summary>
+      <div id="some-who-box">
+        <label for="some-who">Company or claimant</label>
+        <input id="some-who" type="search" list="who-names" placeholder="Start typing a name" autocomplete="off">
+        <datalist id="who-names"></datalist>
+        <p id="some-note" class="note" role="status"></p>
+        <p id="shared-note" class="note" role="status"></p>
+      </div>
+      <label for="some-type">Claim type</label>
+      <select id="some-type"><option value="">Any</option><option value="lode">Lode</option><option value="placer">Placer</option><option value="site">Mill or tunnel site</option></select>
+      <div id="some-tier-box">
+        <label for="some-tier">Held by</label>
+        <select id="some-tier"><option value="">Anyone</option><option value="large">Large tracked company</option><option value="tracked">Tracked company</option><option value="untracked">Untracked</option><option value="private">Private Individuals</option><option value="none">No holder known yet</option></select>
+      </div>
+      <button id="some-clear" type="button" class="quiet">Show all again</button>
+    </details>
     <div id="lands-box" hidden>
       <label class="layer"><input type="checkbox" id="only-open"> Only ground likely open</label>
       <ul class="key scores" id="lands-key"></ul>

@@ -4,6 +4,7 @@
 export const PERIODS = [30, 90, 180, 365];
 // From red, the newest, to blue. A colour means the same age whatever period is picked.
 const AGES = [[30, '#c4161c', 'Up to 30 days'], [90, '#f28e2b', '31 to 90 days'], [180, '#7fb4dc', '91 to 180 days'], [365, '#27479b', '181 days to 12 months']];
+const LOCATED = '#7b3294'; // claims located in one year: one colour, apart from the ages
 const INK = '#1c2018';
 const BUSIEST = 8;
 export const periodText = (days) => (days === 365 ? '12 months' : days + ' days');
@@ -34,19 +35,22 @@ export const nameOf = (g, masked) => (g.kind === 'unknown' ? (g.name ? g.name + 
 // Groups of one holder count together; one without a known holder stands alone.
 const partyOf = (g) => (g.kind === 'company' ? 'c' + g.companyId : g.kind === 'claimant' ? 'n' + g.name : 'g' + g.id);
 
-export function createStaking({ map, ask, asOf, onBusiest, onProblem }) {
-  const kept = new Map(); // days -> promise of the groups
-  let shown = null; // what readGroups gave for the period on the map
+export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem }) {
+  const kept = new Map(); // address -> promise of the groups
+  let shown = null; // the groups on the map: those the choices leave, with `claims` counting only what they leave
   let wanted = null;
 
-  const read = (days) => {
-    if (!kept.has(days)) {
-      const reading = ask('/api/explorer/staking?days=' + days);
-      kept.set(days, reading);
-      reading.catch(() => kept.delete(days));
+  const read = (url) => {
+    if (!kept.has(url)) {
+      const reading = ask(url);
+      kept.set(url, reading);
+      reading.catch(() => kept.delete(url));
     }
-    return kept.get(days);
+    return kept.get(url);
   };
+  // The groups the choices leave. A group is of one holder, but may hold lode and placer claims.
+  const narrow = (groups, { who, type, tier }) => groups.filter((g) => (!who || (who.companyId ? g.companyId === who.companyId : g.kind === 'claimant' && g.name === who.name)) && (!tier || g.tier === tier))
+    .map((g) => (type ? { ...g, claims: g.kinds[type] ?? 0 } : g)).filter((g) => g.claims > 0).sort((x, y) => y.claims - x.claims);
   const ageColour = (field) => {
     const age = ['-', dayOf(asOf), ['coalesce', ['get', field], 0]];
     return ['case', ...AGES.slice(0, -1).flatMap(([most, colour]) => [['<=', age, most], colour]), AGES.at(-1)[1]];
@@ -76,48 +80,62 @@ export function createStaking({ map, ask, asOf, onBusiest, onProblem }) {
     }
     const busiest = [...parties.values()].sort((x, y) => y.claims - x.claims).slice(0, BUSIEST);
     const ids = busiest.flatMap((p) => p.groups.map((g) => g.id));
-    map.setFilter('staking-busy', ['all', ['==', ['get', 'days'], shown.days], ['in', ['get', 'id'], ['literal', ids]]]);
+    if (shown.days) map.setFilter('staking-busy', ['all', ['==', ['get', 'days'], shown.days], ['in', ['get', 'id'], ['literal', ids]]]);
     // A label on its largest groups only: the rest of the map stays readable. Where the middle of a group is out of view, on the part in view.
     const inside = ([lon, lat]) => lon > b.getWest() && lon < b.getEast() && lat > b.getSouth() && lat < b.getNorth();
     const labelAt = (g) => (inside(g.at) ? g.at : [(Math.max(g.box[0], b.getWest()) + Math.min(g.box[2], b.getEast())) / 2, (Math.max(g.box[1], b.getSouth()) + Math.min(g.box[3], b.getNorth())) / 2]);
     map.getSource('staking-names').setData({ type: 'FeatureCollection', features: busiest.flatMap((p) => p.groups.slice(0, 3).map((g) => ({
       type: 'Feature', geometry: { type: 'Point', coordinates: labelAt(g) }, properties: { claims: g.claims, label: nameOf(g, shown.masked) } }))) });
-    onBusiest({ parties: busiest.map((p) => ({ name: nameOf(p.groups[0], shown.masked), claims: p.claims, group: p.groups[0] })), inView: parties.size, missing: shown.missing, operations: shown.operations });
+    onBusiest({ parties: busiest.map((p) => ({ name: nameOf(p.groups[0], shown.masked), claims: p.claims, group: p.groups[0] })), inView: parties.size, missing: shown.missing, operations: shown.operations, located: shown.located });
   }
 
-  async function apply({ on, days, operations, earlier }) {
-    for (const id of ALL) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on && (id !== 'staking-operations' || operations) ? 'visible' : 'none');
-    wanted = on ? days : null;
+  // Either the claims entered in the last `days`, or with `year` those located in it. `who`, `type` and `tier` narrow both.
+  async function apply({ on, days, year, who, type, tier, operations, earlier }) {
+    const groupsOnly = ['staking-fill', 'staking-edge', 'staking-busy']; // a year has no outlines
+    for (const id of ALL) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on && (id !== 'staking-operations' || operations) && !(year && groupsOnly.includes(id)) ? 'visible' : 'none');
+    const party = who ? (who.companyId ? { company: who.companyId } : { name: who.name }) : {};
+    const question = JSON.stringify([days, year, party, type, tier]);
+    wanted = on ? question : null;
     if (!on) return;
     const since = dayOf(asOf) - days;
-    for (const id of ['staking-fill', 'staking-edge']) map.setFilter(id, ['==', ['get', 'days'], days]);
+    const narrowed = Boolean(who || type || tier);
+    map.setLayerZoomRange('staking-dots', 0, year ? 10 : 8);
+    if (!narrowed) for (const id of ['staking-fill', 'staking-edge']) map.setFilter(id, ['==', ['get', 'days'], days]);
     map.setPaintProperty('staking-fill', 'fill-color', ageColour('newest'));
-    map.setPaintProperty('staking-dots', 'circle-color', ageColour('newestDay'));
+    map.setPaintProperty('staking-dots', 'circle-color', year ? LOCATED : ageColour('newestDay'));
     for (const id of ['staking-claims', 'staking-placed-claims']) {
-      map.setFilter(id, ['>=', ['coalesce', ['get', 'entered'], 0], since]);
-      map.setPaintProperty(id, 'fill-color', ageColour('entered'));
+      map.setFilter(id, ['all', year ? ['==', ['coalesce', ['get', 'located'], 0], year] : ['>=', ['coalesce', ['get', 'entered'], 0], since],
+        ...(type ? [['in', ['get', 'claim_type'], ['literal', type === 'site' ? ['mill site', 'tunnel site'] : [type]]]] : []), ...(tier ? [['==', ['get', 'tier'], tier]] : []),
+        ...(!who ? [] : who.companyId ? [['==', ['get', 'company'], who.companyId]] : [['==', ['get', 'holder'], who.name]])]);
+      map.setPaintProperty(id, 'fill-color', year ? LOCATED : ageColour('entered'));
     }
-    const isNew = ['>=', ['coalesce', ['get', 'entered'], 0], since];
-    map.setFilter('staking-operations', earlier ? null : isNew);
+    const isNew = year ? ['==', ['coalesce', ['get', 'year'], 0], year] : ['>=', ['coalesce', ['get', 'entered'], 0], since];
+    // Of a company or claimant, only the cases that name it: none until they are read. A later call with the same choices reads them from memory.
+    const cases = (list) => map.setFilter('staking-operations', ['all', ...(earlier ? [] : [isNew]), ...(list ? [['in', ['get', 'serial_number'], ['literal', list]]] : [])]);
+    cases(who ? [] : null);
+    onParty(null); // until the claims of this one are read
+    if (who) read('/api/explorer/party?' + new URLSearchParams(party)).then((found) => { if (wanted === question) { cases(found.cases); onParty(found); } }, (err) => { if (wanted === question) onParty({ problem: err.message }); });
     const size = (small, large) => ['case', isNew, large, small];
     map.setPaintProperty('staking-operations', 'circle-radius', ['interpolate', ['linear'], ['zoom'], 4, size(1.5, 3), 9, size(3, 5), 13, size(4.5, 7)]);
     map.setPaintProperty('staking-operations', 'circle-stroke-width', ['interpolate', ['linear'], ['zoom'], 4, 1, 12, 2]);
     map.setPaintProperty('staking-operations', 'circle-opacity', size(0.5, 1));
     map.setPaintProperty('staking-operations', 'circle-stroke-opacity', size(0.5, 1));
-    if (shown?.days === days) { drawBusiest(); return; }
+    if (shown?.question === question) { drawBusiest(); return; }
     shown = null;
     for (const id of ['staking-points', 'staking-names']) map.getSource(id).setData(emptyPoints);
     map.setFilter('staking-busy', ['==', ['get', 'id'], -1]);
     onBusiest(null);
     try {
-      const found = await read(days);
-      if (wanted !== days) return;
-      shown = found;
-      map.getSource('staking-points').setData({ type: 'FeatureCollection', features: found.groups.map((g) => ({
-        type: 'Feature', geometry: { type: 'Point', coordinates: g.at }, properties: { id: g.id, claims: g.claims, newestDay: dayOf(g.newest) } })) });
+      const found = await read(year ? '/api/explorer/located?' + new URLSearchParams(Object.entries({ year, ...party, type, tier }).filter(([, value]) => value)) : '/api/explorer/staking?days=' + days);
+      if (wanted !== question) return;
+      // What has no known place is counted for all new claims together, so it is left out where they are narrowed.
+      shown = year ? { ...found, question, located: { total: found.total, undated: found.undated, years: found.years } } : { ...found, question, groups: narrow(found.groups, { who, type, tier }), missing: narrowed ? 0 : found.missing };
+      if (!year && narrowed) for (const id of ['staking-fill', 'staking-edge']) map.setFilter(id, ['all', ['==', ['get', 'days'], days], ['in', ['get', 'id'], ['literal', shown.groups.map((g) => g.id)]]]);
+      map.getSource('staking-points').setData({ type: 'FeatureCollection', features: shown.groups.map((g) => ({
+        type: 'Feature', geometry: { type: 'Point', coordinates: g.at }, properties: { id: g.id, claims: g.claims, newestDay: g.newest ? dayOf(g.newest) : 0 } })) });
       drawBusiest();
     } catch (err) {
-      if (wanted === days) onProblem(err.message);
+      if (wanted === question) onProblem(err.message);
     }
   }
 
@@ -128,6 +146,8 @@ export function createStaking({ map, ask, asOf, onBusiest, onProblem }) {
     const once = (list) => [...new Set(list)];
     const serials = once(at('staking-operations', box).map((f) => f.properties.serial_number));
     const dots = once(at('staking-dots', point).map((f) => f.properties.id));
+    // A dot of one year stands for the claims of a township: the way to them is closer in.
+    if (shown?.located) return { serials, ids: [], first: 0, any: serials.length > 0, isFar: serials.length === 0 && dots.length > 0 };
     const size = new Map((shown?.groups ?? []).map((g) => [g.id, g.claims]));
     const ids = once([...dots, ...at('staking-fill', point).map((f) => f.properties.id)]).sort((x, y) => (size.get(y) ?? 0) - (size.get(x) ?? 0));
     // Far out, circles of places far apart lie on each other: the one clicked, and the rest on asking.
@@ -138,10 +158,11 @@ export function createStaking({ map, ask, asOf, onBusiest, onProblem }) {
   function refresh(day) {
     asOf = day;
     kept.clear();
+    wanted = null;
     shown = null;
   }
 
-  return { apply, pick, refresh, moved: drawBusiest, ages: (days) => AGES.filter((a, i) => i === 0 || AGES[i - 1][0] < days) };
+  return { apply, pick, refresh, moved: drawBusiest, ages: (days, year) => (year ? [[0, LOCATED, 'Located in ' + year + ', still active']] : AGES.filter((a, i) => i === 0 || AGES[i - 1][0] < days)) };
 }
 
 // ------------------------------------------------------------------- cards
