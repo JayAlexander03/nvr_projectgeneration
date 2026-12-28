@@ -106,15 +106,16 @@
       </details>
     </div>
     <div id="staking-box" hidden>
-      <label for="staking-by">Claims</label>
-      <select id="staking-by"><option value="entered">Entered by BLM lately</option><option value="located">Located in one year</option></select>
+      <label for="staking-by">Claims by the day they were</label>
+      <select id="staking-by"><option value="entered">Entered by BLM</option><option value="located">Located on the ground</option></select>
       <div id="entered-box">
-        <label for="staking-days">Entered in the last <strong id="staking-period"></strong></label>
-        <input id="staking-days" type="range" min="0" max="3" step="1" list="staking-stops">
-        <datalist id="staking-stops"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
+        <label for="staking-days">A colour for every</label>
+        <select id="staking-days"></select>
       </div>
       <div id="located-box" hidden>
-        <label for="staking-year">Located in <strong id="year-shown"></strong></label>
+        <label for="staking-span">Located in</label>
+        <select id="staking-span"></select>
+        <label for="staking-year"><span id="year-says"></span> <strong id="year-shown"></strong></label>
         <div class="bars" id="year-bars" aria-hidden="true"></div>
         <input id="staking-year" type="range" step="1">
         <p id="located-note" class="note" role="status"></p>
@@ -128,10 +129,11 @@
       <details class="group" data-panel="more-staking" id="more-staking">
         <summary>More settings <span class="changed"></span></summary>
         <div class="some-here"></div>
+        <label class="layer" id="older-box"><input type="checkbox" id="older"> Older claims, in pale blue</label>
         <label class="layer"><input type="checkbox" id="operations"> Notices and Plans of Operations</label>
         <label class="layer"><input type="checkbox" id="earlier"> Also the older of them, fainter</label>
       </details>
-      <h2 class="small">Busiest in view</h2>
+      <h2 class="small" id="busiest-title">Busiest in view</h2>
       <ol id="busiest"></ol>
       <p id="busiest-note" class="note" role="status"></p>
     </div>

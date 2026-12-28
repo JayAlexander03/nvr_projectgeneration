@@ -15,7 +15,7 @@ const { readFalling } = require('./falling-open');
 const { createArcgisClient } = require('./arcgis');
 const { createCells } = require('./cells');
 const { readEvidenceRules, saveEvidenceRules } = require('./ranked');
-const { readGroups, readGroup, readOperation, readLocated, readParty } = require('./staking');
+const { readGroups, readGroup, readOperation, readTownships, readLocated, readClaimPlace, readParty } = require('./staking');
 const { readLargest } = require('./past');
 const { createCandidates } = require('./candidates');
 const { findPlaces } = require('./find-place');
@@ -108,9 +108,19 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     res.set('cache-control', 'no-store').json(await readGroup(db, /^\d{1,15}$/.test(req.params.id) ? Number(req.params.id) : NaN));
   });
 
-  // The claims located in one year and still active: ?year=2012, narrowed by &type=, &tier=, &company= or &name=.
+  // The claims entered before the newest step of so many days, by township and step: ?days=90, narrowed by &type=, &tier=, &company= or &name=.
+  app.get('/api/explorer/entered', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readTownships(db, req.query));
+  });
+
+  // The claims located in some years and still active: ?year=2012 (the last year) &span=5 (how many), narrowed the same way.
   app.get('/api/explorer/located', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readLocated(db, req.query));
+  });
+
+  // A place on a claim, for the report on its section.
+  app.get('/api/explorer/located/:serial', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readClaimPlace(db, req.params.serial));
   });
 
   // Closed or overdue claims per township: ?list=closed|overdue&when=recent|alt|all, narrowed by &type= and &tier=.

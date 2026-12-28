@@ -110,7 +110,7 @@ A mineral the company follows: it is on the Explorer and ranked. Added and remov
 What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims.
 
 **Recent staking**
-The view of the claims BLM entered in the last 30, 90, 180 or 365 days, coloured by age, with who staked them and the Notices and Plans of Operations. Dated by the day BLM entered the claim, not the day of location.
+The view of the active claims coloured by age, red the newest and blue the oldest, with who staked the newest ones and the Notices and Plans of Operations. Dated by the day BLM entered the claim, in steps of 1, 3, 6 or 12 months, or by the day it was located, over 1, 3, 5 or 10 years.
 
 **Group**
 Recent claims of one holder that touch. Where BLM hides the name, or no listing names a holder yet, claims that touch and share a name (SPR 12, SPR 13) are one group.
@@ -146,7 +146,7 @@ A quarter-quarter section, or a lot, as BLM draws it; approximate where BLM has 
 Candidate, Reviewing, then Project or Rejected. Changed manually. Comments can be added.
 
 **Activity**
-New claims, Notices and Plans of Operations. On the map it is the Explorer view Recent staking: by the day BLM entered a claim, or by the year it was located.
+New claims, Notices and Plans of Operations. On the map it is the Explorer view Recent staking: by the day BLM entered a claim, or by the years it was located in.
 
 **Falling open**
 Ground that has lost its claim, or may soon: claims BLM closed lately, and active claims past their payment date. A view of the Explorer. Whether the ground is likely open is told apart from it, by dark stripes on that ground and by the report.

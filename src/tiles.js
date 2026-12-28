@@ -25,13 +25,10 @@ const scoreColumns = (level, id) => `
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and
 // `shape(x)` cuts the stored shape `x` to the tile. Below `detailFrom`, shapes
 // are simplified to about half a pixel first.
-// The day BLM entered an active claim `c`, in days since 1970, for the claims of the last year. A little more than a
-// year, as recent staking counts back from the day of the last sync.
-const ENTERED = "CASE WHEN c.blm_created > now() - interval '430 days' THEN (c.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' END AS entered";
 // Who leads the claim (the company, or the name of a claimant linked to none), and in the states the app covers, as in its counts,
-// the year it was located and, where its payment is overdue, the day it was due.
-const CLAIM = `coalesce(o.tier, 'none') AS tier, ${ENTERED}, o.company_id AS company, CASE WHEN o.company_id IS NULL AND NOT a.is_masked THEN a.name_norm END AS holder,
-  CASE WHEN c.geo_state = ANY (${STATES}) THEN extract(year FROM o.location_date)::int END AS located,
+// the day BLM entered it (0 where that is not known), the day it was located and, where its payment is overdue, the day it was due. In days since 1970.
+const CLAIM = `coalesce(o.tier, 'none') AS tier, CASE WHEN c.geo_state = ANY (${STATES}) THEN coalesce((c.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01', 0) END AS entered, o.company_id AS company, CASE WHEN o.company_id IS NULL AND NOT a.is_masked THEN a.name_norm END AS holder,
+  CASE WHEN c.geo_state = ANY (${STATES}) THEN o.location_date - DATE '1970-01-01' END AS located,
   CASE WHEN c.geo_state = ANY (${STATES}) AND o.next_payment_due < ${TODAY} THEN o.next_payment_due - DATE '1970-01-01' END AS due`;
 const OWNER = 'LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claimant a ON a.id = o.claimant_id';
 // The ground of closed claims, each shape once: whether active claims lie on it now, and when the last claim of any kind, lode, placer or site closed.

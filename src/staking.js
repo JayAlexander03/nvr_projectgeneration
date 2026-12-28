@@ -1,6 +1,7 @@
-// Recent staking for the Explorer: the groups of one period, one group in full, the claims located in one year, and Notices and Plans of Operations.
+// Recent staking for the Explorer: the groups of one period, one group in full, the claims by township, those located in some years, and Notices and Plans of Operations.
 'use strict';
 
+const { inTransaction } = require('./db');
 const { getSetting } = require('./sync/run');
 const { normalizeName } = require('./sync/claimants');
 const { PERIODS } = require('./sync/staking-groups');
@@ -22,7 +23,7 @@ const GROUP = `g.id::float8 AS id, g.days, g.kind, g.company_id AS "companyId", 
 async function readStakingSetup(db) {
   const state = (await db.query(`SELECT ${day('as_of')} AS day FROM app.staking_state`)).rows[0];
   const thisYear = (await db.query("SELECT extract(year FROM now() AT TIME ZONE 'UTC')::int AS year")).rows[0].year;
-  return { built: Boolean(state), asOf: state?.day ?? null, periods: PERIODS, firstYear: FIRST_YEAR, thisYear };
+  return { built: Boolean(state), asOf: state?.day ?? null, periods: PERIODS, spans: Object.keys(SPANS).map(Number), firstYear: FIRST_YEAR, thisYear };
 }
 
 const periodOf = (value) => {
@@ -119,13 +120,9 @@ async function readOperation(db, serial) {
   return { ...found, company };
 }
 
-// The claims located in one year and still active, by township and holder, and how many there are of every year under the
-// same choices (?type=, ?tier=, ?company= or ?name=). The date is that of the listings, which reach back decades; the latest
-// months are thin, as a claim reaches a listing months after it was located. The holder is the lead one, as everywhere on the map.
-async function readLocated(db, query) {
-  const { thisYear } = await readStakingSetup(db);
-  const year = /^\d{4}$/.test(query.year ?? '') ? Number(query.year) : NaN;
-  if (!(year >= FIRST_YEAR && year <= thisYear)) throw refuse(400, 'That is not a year the map offers.');
+// What the choices leave of the active claims (?type=, ?tier=, ?company= or ?name=), as a FROM clause: claim c, its owner o, the claimant a.
+// The holder is the lead one, as everywhere on the map.
+function narrowed(query) {
   const f = readFilters(query);
   const params = [];
   const add = (value) => '$' + params.push(value);
@@ -134,35 +131,116 @@ async function readLocated(db, query) {
   if (f.tier) where.push(f.tier === 'none' ? 'o.tier IS NULL' : `o.tier = ${add(f.tier)}`);
   if (f.company !== null) where.push(`o.company_id = ${add(f.company)}`);
   if (f.name !== null) where.push(`o.company_id IS NULL AND NOT a.is_masked AND a.name_norm = ${add(f.name)}`);
-  const from = `FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claimant a ON a.id = o.claimant_id WHERE ${where.join(' AND ')}`;
-  const years = (await db.query(`SELECT extract(year FROM o.location_date)::int AS year, count(*)::int AS n ${from} GROUP BY 1 ORDER BY 1`, params)).rows;
-  const { rows } = await db.query(
-    `WITH found AS (
-       SELECT t.plss_id, CASE WHEN a.is_masked THEN 'private' WHEN o.company_id IS NOT NULL THEN 'company' ELSE 'claimant' END AS kind,
-              CASE WHEN NOT a.is_masked THEN o.company_id END AS company_id, CASE WHEN NOT a.is_masked AND o.company_id IS NULL THEN a.name_norm END AS holder, count(*)::int AS claims, min(o.serial_number) AS serial
-         FROM (SELECT c.serial_number, o.company_id, o.claimant_id ${from} AND o.location_date >= make_date(${add(year)}::int, 1, 1) AND o.location_date < make_date(${add(year + 1)}::int, 1, 1)) o
-         JOIN claims.claimant a ON a.id = o.claimant_id LEFT JOIN claims.claim_township t USING (serial_number) GROUP BY 1, 2, 3, 4)
-     SELECT f.kind, f.company_id AS "companyId", CASE WHEN f.kind = 'company' THEN co.name ELSE f.holder END AS name, f.claims, w.at, w.box, coalesce(p.place, w.at) AS place
-       FROM found f LEFT JOIN claims.company co ON co.id = f.company_id
-       LEFT JOIN LATERAL (SELECT ARRAY[round(ST_X(p)::numeric, 5), round(ST_Y(p)::numeric, 5)]::float8[] AS at,
-                                 ARRAY[round(ST_XMin(w.geom)::numeric, 5), round(ST_YMin(w.geom)::numeric, 5), round(ST_XMax(w.geom)::numeric, 5), round(ST_YMax(w.geom)::numeric, 5)]::float8[] AS box
-                            FROM land.township w, ST_PointOnSurface(w.geom) p WHERE w.plss_id = f.plss_id) w ON true
-       -- A place on one of the claims, for the report: the middle of the township may hold none of them.
-       -- Rounding can move a point in a sliver off the claim: the middle of its widest part then, which takes longer to find.
-       LEFT JOIN LATERAL (
-         SELECT CASE WHEN ST_Intersects(g, r) THEN ARRAY[ST_X(r), ST_Y(r)]
-                     ELSE (SELECT ARRAY[round(ST_X(m)::numeric, 5), round(ST_Y(m)::numeric, 5)]::float8[] FROM (SELECT (ST_MaximumInscribedCircle(g)).center AS m) y) END AS place
-           FROM (SELECT g, ST_SetSRID(ST_MakePoint(round(ST_X(q)::numeric, 5), round(ST_Y(q)::numeric, 5)), 4326) AS r
-                   FROM (SELECT coalesce((SELECT geom FROM claims.claim WHERE serial_number = f.serial),
-                                         (SELECT geom FROM claims.claim_placement WHERE serial_number = f.serial ORDER BY ST_X(ST_Centroid(geom)) LIMIT 1)) AS g) x,
-                        ST_PointOnSurface(g) q WHERE g IS NOT NULL OFFSET 0) z) p ON true
-      ORDER BY f.claims DESC, f.plss_id, name`, params);
+  return { params, add, from: `FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claimant a ON a.id = o.claimant_id WHERE ${where.join(' AND ')}` };
+}
+
+// These read hundreds of thousands of claims, and the map can ask for several at once. Each on one worker: the memory Docker lets
+// workers share is small, and two such queries can fill it.
+async function onOneWorker(pool, work) {
+  const client = await pool.connect();
+  try {
+    return await inTransaction(client, async () => {
+      await client.query('SET LOCAL max_parallel_workers_per_gather = 0');
+      return work(client);
+    });
+  } finally { client.release(); }
+}
+
+// A point in the middle of each township, and its box.
+const readTownshipPlaces = async (db, ids) => new Map((
+  await db.query(
+    `SELECT w.plss_id, ARRAY[round(ST_X(p)::numeric, 5), round(ST_Y(p)::numeric, 5)]::float8[] AS at,
+            ARRAY[round(ST_XMin(w.geom)::numeric, 5), round(ST_YMin(w.geom)::numeric, 5), round(ST_XMax(w.geom)::numeric, 5), round(ST_YMax(w.geom)::numeric, 5)]::float8[] AS box
+       FROM land.township w, ST_PointOnSurface(w.geom) p WHERE w.plss_id = ANY ($1)`, [ids])
+).rows.map((r) => [r.plss_id, r]));
+
+// Dots for the map zoomed out: how many claims a township has in each step of the colours. Step 0 is the newest.
+// `rows`: how many of a township and step, a pair more than once where they differ in more.
+function dotsOf(rows, places) {
+  const dots = new Map();
+  const missing = {}; // step -> claims without a known township
+  for (const { plss_id: id, step, claims } of rows) {
+    if (!places.has(id)) { missing[step] = (missing[step] ?? 0) + claims; continue; }
+    const dot = dots.get(step + ' ' + id) ?? { step, claims: 0, at: places.get(id).at };
+    dot.claims += claims;
+    dots.set(step + ' ' + id, dot);
+  }
+  return { townships: [...dots.values()], missing };
+}
+
+// The active claims entered before the newest step of ?days=, which the groups show. Steps 1 to 4 are as long as the newest; 5 is all that is older.
+// BLM loaded its old records in January 2021, so for those the day says no more than "older".
+const OLDEST_STEP = 5;
+async function readTownships(db, query) {
+  const days = periodOf(query.days);
+  const { params, add, from } = narrowed(query);
+  const { asOf } = await readStakingSetup(db);
+  if (asOf === null) return { townships: [], missing: {} };
+  const age = `(${add(asOf)}::date - (c.blm_created AT TIME ZONE 'UTC')::date)`;
+  const step = `least((${age} - 1) / ${add(days)}::int, ${OLDEST_STEP})`;
+  return onOneWorker(db, async (client) => {
+    const { rows } = await client.query(
+      `SELECT t.plss_id, x.step, count(*)::int AS claims FROM (SELECT c.serial_number, coalesce(${step}, ${OLDEST_STEP}) AS step ${from} AND (${age} > ${add(days)}::int OR c.blm_created IS NULL)) x
+         LEFT JOIN claims.claim_township t USING (serial_number) GROUP BY 1, 2 ORDER BY 2, 1`, params);
+    return dotsOf(rows, await readTownshipPlaces(client, [...new Set(rows.map((r) => r.plss_id))]));
+  });
+}
+
+// The claims located in the ?span= years up to ?year= and still active: by township and step of the colours, by township and holder,
+// and how many there are of every year under the same choices. The date is that of the listings, which reach back decades; the latest
+// months are thin, as a claim reaches a listing months after it was located.
+const SPANS = { 1: 3, 3: 12, 5: 12, 10: 24 }; // years -> months of a step
+async function readLocated(db, query) {
+  const { thisYear } = await readStakingSetup(db);
+  const year = /^\d{4}$/.test(query.year ?? '') ? Number(query.year) : NaN;
+  const span = query.span === undefined ? 1 : /^\d{1,2}$/.test(query.span) ? Number(query.span) : NaN;
+  if (!Object.hasOwn(SPANS, span)) throw refuse(400, 'That is not a number of years the map offers.');
+  if (!(year - span + 1 >= FIRST_YEAR && year <= thisYear)) throw refuse(400, 'Those are not years the map offers.');
+  const { params, add, from } = narrowed(query);
+  const month = '(extract(year FROM o.location_date)::int * 12 + extract(month FROM o.location_date)::int)';
+  const { years, rows, places } = await onOneWorker(db, async (client) => {
+    const all = (await client.query(`SELECT extract(year FROM o.location_date)::int AS year, count(*)::int AS n ${from} GROUP BY 1 ORDER BY 1`, params)).rows;
+    const found = (await client.query(
+      `WITH found AS (
+         SELECT t.plss_id, o.step, CASE WHEN a.is_masked THEN 'private' WHEN o.company_id IS NOT NULL THEN 'company' ELSE 'claimant' END AS kind,
+                CASE WHEN NOT a.is_masked THEN o.company_id END AS company_id, CASE WHEN NOT a.is_masked AND o.company_id IS NULL THEN a.name_norm END AS holder, count(*)::int AS claims, min(o.serial_number) AS serial
+           FROM (SELECT c.serial_number, o.company_id, o.claimant_id, (${add(year * 12 + 12)}::int - ${month}) / ${SPANS[span]} AS step
+                   ${from} AND o.location_date >= make_date(${add(year - span + 1)}::int, 1, 1) AND o.location_date < make_date(${add(year + 1)}::int, 1, 1)) o
+           JOIN claims.claimant a ON a.id = o.claimant_id LEFT JOIN claims.claim_township t USING (serial_number) GROUP BY 1, 2, 3, 4, 5)
+       SELECT f.plss_id, f.step, f.kind, f.company_id AS "companyId", CASE WHEN f.kind = 'company' THEN co.name ELSE f.holder END AS name, f.claims, f.serial
+         FROM found f LEFT JOIN claims.company co ON co.id = f.company_id ORDER BY f.step, f.plss_id, name`, params)).rows;
+    return { years: all, rows: found, places: await readTownshipPlaces(client, [...new Set(found.map((r) => r.plss_id))]) };
+  });
+  // Of one holder in one township, whatever the step. The report opens on one of its newest claims.
+  const groups = new Map();
+  for (const { plss_id: id, kind, companyId, name, claims, serial } of rows) {
+    if (!places.has(id)) continue;
+    const key = JSON.stringify([id, kind, companyId, name]);
+    const group = groups.get(key) ?? { id: groups.size + 1, inferred: 0, kind, companyId, name, claims: 0, serial, at: places.get(id).at, box: places.get(id).box };
+    group.claims += claims;
+    groups.set(key, group);
+  }
+  const dots = dotsOf(rows, places);
   return {
-    year, total: years.find((y) => y.year === year)?.n ?? 0, undated: years.find((y) => y.year === null)?.n ?? 0, years: years.filter((y) => y.year >= FIRST_YEAR && y.year <= thisYear),
-    missing: rows.filter((g) => g.at === null).reduce((sum, g) => sum + g.claims, 0), masked: await getSetting(db, 'masked_claimant_label'),
-    operations: await countOperations(db, 'extract(year FROM coalesce(effective_date, disposition_date)) = $1', [year]),
-    groups: rows.filter((g) => g.at !== null).map((g, i) => ({ id: i + 1, inferred: 0, ...g })),
+    year, span, total: years.filter((y) => y.year !== null && y.year > year - span && y.year <= year).reduce((sum, y) => sum + y.n, 0),
+    undated: years.find((y) => y.year === null)?.n ?? 0, years: years.filter((y) => y.year >= FIRST_YEAR && y.year <= thisYear),
+    townships: dots.townships, missing: Object.values(dots.missing).reduce((sum, n) => sum + n, 0), masked: await getSetting(db, 'masked_claimant_label'),
+    operations: await countOperations(db, 'extract(year FROM coalesce(effective_date, disposition_date)) BETWEEN $1 AND $2', [year - span + 1, year]),
+    groups: [...groups.values()].sort((x, y) => y.claims - x.claims),
   };
+}
+
+// A place on one claim, for the report: the middle of its township may hold none of the claims.
+// Rounding can move a point in a sliver off the claim: the middle of its widest part then, which takes longer to find.
+async function readClaimPlace(db, serial) {
+  const { rows } = await db.query(
+    `SELECT CASE WHEN ST_Intersects(g, r) THEN ARRAY[ST_X(r), ST_Y(r)]
+                 ELSE (SELECT ARRAY[round(ST_X(m)::numeric, 5), round(ST_Y(m)::numeric, 5)]::float8[] FROM (SELECT (ST_MaximumInscribedCircle(g)).center AS m) y) END AS place
+       FROM (SELECT g, ST_SetSRID(ST_MakePoint(round(ST_X(q)::numeric, 5), round(ST_Y(q)::numeric, 5)), 4326) AS r
+               FROM (SELECT coalesce((SELECT geom FROM claims.claim WHERE serial_number = $1),
+                                     (SELECT geom FROM claims.claim_placement WHERE serial_number = $1 ORDER BY ST_X(ST_Centroid(geom)) LIMIT 1)) AS g) x,
+                    ST_PointOnSurface(g) q WHERE g IS NOT NULL) z`, [serial]);
+  return { place: rows[0]?.place ?? null };
 }
 
 // Of a company (?company=) or a claimant linked to none (?name=): the serial numbers of the cases BLM lists that name it, and the
@@ -184,4 +262,4 @@ async function readParty(db, query) {
   return { cases: rows.filter((r) => names.has(normalizeName(r.operator) || r.operator.toUpperCase())).map((r) => r.serial), shared };
 }
 
-module.exports = { readStakingSetup, readGroups, readGroup, readOperation, readLocated, readParty };
+module.exports = { readStakingSetup, readGroups, readGroup, readOperation, readTownships, readLocated, readClaimPlace, readParty };

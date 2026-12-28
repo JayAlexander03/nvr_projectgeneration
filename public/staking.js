@@ -1,32 +1,60 @@
-// Recent staking on the Explorer map: the claims BLM entered lately, coloured by age, with who staked them.
-// Groups come from src/sync/staking-groups.js: claims of one holder that touch, worked out for each period.
+// Recent staking on the Explorer map: the active claims in steps of age, by the day BLM entered them or the day they were located,
+// with who staked them. The newest step of the entered ones comes as groups from src/sync/staking-groups.js: claims of one holder that
+// touch. The rest is a dot per township and step, and from zoom 10 the claims themselves.
 
 import { COLOR } from '/colours.js';
 
 export const PERIODS = [30, 90, 180, 365];
-// From orange, the newest, to blue: red is kept for closed ground. A colour means the same age whatever period is picked.
-const AGES = [[30, '#e65100', 'Up to 30 days'], [90, '#fdb863', '31 to 90 days'], [180, '#7fb4dc', '91 to 180 days'], [365, '#27479b', '181 days to 12 months']];
-const LOCATED = '#7b3294'; // claims located in one year: one colour, apart from the ages
+// From red, the newest, to blue. Red is closed ground elsewhere, so this view leaves the closures out.
+const RAMP = ['#d7261e', '#f07f23', '#f5c542', '#7cc4c9', '#4f8fd0', '#27479b'];
+const PALE = '#9dacd9'; // the claims older than every step: many lie on one quarter section, and a strong blue would add up over the newer ones
+const RAMP_OF = { 3: [0, 2, 5], 4: [0, 1, 4, 5], 5: [0, 1, 2, 4, 5] }; // fewer steps: colours far apart
+const OLDER = 5; // the last step of the entered claims: all that is older
 const INK = COLOR.ink;
 const OPACITY = 0.6;
 const BUSIEST = 8;
-export const periodText = (days) => (days === 365 ? '12 months' : days + ' days');
+export const periodText = (days) => ({ 30: '1 month', 90: '3 months', 180: '6 months', 365: '12 months' })[days];
 const dayOf = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000);
+const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+export const spanText = (year, span) => (span === 1 ? String(year) : year - span + 1 + ' to ' + year);
+
+// The steps, the newest first: the first day of each in days since 1970, its colour, and what the key says.
+function enteredSteps(days, asOf) {
+  const [unit, one, n] = days === 365 ? ['years', 'year', 1] : ['months', 'month', days / 30];
+  return [...RAMP.slice(0, OLDER), PALE].map((colour, i) => {
+    const from = dayOf(asOf) - days * (i + 1);
+    return i === OLDER ? { from: -Infinity, colour, text: 'Older than ' + n * i + ' ' + unit }
+      : { from, colour, text: (i === 0 ? 'Up to ' + n + ' ' + (n === 1 ? one : unit) : n * i + ' to ' + n * (i + 1) + ' ' + unit) + ', from ' + shortDate.format(from * 86400000) };
+  });
+}
+function locatedSteps(year, span) {
+  const length = { 1: 3, 3: 12, 5: 12, 10: 24 }[span]; // months, as in src/staking.js
+  const n = (span * 12) / length;
+  return RAMP_OF[n].map((colour, i) => ({
+    from: Date.UTC(year + 1, -length * (i + 1), 1) / 86400000, colour: RAMP[colour],
+    text: span === 1 ? ['October to December', 'July to September', 'April to June', 'January to March'][i] : span === 10 ? year - i * 2 - 1 + ' and ' + (year - i * 2) : String(year - i),
+  }));
+}
 
 const GROUPS = { source: 'staking-groups', 'source-layer': 'staking-groups' };
 const off = { visibility: 'none' };
+const dotSize = (scale) => ['interpolate', ['linear'], ['sqrt', ['get', 'claims']], 1, 2.5 * scale, 10, 7 * scale, 35, 18 * scale];
 // Fills lie under the outlines of the claims, the rest above them.
 export const stakingFills = [
+  // Small ones above large ones, and of two alike the newer, so that the steps of a township show as rings.
+  { id: 'staking-townships', type: 'circle', source: 'staking-townships', maxzoom: 10, layout: { ...off, 'circle-sort-key': ['case', ['get', 'older'], -1e9, ['-', ['*', -10, ['get', 'claims']], ['get', 'step']]] }, paint: {
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, ['case', ['get', 'older'], 1.2, dotSize(0.5)], 8, ['case', ['get', 'older'], 4, dotSize(1)]],
+    'circle-opacity': 0.8, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['case', ['get', 'older'], 0, 0.75] } },
   // Zoomed in it is not seen, only clicked: there each claim has its own colour.
-  { id: 'staking-fill', type: 'fill', ...GROUPS, minzoom: 6, layout: off, paint: { 'fill-antialias': false, 'fill-opacity': ['step', ['zoom'], OPACITY, 10, 0] } },
-  ...['claims', 'placed-claims'].map((name) => ({ id: 'staking-' + name, type: 'fill', source: name, 'source-layer': name, minzoom: 10,
-    layout: { ...off, 'fill-sort-key': ['coalesce', ['get', 'entered'], 0] }, paint: { 'fill-opacity': OPACITY } })),
+  { id: 'staking-fill', type: 'fill', ...GROUPS, minzoom: 6, layout: off, paint: { 'fill-color': RAMP[0], 'fill-antialias': false, 'fill-opacity': ['step', ['zoom'], OPACITY, 10, 0] } },
+  // Claims with and without a shape are two sources, one above the other. The newest step of both lies above the rest of both.
+  ...['', '-new'].flatMap((part) => ['claims', 'placed-claims'].map((name) => ({ id: 'staking-' + name + part, type: 'fill', source: name, 'source-layer': name, minzoom: 10, layout: off, paint: { 'fill-opacity': OPACITY } }))),
 ];
 export const stakingMarks = [
   { id: 'staking-edge', type: 'line', ...GROUPS, minzoom: 6, layout: off, paint: { 'line-color': INK, 'line-opacity': 0.45, 'line-width': 1 } },
   { id: 'staking-busy', type: 'line', ...GROUPS, minzoom: 6, layout: { ...off, 'line-join': 'round' }, paint: { 'line-color': INK, 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 2, 12, 6] } },
   { id: 'staking-dots', type: 'circle', source: 'staking-points', maxzoom: 8, layout: { ...off, 'circle-sort-key': ['get', 'claims'] }, paint: {
-    'circle-radius': ['interpolate', ['linear'], ['sqrt', ['get', 'claims']], 1, 2.5, 10, 7, 35, 18], 'circle-opacity': 0.8, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 } },
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, dotSize(0.5), 8, dotSize(1)], 'circle-color': RAMP[0], 'circle-opacity': 0.8, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 } },
   { id: 'staking-operations', type: 'circle', source: 'operations', 'source-layer': 'operations', layout: off, paint: {
     'circle-color': ['match', ['get', 'kind'], 'plan', INK, '#ffffff'], 'circle-stroke-color': ['match', ['get', 'kind'], 'plan', '#ffffff', INK] } },
 ];
@@ -54,10 +82,7 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
   // The groups the choices leave. A group is of one holder, but may hold lode and placer claims.
   const narrow = (groups, { who, type, tier }) => groups.filter((g) => (!who || (who.companyId ? g.companyId === who.companyId : g.kind === 'claimant' && g.name === who.name)) && (!tier || g.tier === tier))
     .map((g) => (type ? { ...g, claims: g.kinds[type] ?? 0 } : g)).filter((g) => g.claims > 0).sort((x, y) => y.claims - x.claims);
-  const ageColour = (field) => {
-    const age = ['-', dayOf(asOf), ['coalesce', ['get', field], 0]];
-    return ['case', ...AGES.slice(0, -1).flatMap(([most, colour]) => [['<=', age, most], colour]), AGES.at(-1)[1]];
-  };
+  const stepsOf = ({ days, year, span }) => (year ? locatedSteps(year, span) : enteredSteps(days, asOf));
 
   try {
     map.addLayer({
@@ -89,30 +114,35 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     const labelAt = (g) => (inside(g.at) ? g.at : [(Math.max(g.box[0], b.getWest()) + Math.min(g.box[2], b.getEast())) / 2, (Math.max(g.box[1], b.getSouth()) + Math.min(g.box[3], b.getNorth())) / 2]);
     map.getSource('staking-names').setData({ type: 'FeatureCollection', features: busiest.flatMap((p) => p.groups.slice(0, 3).map((g) => ({
       type: 'Feature', geometry: { type: 'Point', coordinates: labelAt(g) }, properties: { claims: g.claims, label: nameOf(g, shown.masked) } }))) });
-    onBusiest({ parties: busiest.map((p) => ({ name: nameOf(p.groups[0], shown.masked), claims: p.claims, group: p.groups[0] })), inView: parties.size, missing: shown.missing, operations: shown.operations, located: shown.located });
+    onBusiest({ parties: busiest.map((p) => ({ name: nameOf(p.groups[0], shown.masked), claims: p.claims, group: p.groups[0] })), inView: parties.size, missing: shown.missing, missingOf: shown.missingOf ?? {}, operations: shown.operations, located: shown.located });
   }
 
-  // Either the claims entered in the last `days`, or with `year` those located in it. `who`, `type` and `tier` narrow both.
-  async function apply({ on, days, year, who, type, tier, operations, earlier }) {
-    const groupsOnly = ['staking-fill', 'staking-edge', 'staking-busy']; // a year has no outlines
+  // Either the claims by the day BLM entered them, in steps of `days`, or with `year` those located in the `span` years up to it.
+  // `who`, `type` and `tier` narrow both; `older`: also the entered ones beyond the last step.
+  async function apply({ on, days, year, span, who, type, tier, older, operations, earlier }) {
+    const groupsOnly = ['staking-fill', 'staking-edge', 'staking-busy', 'staking-dots']; // located claims are not grouped
     for (const id of ALL) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on && (id !== 'staking-operations' || operations) && !(year && groupsOnly.includes(id)) ? 'visible' : 'none');
     const party = who ? (who.companyId ? { company: who.companyId } : { name: who.name }) : {};
-    const question = JSON.stringify([days, year, party, type, tier]);
+    const question = JSON.stringify([year ? null : days, year, year ? span : null, party, type, tier]);
     wanted = on ? question : null;
     if (!on) return;
+    const steps = stepsOf({ days, year, span });
     const since = dayOf(asOf) - days;
     const narrowed = Boolean(who || type || tier);
-    map.setLayerZoomRange('staking-dots', 0, year ? 10 : 8);
     if (!narrowed) for (const id of ['staking-fill', 'staking-edge']) map.setFilter(id, ['==', ['get', 'days'], days]);
-    map.setPaintProperty('staking-fill', 'fill-color', ageColour('newest'));
-    map.setPaintProperty('staking-dots', 'circle-color', year ? LOCATED : ageColour('newestDay'));
-    for (const id of ['staking-claims', 'staking-placed-claims']) {
-      map.setFilter(id, ['all', year ? ['==', ['coalesce', ['get', 'located'], 0], year] : ['>=', ['coalesce', ['get', 'entered'], 0], since],
+    map.setPaintProperty('staking-townships', 'circle-color', ['match', ['get', 'step'], ...steps.slice(0, -1).flatMap((s, i) => [i, s.colour]), steps.at(-1).colour]);
+    map.setFilter('staking-townships', older || year ? null : ['!', ['get', 'older']]);
+    const field = year ? 'located' : 'entered';
+    const daily = ['get', field];
+    const first = year || older ? steps.at(-1).from : steps.at(-2).from;
+    for (const id of ['staking-claims', 'staking-placed-claims', 'staking-claims-new', 'staking-placed-claims-new']) {
+      map.setFilter(id, ['all', ['has', field], [id.endsWith('-new') ? '>=' : '<', daily, steps[0].from], ...(first === -Infinity ? [] : [['>=', daily, first]]), ...(year ? [['<', daily, Date.UTC(year + 1, 0, 1) / 86400000]] : []),
         ...(type ? [['in', ['get', 'claim_type'], ['literal', type === 'site' ? ['mill site', 'tunnel site'] : [type]]]] : []), ...(tier ? [['==', ['get', 'tier'], tier]] : []),
         ...(!who ? [] : who.companyId ? [['==', ['get', 'company'], who.companyId]] : [['==', ['get', 'holder'], who.name]])]);
-      map.setPaintProperty(id, 'fill-color', year ? LOCATED : ageColour('entered'));
+      map.setPaintProperty(id, 'fill-color', ['case', ...steps.slice(0, -1).flatMap((s) => [['>=', daily, s.from], s.colour]), steps.at(-1).colour]);
+      map.setLayoutProperty(id, 'fill-sort-key', ['coalesce', daily, 0]);
     }
-    const isNew = year ? ['==', ['coalesce', ['get', 'year'], 0], year] : ['>=', ['coalesce', ['get', 'entered'], 0], since];
+    const isNew = year ? ['all', ['>', ['coalesce', ['get', 'year'], 0], year - span], ['<=', ['coalesce', ['get', 'year'], 0], year]] : ['>=', ['coalesce', ['get', 'entered'], 0], since];
     // Of a company or claimant, only the cases that name it: none until they are read. A later call with the same choices reads them from memory.
     const cases = (list) => map.setFilter('staking-operations', ['all', ...(earlier ? [] : [isNew]), ...(list ? [['in', ['get', 'serial_number'], ['literal', list]]] : [])]);
     cases(who ? [] : null);
@@ -125,17 +155,21 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     map.setPaintProperty('staking-operations', 'circle-stroke-opacity', size(0.5, 1));
     if (shown?.question === question) { drawBusiest(); return; }
     shown = null;
-    for (const id of ['staking-points', 'staking-names']) map.getSource(id).setData(emptyPoints);
+    for (const id of ['staking-points', 'staking-townships', 'staking-names']) map.getSource(id).setData(emptyPoints);
     map.setFilter('staking-busy', ['==', ['get', 'id'], -1]);
     onBusiest(null);
     try {
-      const found = await read(year ? '/api/explorer/located?' + new URLSearchParams(Object.entries({ year, ...party, type, tier }).filter(([, value]) => value)) : '/api/explorer/staking?days=' + days);
+      const narrowing = Object.entries({ ...party, type, tier }).filter(([, value]) => value);
+      const [found, before] = await Promise.all(year ? [read('/api/explorer/located?' + new URLSearchParams([['year', year], ['span', span], ...narrowing]))]
+        : [read('/api/explorer/staking?days=' + days), read('/api/explorer/entered?' + new URLSearchParams([['days', days], ...narrowing]))]);
       if (wanted !== question) return;
       // What has no known place is counted for all new claims together, so it is left out where they are narrowed.
-      shown = year ? { ...found, question, located: { total: found.total, undated: found.undated, years: found.years } } : { ...found, question, groups: narrow(found.groups, { who, type, tier }), missing: narrowed ? 0 : found.missing };
+      shown = year ? { ...found, question, located: { total: found.total, undated: found.undated, years: found.years } } : { ...found, question, groups: narrow(found.groups, { who, type, tier }), missing: narrowed ? 0 : found.missing, missingOf: before.missing };
       if (!year && narrowed) for (const id of ['staking-fill', 'staking-edge']) map.setFilter(id, ['all', ['==', ['get', 'days'], days], ['in', ['get', 'id'], ['literal', shown.groups.map((g) => g.id)]]]);
-      map.getSource('staking-points').setData({ type: 'FeatureCollection', features: shown.groups.map((g) => ({
-        type: 'Feature', geometry: { type: 'Point', coordinates: g.at }, properties: { id: g.id, claims: g.claims, newestDay: g.newest ? dayOf(g.newest) : 0 } })) });
+      map.getSource('staking-townships').setData({ type: 'FeatureCollection', features: (before ?? found).townships.map((t) => ({
+        type: 'Feature', geometry: { type: 'Point', coordinates: t.at }, properties: { step: t.step, claims: t.claims, older: !year && t.step === OLDER } })) });
+      if (!year) map.getSource('staking-points').setData({ type: 'FeatureCollection', features: shown.groups.map((g) => ({
+        type: 'Feature', geometry: { type: 'Point', coordinates: g.at }, properties: { id: g.id, claims: g.claims } })) });
       drawBusiest();
     } catch (err) {
       if (wanted === question) onProblem(err.message);
@@ -149,12 +183,12 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     const once = (list) => [...new Set(list)];
     const serials = once(at('staking-operations', box).map((f) => f.properties.serial_number));
     const dots = once(at('staking-dots', point).map((f) => f.properties.id));
-    // A dot of one year stands for the claims of a township: the way to them is closer in.
-    if (shown?.located) return { serials, ids: [], first: 0, any: serials.length > 0, isFar: serials.length === 0 && dots.length > 0 };
     const size = new Map((shown?.groups ?? []).map((g) => [g.id, g.claims]));
     const ids = once([...dots, ...at('staking-fill', point).map((f) => f.properties.id)]).sort((x, y) => (size.get(y) ?? 0) - (size.get(x) ?? 0));
+    const any = serials.length + ids.length > 0;
     // Far out, circles of places far apart lie on each other: the one clicked, and the rest on asking.
-    return { serials, ids, first: dots.length > 0 ? 1 : 4, any: serials.length + ids.length > 0 };
+    // A dot of a township stands for claims of several holders: the way to them is closer in.
+    return { serials, ids, first: dots.length > 0 ? 1 : 4, any, isFar: !any && at('staking-townships', point).length > 0 };
   }
 
   // The groups were worked out again while the page was open.
@@ -165,7 +199,7 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     shown = null;
   }
 
-  return { apply, pick, refresh, moved: drawBusiest, opacity: OPACITY, ages: (days, year) => (year ? [[0, LOCATED, 'Located in ' + year + ', still active']] : AGES.filter((a, i) => i === 0 || AGES[i - 1][0] < days)) };
+  return { apply, pick, refresh, moved: drawBusiest, opacity: OPACITY, steps: ({ older, ...choice }) => stepsOf(choice).slice(0, choice.year || older ? undefined : -1) };
 }
 
 // ------------------------------------------------------------------- cards
@@ -192,7 +226,7 @@ export function groupCard(tools, g, zoomTo) {
     profile ? el('p', { className: 'links' }, g.website ? site(el, g.website) : g.kind === 'company' ? el('a', { href: profile + '#website' }, 'Add its website') : null,
       el('a', { href: profile }, g.kind === 'company' ? 'Company page' : 'Tag it to a company'),
       zoomTo ? el('button', { type: 'button', className: 'plain zoom-to' }, 'Zoom to it') : null) : zoomTo ? el('p', { className: 'links' }, el('button', { type: 'button', className: 'plain zoom-to' }, 'Zoom to it')) : null,
-    g.others.groups > 0 ? el('p', { className: 'note' }, 'Elsewhere in the last ' + periodText(g.days) + ': ' + plural(g.others.claims, 'more claim') + ' in ' + plural(g.others.groups, 'group') + '.') : null,
+    g.others.groups > 0 ? el('p', { className: 'note' }, 'Elsewhere within ' + periodText(g.days) + ': ' + plural(g.others.claims, 'more claim') + ' in ' + plural(g.others.groups, 'group') + '.') : null,
     g.operations.length > 0 ? el('div', {}, el('h4', {}, 'Notices and Plans here' + (g.operations[0].total > g.operations.length ? ', the ' + g.operations.length + ' newest of ' + g.operations[0].total : '')), operationRows(tools, g.operations)) : null,
     el('details', {}, el('summary', {}, g.claims > g.list.length ? 'The ' + g.list.length + ' newest claims' : 'The claims'),
       table(['Claim', 'Entered', 'Located'], g.list.map((c) => row(el('td', {}, c.name || '(no name)', el('br'), el('span', { className: 'note' }, c.serial + (c.placed ? ', no shape: on the section named for it' : ''))), date(c.entered), c.located ? date(c.located) : 'Not listed yet')))));

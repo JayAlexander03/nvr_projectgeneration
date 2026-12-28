@@ -1,4 +1,4 @@
-// The claims located in one year, for Recent staking, and the links of the two pages that became views of the Explorer,
+// The claims by township and those located in some years, for Recent staking, and the links of the two pages that became views of the Explorer,
 // against a scratch database. Needs the container: npm run db:up
 'use strict';
 
@@ -112,7 +112,7 @@ const groups = (data) => data.groups.map((g) => [g.kind, g.companyId, g.name, g.
 test('counts the active claims located in a year by township and holder, with every year for the slider', async () => {
   const data = await located('year=' + (thisYear - 1));
   // The earliest location date among a claim's holders decides: a2 belongs to the year before. a5 is closed.
-  assert.deepEqual([data.year, data.total, data.missing], [thisYear - 1, 3, 0]);
+  assert.deepEqual([data.year, data.span, data.total, data.missing], [thisYear - 1, 1, 3, 0]);
   assert.deepEqual(data.years, [{ year: thisYear - 2, n: 1 }, { year: thisYear - 1, n: 3 }]); // 1975 is before the slider
   assert.equal(data.undated, 3); // b1, b2 and a6: no listing dates them
   assert.deepEqual(groups(data).sort((x, y) => x[0].localeCompare(y[0])), [
@@ -121,6 +121,41 @@ test('counts the active claims located in a year by township and holder, with ev
   assert.equal(new Set(data.groups.map((g) => g.id)).size, 3);
   assert.deepEqual(data.groups[0].box, [-117, 39, -116.9, 39.1]);
   assert.equal(data.masked, 'Private Individuals');
+  // By quarter, the last one first: a1 and a4 in the fourth, a3 in the first.
+  assert.deepEqual(data.townships, [{ step: 0, claims: 2, at: [-116.95, 39.05] }, { step: 3, claims: 1, at: [-116.95, 39.05] }]);
+});
+
+test('counts several years up to one together, each a step of the colours', async () => {
+  await db.query("UPDATE claims.claim_owner SET location_date = make_date($1, 1, 1) WHERE serial_number = 'n1'", [thisYear - 9]);
+  try {
+    const three = await located('span=3&year=' + (thisYear - 1));
+    assert.deepEqual([three.total, three.townships.map((t) => [t.step, t.claims])], [4, [[0, 3], [1, 1]]]);
+    const two = three.groups.find((g) => g.companyId === 1);
+    assert.equal(two.claims, 2, 'one holder in one township, whatever the year');
+    // Of ten years a step is two: this year and the last, the two before, and the first pair, where n1 has no township.
+    const ten = await located('span=10&year=' + thisYear);
+    assert.deepEqual([ten.total, ten.missing, ten.townships.map((t) => [t.step, t.claims])], [5, 1, [[0, 3], [1, 1]]]);
+    assert.deepEqual([(await located('span=5&year=1984')).total, (await located('span=10&year=1989')).total], [0, 0]);
+    for (const q of ['span=2&year=2020', 'span=0&year=2020', 'span=x&year=2020', 'span=toString&year=2020', 'span=&year=2020', 'span=5&year=1983']) assert.equal((await send('/api/explorer/located?' + q)).status, 400, q);
+  } finally { await db.query("UPDATE claims.claim_owner SET location_date = '1975-05-01' WHERE serial_number = 'n1'"); }
+});
+
+test('counts the claims entered before the newest step, by township and step', async () => {
+  await db.query('INSERT INTO app.staking_state (as_of) VALUES ((now() AT TIME ZONE \'UTC\')::date)');
+  const entered = async (q) => { const { townships, missing } = (await send('/api/explorer/entered?' + q)).data; return [townships.map((t) => [t.at[0], t.step, t.claims]), missing]; };
+  await claim('n2', 40, null);
+  // A day more than a step belongs to the next one. a5 is closed; a1, a4, a6 and n1 are in the newest step, which the groups show.
+  assert.deepEqual(await entered('days=30'), [[[-116.95, 2, 1], [-116.95, 3, 1], [-116.85, 5, 2]], { 1: 1 }]); // n2 has no township; a2 day 90, a3 day 91
+  assert.deepEqual(await entered('days=90'), [[[-116.95, 1, 1], [-116.85, 4, 2]], {}]);
+  assert.deepEqual(await entered('days=365'), [[[-116.85, 1, 1]], {}]); // b1, day 364, is new; b2 is not
+  assert.deepEqual(await entered('days=30&name=LONE%20STAKER'), [[[-116.95, 3, 1], [-116.85, 5, 1]], {}]);
+  assert.deepEqual(await entered('days=30&type=placer'), [[], {}]);
+  assert.deepEqual(await entered('days=30&tier=none'), [[[-116.85, 5, 1]], { 1: 1 }]);
+  await db.query("UPDATE claims.claim SET geo_state = 'AK' WHERE serial_number = 'a2'"); // not a state the app covers
+  assert.deepEqual(await entered('days=90&type=lode'), [[[-116.95, 1, 1], [-116.85, 4, 2]], {}]);
+  await db.query("UPDATE claims.claim SET geo_state = 'NV', blm_created = NULL WHERE serial_number = 'a2'");
+  assert.deepEqual((await entered('days=30'))[0], [[-116.95, 3, 1], [-116.95, 5, 1], [-116.85, 5, 2]], 'no day known: older');
+  for (const q of ['', 'days=31', 'days=30&tier=huge']) assert.equal((await send('/api/explorer/entered?' + q)).status, 400, q);
 });
 
 test('narrows them by claim type, group of holders and holder', async () => {
@@ -151,7 +186,9 @@ test('says which claims of a holder are drawn under someone else', async () => {
 test('a report from a year opens on one of the claims, not the middle of the township', async () => {
   await db.query("UPDATE claims.claim SET geom = ST_Multi(ST_MakeEnvelope(-116.99, 39.01, -116.98, 39.02, 4326)) WHERE serial_number = 'a1'");
   const [big] = (await located('company=1&year=' + (thisYear - 1))).groups;
-  assert.deepEqual([big.place, big.at], [[-116.985, 39.015], [-116.95, 39.05]]);
+  assert.deepEqual([big.serial, big.at], ['a1', [-116.95, 39.05]]);
+  assert.deepEqual((await send('/api/explorer/located/a1')).data, { place: [-116.985, 39.015] });
+  for (const serial of ['a3', 'nothing']) assert.deepEqual((await send('/api/explorer/located/' + serial)).data, { place: null }); // no shape, or no such claim
 });
 
 test('links to the old Activity and Falling open pages open the same thing on the Explorer', async () => {

@@ -974,7 +974,7 @@ Step 2 of the five. The view "Recent staking" of the Explorer; the owner has sti
 - **Days** are BLM's entry dates, counted back from the last copy of the claims, not from today. BLM enters a claim two to three months after location.
 - **An edit of a company** works out only the stakers it touches (under 2 seconds). Saving a name, note or website without a change of tier no longer touches the claims at all.
 - **Websites** are typed by the owner on the Companies page; none is looked up. Only http and https addresses are taken.
-- **On the map**: a colour means the same age in every period. The eight busiest holders in view have a wide outline and a label on their three largest groups. Circles stand for groups up to zoom 8, the outlines from zoom 6, each claim from zoom 10. Notices are white dots, Plans black ones.
+- **On the map** (colours since changed, see "Recent staking in steps"): the eight busiest holders in view have a wide outline and a label on their three largest groups. Circles stand for groups up to zoom 8, the outlines from zoom 6, each claim from zoom 10. Notices are white dots, Plans black ones.
 - **To know**: of the 12 months to 24 December 2026, 5,126 new claims in the 11 states have no known place; 4,702 of them are the Wyoming batch BLM entered without a location. 93 of the 332 Notices and Plans of that time have no shape either: the panel says so.
 - **A group's id lasts until the next regroup.** A page left open across one draws its map anew at the next click and asks for a second click.
 - An independent review found 14 faults, among them a zoom button that did nothing; all are mended.
@@ -1039,7 +1039,7 @@ Asked for by the owner once the five steps were built. The two pages are gone fr
 
 - **Falling open is a view of its own** (`public/falling.js`): "Closed lately" (90 days, 12 months or all stored, a bar per month) or "Payment overdue, may lapse". Closed ground is green where no active claim lies on it now, yellow where claims lie on part, grey where it is claimed again. Below zoom 9 (closed) or 10 (overdue) each township has one colour, from `GET /api/explorer/falling`; a click zooms in. From there closed claims are drawn as ground: BLM maps many claims on the same quarter sections, so the tile layer `falling-ground` holds each shape once. Stripes show what is likely open: no active claim is not the same as open.
 - **The report** has a part "Falling open", first in this view and folded in the others: closed and overdue claims of the section, with a button that outlines a candidate on the ground of a closed one.
-- **Recent staking gained** "Located in one year" (1980 to this year, a bar per year, claims still active only) and "Only some claims": one company or claimant, claim type, group of holders. In one year there are no group outlines: a dot per holder and township to zoom 10, then the claims. The filters are not remembered between sessions, so nothing stays hidden unseen. Falling open has the claim type, and the group of holders for overdue claims only.
+- **Recent staking gained** (changed the day after, see "Recent staking in steps") "Located in one year" (1980 to this year, a bar per year, claims still active only) and "Only some claims": one company or claimant, claim type, group of holders. In one year there are no group outlines: a dot per holder and township to zoom 10, then the claims. The filters are not remembered between sessions, so nothing stays hidden unseen. Falling open has the claim type, and the group of holders for overdue claims only.
 - **A claim counts under its lead holder** everywhere now. The Activity page also counted it for a second holder; on 28 December no claim of the last 12 months had a second company, but seven claimants without a company held 185 of them only beside a leader. Under a chosen company or claimant the panel says how many of its claims are shown under others, and whose.
 - **Dropped at the owner's choice**: the report per township, the lists of the 20 top townships and the list ranked by evidence. The filter by state went with them: the map shows the state.
 - **Covered states only**: the tiles hold every active claim, but the year located and the overdue day only for the states in the settings, so that the map agrees with the counts. The day is part of the tiles' version, as a payment falls due overnight.
@@ -1099,7 +1099,7 @@ Step 4 of the critique. The list of signs stands at the top of `public/colours.j
 
 - **Dark stripes mean likely open, and nothing else.** Broken stripes, with a dotted edge from zoom 10: partly claimed. In Ranked ground, evidence on ground that is not open now has white lines through it.
 - **Falling open and Closed claims stripe only the closed ground that is likely open**, from zoom 10 (tile layers `falling-open` and `past-open`, cut in the database when a tile is asked for: 0.3 seconds as a rule, about 1 at most). Overdue claims have no stripes: their ground is still claimed. Geology keeps stripes over all open ground.
-- **Red ground is closed, red words are a warning.** So the township and section lines are grey, the newest claims orange and closeness to recent claims plum. In both views by age, orange is the newest and blue or purple the oldest. The red of samples, analyses, young faults and geophysics stays, as on printed maps.
+- **Red ground is closed, red words are a warning.** So the township and section lines are grey, the newest claims orange (red again in Recent staking since 29 December) and closeness to recent claims plum. In both views by age, orange is the newest and blue or purple the oldest. The red of samples, analyses, young faults and geophysics stays, as on printed maps.
 - **One set of colours for who manages the land** (`MANAGERS` in `public/lands.js`): pale says only who manages it, solid says likely open. In a report, only the part of the surface that is not open is in red.
 - **Keys are drawn on the colour of the map's paper**, so they match the map in the dark theme.
 
@@ -1115,6 +1115,19 @@ Step 5 of the critique, the last one. The choices are those the critique propose
 - **Commodities**: the columns of 1 and 2 weeks, for daily prices, show only when a daily price is loaded (the owner keeps to monthly ones). Order: prices, commodities followed, add one, then yearly prices and how ground is ranked, both folded.
 - **Rules** opens with what is left for the owner to decide. The long lists are folded, and each says how many of its layers have a setting of the owner.
 - **An independent review** confirmed 4 small defects, all mended. A message that something could not be read stays in sight: above the answer in a report, beside the button in Alerts, and by opening the fold in Commodities.
+
+### Recent staking in steps, 29 December 2026
+
+The owner's own idea, refined together. Next, agreed: each view offers only the layers that belong to it, with ticks of its own (table below); the owner looks at the staking first.
+
+- **Entered by BLM**: a step of 1, 3, 6 or 12 months, and six colours from red (the newest step) to blue; the sixth is all that is older, pale, and can be hidden under More settings. A month is 30 days and 12 months 365, so the newest step is exactly the groups of `app.staking_group`. The outlines, the names and "Busiest in view" are of that newest step only: over more time the largest old holders would always lead.
+- **Located on the ground**: 1, 3, 5 or 10 years up to the year of the slider, a colour per quarter, year, year or two years. No group outlines.
+- **Zoomed out**, a dot per township and step (`/api/explorer/entered`, `/api/explorer/located`), the small ones on top so that they show as rings. From zoom 10 the claims: their tiles hold the days they were entered and located, for the covered states only.
+- **BLM loaded its older records in January 2021**, so an entry date before that says no more than "older". With 12 months a step that still falls beyond the fifth colour.
+- **Red** is the newest claims in this view only, by the owner's choice, so no closure is drawn there. Falling open and Closed claims keep orange.
+- **On one database worker**: two of these counts at once filled the memory Docker lets workers share ("No space left on device"). They take 1 to 3 seconds.
+- **An independent review** confirmed 8 faults, mostly notes that no longer matched the map and older colours covering newer ones; all are mended.
+- **Layers per view, agreed, not built.** Always: active claims, candidates, townships, background. Ranked ground: mineral records, deposits, samples, closed land, plat check. Recent staking: records, deposits, Notices and Plans, stripes for likely open. Falling open: records, deposits, closed land, plat check, stripes. Open ground and lands: managers, designations, withdrawals, plat check, mineral ownership. Geology: units, faults, geochemistry, geophysics, records, deposits, reports, state survey layers, stripes. Closed claims: records, deposits, stripes. Private land over federal minerals: managers, mineral ownership. Active claims and land managers: every layer. The commodity stays everywhere, and each view remembers its own ticks.
 
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 

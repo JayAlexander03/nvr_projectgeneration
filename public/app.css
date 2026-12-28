@@ -141,7 +141,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .swatch.partly { background: #f6c38b; border: 2px dotted var(--map-ink); }
 :is(#ranked-box, #some) label:not(.layer) { display: block; margin: 12px 0 6px; }
 #staking-box label:not(.layer), #falling-box label:not(.layer), #past-box > label:not(.layer) { display: block; margin: 12px 0 6px; }
-#staking-days, #staking-year, #past-years { width: 100%; margin: 0; accent-color: var(--contour); }
+#staking-year, #past-years { width: 100%; margin: 0; accent-color: var(--contour); }
 #staking-box h2.small, #rocks-box h2.small, #past-box h2.small { font-size: 16px; margin: 16px 0 4px; }
 #busiest, #largest { list-style: none; margin: 0; padding: 0; }
 #busiest li + li, #largest li + li { border-top: 1px solid var(--line); }
