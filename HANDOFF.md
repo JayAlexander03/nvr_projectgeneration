@@ -994,7 +994,7 @@ Step 3 of the five. The view "Open ground and lands" of the Explorer; the owner 
 
 The first part of step 4 of the five. Rock units and faults, and the geochemistry, are built too (below). The owner wants pictures only for now: no value is read from them, and nothing is ranked by them.
 
-- **Six pictures**, one at a time, over any view (Layers, Geophysics), with a slider for their strength: magnetic; Bouguer gravity; isostatic gravity of Nevada only; and from the radiometric survey potassium, thorium and uranium. It lies over the land managers and under everything else. While one is on, the claims per township are left out where it lies, since they would hide it; in "Open ground and lands" the open ground is striped instead of filled from zoom 8; while a candidate is outlined no picture is drawn, because the pale cells would take its colours.
+- **Six pictures**, one at a time, in Geology and in Active claims and land managers (Layers, Geophysics), with a slider for their strength: magnetic; Bouguer gravity; isostatic gravity of Nevada only; and from the radiometric survey potassium, thorium and uranium. It lies over the land managers and under everything else. While one is on, the claims per township are left out where it lies, since they would hide it; while a candidate is outlined no picture is drawn, because the pale cells would take its colours.
 - **Made by `npm run geophysics`**, by hand, not by the sync: it copies two files of the USGS (151 MB, checked against their checksums), the three radiometric grids (30 MB) and 24 pictures of the Nevada Bureau of Mines and Geology, and draws tiles into `data/geophysics`. That folder is in neither git nor the backup: on a new PC, run it again. Afterwards the app asks no outside server for them.
 - **GDAL runs in Docker** (`ghcr.io/osgeo/gdal:alpine-small-3.13.1`, without a network), so nothing is installed in Windows.
 - **Magnetic**: the USGS grid (cells of about 0.9 km) is coloured in the classes of the Nevada pictures (about 150 m), which lie over it inside Nevada, cut at the state line. Their positions agree to within a pixel, but not their level: Nevada reads about 27 nT lower (median; 21 to 64 along the border), so colours step there. The values are left as published and the note on the map says so. The script stops if Nevada changes its colours.
@@ -1009,7 +1009,7 @@ The first part of step 4 of the five. Rock units and faults, and the geochemistr
 The second part of step 4.
 
 - **The view "Geology"**: rock units in the colours of the USGS, their contacts from zoom 7 and symbols from zoom 10, active claims over them. The key lists only the units in view, youngest first. Stripes (a tick, on at first) show the ground likely open from zoom 8, with a dotted edge where it is partly claimed. Over a geophysics picture the units lose their colour and keep contacts and symbols.
-- **Faults** are two ticks under Layers, Faults, and can lie over any view. Those of the geologic maps go with the Geology view until the geologist ticks or unticks them: solid, dashed where the place is less sure, dotted under younger ground, heavier for thrust, reverse and detachment. The young faults (moved in the last 2.6 million years, with names) are off at first and drawn from zoom 6.
+- **Faults** are two ticks under Layers, Faults, in Geology and in Active claims and land managers. Those of the geologic maps are on at first in Geology: solid, dashed where the place is less sure, dotted under younger ground, heavier for thrust, reverse and detachment. The young faults (moved in the last 2.6 million years, with names) are off at first and drawn from zoom 6.
 - **The report** has a part "Rock and faults": the share of the section per unit, with the name, symbol, age and description of the state's own map, the unit the map shows, and the faults within 1 km. It stands first in the Geology view and is folded in the others.
 - **Rock units and faults**: step `rocks`, USGS Cooperative National Geologic Map (doi 10.5066/P146VGVM). In the West it is the published map of each state (mostly 1:500,000; Idaho 1:750,000, Arizona 1:1,000,000) under one list of units. 166,079 areas and 190,413 pieces of faults from 11 maps. A map is kept when most of its areas lie in a covered state. Read whole in about 8 minutes, and only when the USGS changed it.
 - **Young faults**: step `young-faults`, USGS Quaternary Fault and Fold Database, 108,482 pieces, about half a minute. Its folds are left out.
@@ -1022,7 +1022,7 @@ The second part of step 4.
 
 The last part of step 4, built after step 5. With it all five steps are built.
 
-- **On the map**: the USGS samples of the commodity picked. The shape is the kind (rock, soil, stream sediment), the colour the place among samples of the same kind and method: highest 5%, highest 10%, upper half, the rest. A tick for each kind, with what the Rules page makes of it. On with the Geology view until the geologist ticks or unticks it, and possible over any other view (Layers, Geochemistry).
+- **On the map**: the USGS samples of the commodity picked. The shape is the kind (rock, soil, stream sediment), the colour the place among samples of the same kind and method: highest 5%, highest 10%, upper half, the rest. A tick for each kind, with what the Rules page makes of it. On at first in Geology; can be ticked in Ranked ground and in Active claims and land managers too (Layers, Geochemistry).
 - **Upper half means the same as in Ranked ground**: a sample in which nothing was found stays below it. A test compares the two (`test/samples.test.js`). No ranking changed.
 - **Zoomed out** (below zoom 10) only the highest 10%, one dot for several (`app.sample_far`), from step `sample-dots`: about two minutes, and at once when the samples have not changed. Much sampled ground therefore shows more dots.
 - **The report** counts the samples of each kind and lists the eight strongest; a dot that was clicked goes first, with its value.
@@ -1087,11 +1087,11 @@ Step 2 of the critique. The owner agreed: the outline starts from the report, th
 
 Step 3 of the critique. The owner chose: geochemistry by township moves to the layers; Ranked ground, Recent staking and Falling open first in the list of views; layers a view does not draw are hidden; only the main setting and the key of a view show, the rest is folded.
 
-- **Every view has the same order**: main setting, key, stripes over open ground (Falling open, Geology, Closed claims: one tick for all three, `state.stripes`), "More settings", lists of what is in view. The fold says what in it is not as usual (`drawMore`).
+- **Every view has the same order**: main setting, key, stripes over open ground (Falling open, Recent staking, Geology, Closed claims; each has its own tick since 29 December), "More settings", lists of what is in view. The fold says what in it is not as usual (`drawMore`).
 - **View stands above Commodity.** Where the view is about claims, "claims: any mineral" stands beside Commodity, since BLM does not record the mineral.
 - **"Nothing coloured" is now "Active claims and land managers"**, which is what it shows.
 - **Township figures** is a layer of the Geochemistry group, for Geology and for Active claims and land managers only. It takes the ground for itself: in Geology the rock units keep contacts and symbols only. A geophysics picture goes before it.
-- **Layers**: `isLeftOut` says what a view never draws, `isUnder` also what gives way for now. Only layers a view can draw are listed, the others are named in one line below, and "2 of 3 on" counts what is really drawn. Ticks are kept for the other views.
+- **Layers**: `isLeftOut` says what a view never draws, `isUnder` also what gives way for now. Only layers a view can draw are listed, and "2 of 3 on" counts what is really drawn. Which layers a view offers: see "Layers that belong to the view" below.
 
 ### One meaning for each colour and stripe, 28 December 2026
 
@@ -1118,7 +1118,7 @@ Step 5 of the critique, the last one. The choices are those the critique propose
 
 ### Recent staking in steps, 29 December 2026
 
-The owner's own idea, refined together. Next, agreed: each view offers only the layers that belong to it, with ticks of its own (table below); the owner looks at the staking first.
+The owner's own idea, refined together.
 
 - **Entered by BLM**: a step of 1, 3, 6 or 12 months, and six colours from red (the newest step) to blue; the sixth is all that is older, pale, and can be hidden under More settings. A month is 30 days and 12 months 365, so the newest step is exactly the groups of `app.staking_group`. The outlines, the names and "Busiest in view" are of that newest step only: over more time the largest old holders would always lead.
 - **Located on the ground**: 1, 3, 5 or 10 years up to the year of the slider, a colour per quarter, year, year or two years. No group outlines.
@@ -1127,7 +1127,18 @@ The owner's own idea, refined together. Next, agreed: each view offers only the 
 - **Red** is the newest claims in this view only, by the owner's choice, so no closure is drawn there. Falling open and Closed claims keep orange.
 - **On one database worker**: two of these counts at once filled the memory Docker lets workers share ("No space left on device"). They take 1 to 3 seconds.
 - **An independent review** confirmed 8 faults, mostly notes that no longer matched the map and older colours covering newer ones; all are mended.
-- **Layers per view, agreed, not built.** Always: active claims, candidates, townships, background. Ranked ground: mineral records, deposits, samples, closed land, plat check. Recent staking: records, deposits, Notices and Plans, stripes for likely open. Falling open: records, deposits, closed land, plat check, stripes. Open ground and lands: managers, designations, withdrawals, plat check, mineral ownership. Geology: units, faults, geochemistry, geophysics, records, deposits, reports, state survey layers, stripes. Closed claims: records, deposits, stripes. Private land over federal minerals: managers, mineral ownership. Active claims and land managers: every layer. The commodity stays everywhere, and each view remembers its own ticks.
+
+### Layers that belong to the view, 29 December 2026
+
+The owner's wish: a view offers only the layers, lists and options that go with what it shows.
+
+- **The table is `OFFERS` in `public/views.js`.** In every view: active claims, candidates, townships and sections, background. Ranked ground: mineral records, deposits, samples, closures, plat check. Recent staking and Closed claims: records and deposits. Falling open: records, deposits, closures, plat check. Open ground and lands: managers, designations, withdrawals of both kinds, plat check, mineral ownership. Geology: faults, geochemistry, geophysics, records, deposits, reports, state survey layers. Private land over federal minerals: managers, mineral ownership. **Active claims and land managers offers every layer**, for a mix of one's own. The commodity stays in every view; in the views of claims it is there for the mineral records.
+- **A new layer** goes into `GROUPS` (explorer.js), a tick box (explorer.html) and at least one view of `OFFERS`; `test/pages.test.js` checks it.
+- **Ticks are kept per view** (`state.ticks`), as are the stripes and the geophysics picture; candidates, grid and background are ticked for all views at once. What the browser kept from before is the start of each view.
+- **Stripes over ground likely open** can be ticked in Recent staking too, to see what is open beside new claims. Off at first: they cover much of Nevada.
+- **Areas set apart** in Ranked ground and Falling open are edges and names only, off at first: a fill would hide the ranks.
+- **Mineral ownership takes the ground** where ticked: in Open ground and lands the open ground is then striped and the managers are left out, also in the states where ownership is not mapped (the key says so); in Private land over federal minerals it takes the place of the shares from zoom 8 (the managers from zoom 7).
+- **While a candidate is outlined** the withdrawals and the plat check are listed in every view. Areas set apart are not drawn: the cells themselves show what is closed.
 
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 

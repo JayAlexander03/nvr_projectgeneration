@@ -37,7 +37,7 @@ export const landManagers = [
 export const landGround = [
   { id: 'lands-townships', type: 'fill', ...from('township-open'), maxzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-color': colour } },
   { id: 'lands-open', type: 'fill', ...from('open-ground'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-color': colour, 'fill-opacity': ['match', ['get', 'part'], 'partly', 0.5, 0.85] } },
-  // Over a geophysics picture the open ground is striped, so that both can be read.
+  // Over mineral ownership the open ground is striped, so that both can be read.
   { id: 'lands-open-stripes', type: 'fill', ...from('open-ground'), minzoom: NEAR_FROM, layout: off, paint: { 'fill-antialias': false, 'fill-pattern': OPEN_STRIPES } },
   { id: 'lands-partly', type: 'line', ...from('open-ground'), minzoom: 10, layout: off, paint: partlyPaint },
 ];
@@ -69,8 +69,8 @@ export function createLands(map) {
 
   // `only`: nothing but the ground likely open. `managers` and `areas`: the ticks of Surface manager and Designations.
   // `striped`: a geophysics picture lies under the open ground. `stripesAlone`: the Geology view, which wants only these stripes
-  // and the dotted edge of what is partly claimed.
-  function apply({ on, metal, only, managers, areas, striped, stripesAlone }) {
+  // and the dotted edge of what is partly claimed. `edges`: of the other views, those with only the edge and name of areas closed or under study.
+  function apply({ on, metal, only, managers, areas, striped, stripesAlone, edges }) {
     const show = (id, yes) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on && yes ? 'visible' : 'none'); };
     const holds = holdsFor(metal);
     if (on || stripesAlone) {
@@ -87,7 +87,12 @@ export function createLands(map) {
     show('lands-open', !striped);
     map.setLayoutProperty('lands-open-stripes', 'visibility', stripesAlone || (on && striped) ? 'visible' : 'none');
     show('lands-managers', !only && managers);
-    for (const id of ['lands-closed', 'lands-edges', NAMES]) show(id, !only && areas);
+    show('lands-closed', !only && areas);
+    for (const id of ['lands-edges', NAMES]) {
+      if (!map.getLayer(id)) continue;
+      map.setFilter(id, on ? null : ['in', ['get', 'status'], ['literal', ['closed', 'study']]]);
+      map.setLayoutProperty(id, 'visibility', (on && !only && areas) || edges ? 'visible' : 'none');
+    }
   }
   return { apply, nearFrom: NEAR_FROM };
 }

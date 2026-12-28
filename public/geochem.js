@@ -1,4 +1,4 @@
-// The geochemical samples of the USGS as dots over any view of the Explorer, and their part of the report. The tiles come
+// The geochemical samples of the USGS as dots on the Explorer, and their part of the report. The tiles come
 // from src/samples.js. The shape says what was sampled, the colour where it stands among samples of its kind and method.
 
 import { COLOR, rgbOf } from '/colours.js';

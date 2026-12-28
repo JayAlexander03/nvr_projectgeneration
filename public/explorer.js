@@ -3,6 +3,7 @@
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { cellLayers, createOutline } from '/outline.js';
 import { platDoubt, platGroups, mayCloseTo } from '/plat.js';
+import { CLOSURES, COMMON, isOnAtFirst, offers, ticksOf } from '/views.js';
 import { createStaking, emptyPoints, groupCard, operationCard, periodText, spanText, stakingFills, stakingMarks } from '/staking.js';
 import { EDGES, MANAGERS, createLands, landAreas, landGround, landManagers, managerPaint, paleOf } from '/lands.js';
 import { COLOR, broken, hatched, onPaper, rgbOf } from '/colours.js';
@@ -126,6 +127,8 @@ const GROUPS = {
   grid: ['townships-line', 'sections-line', 'township-labels', 'section-labels'],
   background: ['osm'],
 };
+const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([group, ids]) => ids.map((id) => [id, group])));
+
 
 const saved = (() => {
   try { return JSON.parse(localStorage.getItem('nvr.explorer')) || {}; } catch { return {}; }
@@ -141,7 +144,8 @@ const firstColour = (() => {
   } catch { return 'ranked'; }
 })();
 const state = {
-  layers: { ...saved.layers }, panels: { ...saved.panels }, commodity: saved.commodity || null, colour: firstColour, claimColour: saved.claimColour === 'tier' ? 'tier' : 'kind',
+  // The ticks: `layers` of what every view has, `ticks` of each view by itself. Ticks from before that hold for every view.
+  layers: { ...saved.layers }, ...ticksOf(saved), panels: { ...saved.panels }, commodity: saved.commodity || null, colour: firstColour, claimColour: saved.claimColour === 'tier' ? 'tier' : 'kind',
   // Of ranked ground: the ranking, its period, the least room for claims, the other commodities ticked, and two extras.
   also: Array.isArray(saved.also) ? saved.also : [], rank: saved.rank === 'close' ? 'close' : 'evidence', days: [30, 90, 180, 365].includes(saved.days) ? saved.days : 90,
   least: Number.isInteger(saved.least) && saved.least > 0 ? saved.least : null, carried: Boolean(saved.carried), shut: Boolean(saved.shut),
@@ -151,15 +155,13 @@ const state = {
   year: null, who: null, type: '', tier: '', // of recent staking and falling open, never kept: the last year located, and the claims to leave (a company or claimant, a type, a group of holders)
   fallingList: LISTS.includes(saved.fallingList) ? saved.fallingList : 'closed', fallingWhen: WHENS.includes(saved.fallingWhen) ? saved.fallingWhen : 'recent', fallingFree: Boolean(saved.fallingFree), // of falling open
   onlyOpen: Boolean(saved.onlyOpen), // of open ground and lands
-  // Of falling open, geology and closed claims: stripes over the ground likely open. It was a choice of each view before.
-  stripes: typeof saved.stripes === 'boolean' ? saved.stripes : [saved.fallingOpen, saved.rocksOpen, saved.pastOpen].some((x) => x !== false),
   years: [5, 10, 20, 0].includes(saved.years) ? saved.years : 10, pastHidden: Boolean(saved.pastHidden), // of closed claims: the period, and holders BLM hides
   media: Array.isArray(saved.media) ? MEDIA.map(([m]) => m).filter((m) => saved.media.includes(m)) : MEDIA.map(([m]) => m), // the kinds of sample drawn
-  overlay: typeof saved.overlay === 'string' ? saved.overlay : '', strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : 60, // the geophysics picture, and how strong in percent
+  strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : 60, // how strong the geophysics picture is, in percent
 };
 const remember = () => {
   try {
-    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, carried: state.carried, shut: state.shut, operations: state.operations, earlier: state.earlier, older: state.older, span: state.span, fallingList: state.fallingList, fallingWhen: state.fallingWhen, fallingFree: state.fallingFree, stripes: state.stripes, onlyOpen: state.onlyOpen, years: state.years, pastHidden: state.pastHidden, media: state.media, overlay: state.overlay, strength: state.strength }));
+    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, ticks: state.ticks, overlays: state.overlays, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, carried: state.carried, shut: state.shut, operations: state.operations, earlier: state.earlier, older: state.older, span: state.span, fallingList: state.fallingList, fallingWhen: state.fallingWhen, fallingFree: state.fallingFree, onlyOpen: state.onlyOpen, years: state.years, pastHidden: state.pastHidden, media: state.media, strength: state.strength }));
     sessionStorage.setItem('nvr.explorer.colour', state.colour);
   } catch { /* private window */ }
 };
@@ -348,11 +350,12 @@ function addLabels() {
   }
 }
 
-const OFF_AT_FIRST = ['assays', 'reports', 'potential', 'survey-places', 'districts', 'estate', 'open-withdrawals', 'young-faults', 'township-figure'];
 // Active claims are always drawn: no ground is judged without them.
-// Until the geologist ticks or unticks them, these go with the Geology view.
-const WITH_ROCKS = ['faults', 'samples'];
-const isOn = (group) => group === 'claims' || (state.layers[group] ?? (WITH_ROCKS.includes(group) ? state.colour === 'rocks' : !OFF_AT_FIRST.includes(group)));
+const isOffered = (group) => offers(state.colour, group) || (outlining() && CLOSURES.includes(group)); // a candidate is not outlined without them
+// The ticks of this view, or of all views for what every view has.
+const viewName = () => state.colour || 'all';
+const ticks = (group) => (COMMON.includes(group) ? state.layers : (state.ticks[viewName()] ??= {}));
+const isOn = (group) => group === 'claims' || (isOffered(group) && (ticks(group)[group] ?? isOnAtFirst(state.colour, group)));
 // Fills that would hide or be mistaken for the colours of the scores.
 const UNDER_SCORES = ['density-fill', 'claims-fill', 'placed-fill', 'surface-fill', 'estate-fill', 'potential-fill'];
 const UNDER_CELLS = [...UNDER_SCORES, 'designations-fill', 'wsa-fill', 'withdrawals-fill'];
@@ -363,20 +366,21 @@ const inLands = () => state.colour === 'lands' && scoredFor('lands') && !outlini
 const inRocks = () => state.colour === 'rocks' && scoredFor('rocks') && !outlining();
 const inPast = () => state.colour === 'past' && scoredFor('past') && !outlining();
 // That view draws the managers and the areas set apart itself, and can leave out all that is closed.
-const UNDER_LANDS = [...UNDER_SCORES, 'designations-fill', 'wsa-fill'];
+// Mineral ownership takes the ground from the solid colours, which turn to stripes; of split, it takes the place of the shares.
+const UNDER_SPLIT = ['density-fill', 'claims-fill', 'placed-fill'];
+const UNDER_LANDS = [...UNDER_SPLIT, 'surface-fill', 'designations-fill', 'wsa-fill'];
 const drawsLands = (group) => inLands() && ['surface', 'designations'].includes(group);
+// Their colours would be mistaken for closed ground or cover it: there the areas set apart have an edge and a name only.
+const edgesAreas = () => inRanked() || inFalling();
 // What the view never draws, whatever else is ticked: such a layer is not listed.
-// Recent staking has red for the newest claims, so no closure is drawn there.
-const isLeftOut = (id) => (inStaking() && GROUPS.withdrawals.includes(id) ? true : id === 'township-figure' ? outlining() || !(inRocks() || state.colour === '') : outlining() || inRanked() || inStaking() || inRocks() || inPast() || inFalling() ? UNDER_CELLS.includes(id)
-  : inLands() ? UNDER_LANDS.includes(id) : Boolean(state.colour && scoredFor(state.colour)) && UNDER_SCORES.includes(id));
-const isListed = (group) => drawsLands(group) || GROUPS[group].some((id) => !isLeftOut(id));
+const isLeftOut = (id) => (!isOffered(GROUP_OF[id]) ? true : id === 'township-figure' ? outlining() || !(inRocks() || state.colour === '') : outlining() || inRanked() || inStaking() || inRocks() || inPast() || inFalling() ? UNDER_CELLS.includes(id)
+  : inLands() ? UNDER_LANDS.includes(id) : Boolean(state.colour && scoredFor(state.colour)) && UNDER_SPLIT.includes(id));
+const isListed = (group) => drawsLands(group) || (group === 'designations' && edgesAreas()) || GROUPS[group].some((id) => !isLeftOut(id));
 // The figures of the townships take the ground for themselves, and give way to a geophysics picture.
 const inFigure = () => isOn('township-figure') && isListed('township-figure') && setup.sampled && hasFigure(commodity()) && !overlay();
 // Also what gives way for now. A picture of one state hides the claims per township of that state only (applyOverlay).
-const isUnder = (id) => isLeftOut(id) || (id === 'density-fill' && Boolean(overlay()) && !overlay().state) || (inLands() && state.onlyOpen && GROUPS.withdrawals.includes(id))
+const isUnder = (id) => isLeftOut(id) || (id === 'density-fill' && Boolean(overlay()) && !overlay().state) || (inLands() && state.onlyOpen && ['withdrawals', 'estate'].includes(GROUP_OF[id]))
   || (id === 'township-figure' ? !inFigure() : inFigure() && UNDER_CELLS.includes(id)); // a closure tinting a figure would make it look like the next one up
-// Those that change when a picture or the figures come or go.
-const GIVE_WAY = ['claims', 'surface', 'estate', 'potential', 'designations', 'withdrawals', 'township-figure'];
 function applyVisibility(group, only) {
   for (const id of only ? [only] : GROUPS[group]) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !isUnder(id) ? 'visible' : 'none');
@@ -384,9 +388,9 @@ function applyVisibility(group, only) {
 }
 
 // The geophysics picture picked, if it was made on this PC. None while a candidate is outlined: the pale cells would take its colours.
-const picked = () => setup.overlays.find((o) => o.name === state.overlay) ?? null;
-const overlay = () => (outlining() ? null : picked());
-function applyOverlay() {
+const picked = () => setup.overlays.find((o) => o.name === state.overlays[viewName()]) ?? null;
+const overlay = () => (outlining() || !isOffered('geophysics') ? null : picked());
+function drawOverlay() {
   const shown = overlay();
   for (const o of setup.overlays) {
     map.setLayoutProperty('overlay-' + o.name, 'visibility', o === shown ? 'visible' : 'none');
@@ -407,7 +411,10 @@ function applyOverlay() {
     $('overlay-ramp').setAttribute('aria-label', 'From blue, low, over green, yellow and red to pink, high');
     $('overlay-labels').replaceChildren(...labels.map((text, i) => el('span', {}, text + (i === labels.length - 1 ? ' ' + unit : ''))));
   }
-  GIVE_WAY.forEach((group) => applyVisibility(group));
+}
+function applyOverlay() {
+  drawOverlay();
+  Object.keys(GROUPS).forEach((group) => applyVisibility(group));
   applyLands();
   drawPanel();
   drawZoomNote();
@@ -419,7 +426,7 @@ const stepRows = (steps) => steps.map(([, color, text]) => {
   return el('li', {}, swatch, text);
 });
 
-// Only the layers this view can draw are listed; the others are named below them. The key of a layer shows while the
+// Only the layers this view can draw are listed. The key of a layer shows while the
 // layer is on, and says so where it is not drawn for now, or only as outlines.
 function drawPanel() {
   const c = commodity();
@@ -430,18 +437,20 @@ function drawPanel() {
     el('li', {}, 'Claims can be made on BLM and Forest Service land' + (setup.lands.opened.length > 0 ? ', and on what you opened on the Rules page: ' + setup.lands.opened.map((code) => AGENCIES[code] ?? code).join(', ') : '') + '. Private: possible, not recommended.'));
   const boxes = [...document.querySelectorAll('#panel input[data-group]')];
   for (const box of boxes) box.closest('label').hidden = !isListed(box.dataset.group);
-  const left = boxes.filter((box) => !isListed(box.dataset.group)).map((box) => box.closest('label').textContent.trim());
-  $('layers-left').textContent = left.length === 0 ? '' : 'Not drawn ' + (outlining() ? 'while a candidate is outlined' : 'in this view') + ': ' + left.map((name) => name[0].toLowerCase() + name.slice(1)).join(', ') + '.';
+  $('layers-left').textContent = outlining() ? 'Some layers are not drawn while a candidate is outlined.' : state.colour ? 'The view Active claims and land managers has every layer.' : '';
   for (const key of document.querySelectorAll('#panel ul[data-for]')) {
     const group = key.dataset.for;
     const lines = GROUPS[group].filter((id) => !isUnder(id));
-    const isDrawn = lines.length > 0;
+    const isEdged = group === 'designations' && edgesAreas();
+    const isDrawn = lines.length > 0 || isEdged;
     key.hidden = !isOn(group) || !isListed(group);
     key.classList.toggle('undrawn', !isDrawn);
     key.querySelector('.drawn')?.remove();
     const why = outlining() ? 'while a candidate is outlined' : state.colour === '' && inFigure() ? 'under the township figures' : 'in this view';
     const own = drawsLands(group);
-    if (inLands() && state.onlyOpen && (own || !isDrawn)) key.append(el('li', { className: 'drawn' }, 'Left out: only open ground is shown'));
+    if (isEdged) key.append(el('li', { className: 'drawn' }, 'Edges and names only in this view'));
+    else if (inLands() && state.onlyOpen && (own || !isDrawn)) key.append(el('li', { className: 'drawn' }, 'Left out: only open ground is shown'));
+    else if (own && group === 'surface' && isOn('estate')) key.append(el('li', { className: 'drawn' }, 'Left out while mineral ownership is ticked, also where that is not mapped'));
     else if (own) key.append(el('li', { className: 'drawn' }, 'In this view: see the colours above'));
     else if (group === 'township-figure' && !isDrawn) key.append(el('li', { className: 'drawn' }, !setup.sampled ? 'Not worked out yet: run a sync from Data health.' : hasFigure(commodity()) ? 'Not drawn over the geophysics picture' : noFigure(commodity())));
     else if (!isDrawn) key.append(el('li', { className: 'drawn' }, 'Not drawn ' + why));
@@ -449,9 +458,9 @@ function drawPanel() {
     else if (lines.length < GROUPS[group].length) key.append(el('li', { className: 'drawn' }, 'Outlines only ' + why + (group === 'claims' ? ', from zoom 10' : '')));
   }
   for (const panel of document.querySelectorAll('#layers .group, #panel [data-panel="geochemistry"]')) {
-    if (panel.dataset.panel === 'geophysics') { panel.querySelector('.on-count').textContent = overlay() ? 'on' : ''; continue; }
+    if (panel.dataset.panel === 'geophysics') { panel.hidden = !isOffered('geophysics'); panel.querySelector('.on-count').textContent = overlay() ? 'on' : ''; continue; }
     const listed = boxes.filter((box) => panel.contains(box) && isListed(box.dataset.group));
-    const drawn = listed.filter(({ dataset: { group } }) => isOn(group) && (drawsLands(group) ? !state.onlyOpen : GROUPS[group].some((id) => !isUnder(id))));
+    const drawn = listed.filter(({ dataset: { group } }) => isOn(group) && (drawsLands(group) ? !state.onlyOpen && !(group === 'surface' && isOn('estate')) : (group === 'designations' && edgesAreas()) || GROUPS[group].some((id) => !isUnder(id))));
     panel.hidden = listed.length === 0;
     panel.querySelector('.on-count').textContent = drawn.length + ' of ' + listed.length + ' on';
   }
@@ -480,6 +489,7 @@ const chosen = () => [commodity(), ...state.also.map((code) => setup.commodities
 // The view picked: ranked ground, or the grid coloured for the commodity picked, by township and from zoom 11 by section.
 function applyScores() {
   if (!falling) return; // before the map is up: what is chosen by then is drawn when it is
+  drawOverlay();
   const c = commodity();
   const isSplit = state.colour === 'split';
   const isScored = scoredFor(state.colour);
@@ -495,7 +505,11 @@ function applyScores() {
   if (isSplit) {
     for (const id of ['township-scores-fill', 'section-scores-fill']) paint(id, 's_' + (c.is_metal ? 'metal' : 'nonmetal'), SPLIT);
     $('score-key').replaceChildren(...stepRows(SPLIT));
-    const beware = [c.metals_doubt ? 'Ground closed except to metals is counted in. ' + c.metals_doubt : null, c.holding_note].filter(Boolean);
+    // Who manages the land or owns the minerals, where ticked, takes the place of the shares from the zoom it is drawn at.
+    const covered = isOn('surface') ? 7 : isOn('estate') ? 8 : null;
+    map.setLayerZoomRange('township-scores-fill', 0, covered ?? 11);
+    map.setLayerZoomRange('section-scores-fill', covered === null ? 11 : 24, 24);
+    const beware = [covered === null ? null : 'From zoom ' + covered + ' the ' + (covered === 7 ? 'surface managers' : 'mineral owners') + ' take the place of these shares.', c.metals_doubt ? 'Ground closed except to metals is counted in. ' + c.metals_doubt : null, c.holding_note].filter(Boolean);
     $('score-note').textContent = !isScored ? 'Not scored yet: run a sync from Data health.' : ['Special rules apply; never counted as likely open. No colour outside ' + setup.mineralStates.join(', ') + ' means not mapped.', ...beware].join(' ');
     $('about-colour').textContent = !isScored ? '' : 'Private land over federal minerals, under no closure or active claim for ' + c.name.toLowerCase() + '.';
   }
@@ -536,8 +550,8 @@ function applyScores() {
   applyFalling();
   applyPast();
   applyLands();
-  for (const group of WITH_ROCKS) document.querySelector('#panel input[data-group="' + group + '"]').checked = isOn(group);
-  for (const group of [...GIVE_WAY, ...WITH_ROCKS]) applyVisibility(group);
+  for (const box of document.querySelectorAll('#panel input[data-group]')) box.checked = isOn(box.dataset.group);
+  Object.keys(GROUPS).forEach((group) => applyVisibility(group));
   drawSamples();
   drawPanel();
   drawMore();
@@ -552,7 +566,7 @@ function placeShared() {
   };
   place('some', inStaking() ? 'staking-box' : inFalling() ? 'falling-box' : null, 'some-here');
   // The ground of an overdue claim is still claimed, so none of it is open.
-  place('stripes', inFalling() && state.fallingList === 'closed' ? 'falling-box' : inRocks() ? 'rocks-box' : inPast() ? 'past-box' : null, 'stripes-here');
+  place('stripes', inFalling() && state.fallingList === 'closed' ? 'falling-box' : inRocks() ? 'rocks-box' : inPast() ? 'past-box' : inStaking() ? 'staking-box' : null, 'stripes-here');
 }
 
 // The settings that are folded away say what in them is not as usual.
@@ -570,15 +584,18 @@ function drawMore() {
   for (const [view, list] of Object.entries(now)) $('more-' + view).querySelector('.changed').textContent = list.filter(Boolean).join('; ');
 }
 
-// Dark stripes over the ground likely open: all of it in the Geology view, and of closed claims only the ground they lay on.
-const showsStripes = () => state.stripes && isStaked(commodity());
+// Dark stripes over the ground likely open: all of it in Geology and Recent staking, and of closed claims only the ground they lay on.
+const stripesOn = () => ticks('stripes').stripes ?? state.colour !== 'staking';
+const showsStripes = () => stripesOn() && isStaked(commodity());
+// In Open ground and lands: mineral ownership has the ground, so what is open is striped instead of filled.
+const isOverGround = () => isOn('estate') && !state.onlyOpen;
 function applyLands() {
   const c = commodity();
   applyRocks();
   $('lands-box').hidden = !inLands();
   $('only-open').checked = state.onlyOpen;
   if (!lands) return;
-  lands.apply({ on: inLands(), metal: c.is_metal, only: state.onlyOpen, managers: isOn('surface'), areas: isOn('designations'), striped: Boolean(overlay()), stripesAlone: inRocks() && showsStripes() });
+  lands.apply({ on: inLands(), metal: c.is_metal, only: state.onlyOpen, managers: isOn('surface') && !isOn('estate'), areas: isOn('designations'), striped: isOverGround(), edges: edgesAreas() && isOn('designations'), stripesAlone: (inRocks() || inStaking()) && showsStripes() });
   drawStripesKey();
   if (!inLands()) return;
   const isFar = map.getZoom() < lands.nearFrom;
@@ -589,8 +606,8 @@ function applyLands() {
     return x;
   };
   const [blm, usfs, ...others] = MANAGERS;
-  const isStriped = Boolean(overlay()) && !isFar;
-  const solid = isStriped ? [el('li', {}, swatch(hatched(COLOR.ink)), 'Dark stripes over the geophysics: likely open')] : [blm, usfs].map(([name, hex]) => el('li', {}, swatch(hex, { opacity: 0.85 }), name + ', likely open'));
+  const isStriped = isOverGround() && !isFar;
+  const solid = isStriped ? [el('li', {}, swatch(hatched(COLOR.ink)), 'Dark stripes: likely open')] : [blm, usfs].map(([name, hex]) => el('li', {}, swatch(hex, { opacity: 0.85 }), name + ', likely open'));
   const rows = isFar ? [...solid, el('li', {}, ...[0.15, 0.35, 0.6, 0.85].map((opacity) => swatch(blm[1], { opacity })), 'Share of the township: up to 25%, 50%, 75%, and more')]
     : [...solid, el('li', {}, isStriped ? swatch(broken(COLOR.ink), { className: 'partly' }) : swatch(blm[1], { opacity: 0.5, className: 'partly' }), (isStriped ? 'Broken, with' : 'Lighter, with') + ' a dotted edge from zoom 10: partly claimed, check county records')];
   if (!isStriped) for (const code of setup.lands.opened) {
@@ -598,14 +615,15 @@ function applyLands() {
     rows.splice(2, 0, el('li', {}, swatch(hex, { opacity: 0.85 }), (AGENCIES[code] ?? name) + ', opened on the Rules page'));
   }
   if (!state.onlyOpen) {
-    if (!isFar && isOn('surface')) rows.push(el('li', {}, swatch(blm[1], { opacity: paleOf(blm[2]) }), swatch(usfs[1], { opacity: paleOf(usfs[2]) }), 'Pale: the same two, closed, claimed or outside the section grid'),
+    if (!isFar && isOn('surface') && !isOn('estate')) rows.push(el('li', {}, swatch(blm[1], { opacity: paleOf(blm[2]) }), swatch(usfs[1], { opacity: paleOf(usfs[2]) }), 'Pale: the same two, closed, claimed or outside the section grid'),
       el('li', { className: 'managers' }, ...others.map(([name, hex, codes]) => el('span', {}, swatch(hex, { opacity: paleOf(codes) }), ' ' + name))));
+    if (!isFar && isOn('estate')) rows.push(el('li', {}, 'Between the stripes: who owns the minerals. No colour outside ' + setup.mineralStates.join(', ') + ' means not mapped.'));
     if (isOn('designations')) for (const [status, text] of [['closed', 'Closed area, with its name'], ['study', 'Wilderness Study Area: open, stricter rules'], ['check', 'May be closed: check before staking'], ['open', 'Opened on the Rules page']]) {
       if (setup.lands.statuses.includes(status)) rows.push(el('li', {}, swatch(status === 'closed' ? hatched(EDGES.closed, -45) : '#ffffff', { border: EDGES[status] }), text));
     }
   }
   $('lands-key').replaceChildren(...rows);
-  $('lands-note').textContent = [isFar ? 'Zoom in for the ground itself' + (state.onlyOpen ? '.' : ' and who manages the rest.') : 'Click the ground for its report.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
+  $('lands-note').textContent = [isFar ? 'Zoom in for the ground itself' + (state.onlyOpen ? '.' : isOn('estate') ? ' and who owns the minerals.' : isOn('surface') ? ' and who manages the rest.' : '.') : 'Click the ground for its report.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
 }
 
 function applyRocks() {
@@ -777,10 +795,10 @@ function applyPast() {
 
 function drawStripesKey() {
   const c = commodity();
-  $('open-stripes').checked = state.stripes;
-  $('stripes-key').hidden = !state.stripes;
+  $('open-stripes').checked = stripesOn();
+  $('stripes-key').hidden = !stripesOn();
   const from = inFalling() ? FALLING_STRIPES_FROM : inPast() ? PAST_STRIPES_FROM : lands.nearFrom;
-  $('stripes-name').textContent = inRocks() ? 'Stripes over ground likely open' : 'Stripes where this ground is likely open';
+  $('stripes-name').textContent = inRocks() || inStaking() ? 'Stripes over ground likely open' : 'Stripes where this ground is likely open';
   $('stripes-key').textContent = !isStaked(c) ? c.holding_note
     : [map.getZoom() < from ? 'From zoom ' + from + '.' : 'Dark stripes: likely open to ' + c.name.toLowerCase() + '. Broken, with a dotted edge from zoom 10: partly claimed, check county records.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
 }
@@ -1879,7 +1897,7 @@ async function start() {
     if (isFar !== wasFar && ranked && state.colour === 'ranked') drawRankedPanel();
     wasFar = isFar;
     const isWide = lands !== null && map.getZoom() < lands.nearFrom;
-    if (isWide !== wasWide && (inLands() || inPast() || inFalling() || inRocks())) applyLands();
+    if (isWide !== wasWide && (inLands() || inPast() || inFalling() || inRocks() || inStaking())) applyLands();
     if (inPast()) applyPast();
     if (inFalling()) applyFalling();
     if (samples && isOn('samples')) drawSamples();
@@ -1918,11 +1936,11 @@ async function start() {
   $('panel').addEventListener('change', (event) => {
     const group = event.target.dataset.group;
     if (!group) return;
-    state.layers[group] = event.target.checked;
+    ticks(group)[group] = event.target.checked;
     remember();
     applyVisibility(group);
-    if (inLands()) applyLands();
-    if (group === 'township-figure') applyScores();
+    applyLands();
+    if (['township-figure', 'surface', 'estate'].includes(group)) applyScores();
     if (group === 'samples') drawSamples();
     drawPanel();
     drawZoomNote();
@@ -1944,7 +1962,7 @@ async function start() {
     drawZoomNote();
     if (lastPlace) drawReport(lastPlace);
   });
-  $('overlay').addEventListener('change', (event) => { state.overlay = event.target.value; remember(); applyOverlay(); });
+  $('overlay').addEventListener('change', (event) => { state.overlays[viewName()] = event.target.value; remember(); applyOverlay(); });
   $('overlay-strength').addEventListener('input', (event) => { state.strength = Number(event.target.value); remember(); applyOverlay(); });
   const rankedChange = (id, key, read) => $(id).addEventListener('change', (event) => {
     state[key] = read(event.target);
@@ -1980,7 +1998,7 @@ async function start() {
   $('past-hidden').addEventListener('change', (event) => { state.pastHidden = event.target.checked; remember(); applyScores(); });
   for (const id of ['operations', 'earlier', 'older']) $(id).addEventListener('change', (event) => { state[id] = event.target.checked; remember(); applyScores(); });
   $('only-open').addEventListener('change', (event) => { state.onlyOpen = event.target.checked; remember(); applyScores(); drawZoomNote(); });
-  $('open-stripes').addEventListener('change', (event) => { state.stripes = event.target.checked; remember(); applyFalling(); applyPast(); applyLands(); });
+  $('open-stripes').addEventListener('change', (event) => { ticks('stripes').stripes = event.target.checked; remember(); applyFalling(); applyPast(); applyLands(); });
   $('report-outline').addEventListener('click', () => { const shown = lastPlace?.section ? sectionOf(lastPlace) : null; if (shown) outline.startOnSection(shown); });
   $('report-close').addEventListener('click', closeReport);
   $('find').addEventListener('submit', submitFind);
