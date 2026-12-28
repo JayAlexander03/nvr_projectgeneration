@@ -86,6 +86,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `db/migrations/058_staking_groups.sql`, `src/sync/staking-groups.js`, `src/staking.js`, `public/staking.js` | Recent staking: step `staking` (claims joined by holder for each period), reading it, and its colours, labels and cards on the map; the website of a company |
 | `scripts/load-geophysics.js`, `src/geophysics.js` | Geophysics overlays: copies the magnetic, gravity and radiometric maps once and draws the picture tiles; what each overlay is called, its colours and credit |
 | `db/migrations/061_rocks_and_faults.sql`, `src/sync/rocks.js`, `public/rocks.js` | Geology: steps `rocks` and `young-faults`, their tables in `geo`, and the Geology view, fault layers and report part |
+| `db/migrations/062_closed_claims_by_company.sql`, `063_gap_between_closings.sql`, `src/sync/past-claims.js`, `src/past.js`, `public/past.js` | Closed claims by company: steps `past-claims` (once) and `past-ground`, reading them, and the view and report part |
 | `src/geosoft.js` | Reads the compressed Geosoft grids of the radiometric maps, which GDAL cannot read |
 | `src/cells.js` | The 40-acre cells: copies a township from BLM once, cuts ground without BLM cells, and judges each cell free, partly closed, private, closed or claimed (`readFacts`) |
 | `src/candidates.js`, `public/candidates.html`, `public/candidates.js` | Saves, lists and reads candidates; the Candidates page |
@@ -583,7 +584,7 @@ Step 4 of Phase 2, built, reviewed by three independent readers and checked in t
 - **Payment overdue, may lapse:** open claims in the 11 states whose `next_payment_due` in the listings is before today: 18,065, of which 17,809 were due 1 September 2026. By lead holder's tier: large 4,813, tracked 2,534, untracked 7,052, Private Individuals 3,666. A listing can be weeks behind a payment, so the page says "may lapse".
 - **The page** (`/falling-open.html`): the two lists by a switch; for closed claims the period (90 days, 12 months, all stored), a bar per month, and "only ground with no open claim recorded on it now"; for overdue the tier; claim type and state for both. A township report lists up to 50 claims. Routes: `GET /api/falling-open`, `/api/falling-open/setup`, `/api/falling-open/township/:plss_id`.
 - A reviewer recomputed 19 filter combinations and 54 township reports with separate SQL, and every closed claim's township and state: no difference. It found that the first measure of the ground added overlapping open claims together (2,725 claims mislabelled); that is corrected and tested.
-- Built since: the ranking by prospectivity (Phase 3) and the links that outline a candidate (Phase 4). Not built: the holder of older closed claims.
+- Built since: the ranking by prospectivity (Phase 3) and the links that outline a candidate (Phase 4). The holder of older closed claims: the Explorer view "Closed claims by company", 28 December 2026.
 
 ### Notices and Plans of Operations, 25 December 2026
 
@@ -1012,6 +1013,21 @@ The second part of step 4. The geochemistry of that step is not built.
 - **No ranking reads any of it**; a test in `test/rocks.test.js` guards that.
 - `USGS_Faults` on the owner's list was not loaded: it covers southern California only.
 - **An independent review** found 13 faults: 12 are mended; the last (taking a state off the list stops the step) cannot happen from the app and was left.
+
+### Closed claims by company, 28 December 2026
+
+Step 5 of the five, built before the geochemistry of step 4, which is still open.
+
+- **The view**: quarter sections from zoom 9 and townships further out, coloured by when the last claim there closed (up to 5, 10, 20 years ago, and older). A slider picks 5, 10, 20 years or since 1976. The eight largest holders in view have an outline and a name; the list in the panel leads to them. Stripes show the ground likely open. Ground whose holder BLM hides or does not name is behind a tick, off at first.
+- **The report** has a part "Who held it before": each holder of the section, with its claims, claim names, the last closing, company page and website. First in this view, folded in the others.
+- **Source**: the Nevada Division of Minerals' public copy of BLM's records (`claims_historic` in `meta.source`), layer of 31 March 2025, 5,309,388 rows, one for each section a claim touches. It credits BLM and states no licence and no restriction; the content is BLM's own records. Step `past-claims` reads it once, in about 10 minutes. Its list of ids is too long for one reply, so pages are asked for by id range.
+- **The ground**: step `past-ground`, about 4 minutes, after every sync of the claims: those records, BLM's closings since December 2025 (`claims.closed_claim`), less what is active. A later listing's holder counts before that of March 2025. As run on 28 December 2026: 3,705,589 closed claims, 2,490,020 with a holder named, 46,076 outlines of five claims or more.
+- **Which claims are active is never read from here.** Claims in neither list of BLM that a claim listing still has count as active and are left out.
+- **State lines**: the grids of two states can hold the same section number kilometres apart. The section in the state of the BLM office counts, then the one at the record's point.
+- **Not placed**: about 2% of the claims, mostly South Dakota (outside the 11 states) and sections the grid lacks.
+- **Names**: old names (Newmont Mining Corp, Homestake) join a company only when the Companies page has a claimant spelled so. There is no way yet to tag a name that holds no active claim.
+- **Size**: about 1.4 GB more in the database, and in each daily backup before compression.
+- **An independent review** confirmed 11 defects, all mended; tests in `test/past-claims.test.js`.
 
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 

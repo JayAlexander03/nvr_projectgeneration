@@ -87,6 +87,13 @@ const ROUTINE = [
   /^[\d,]+ areas of rock and [\d,]+ pieces of faults, from \d+ maps\.$/,
   /^[\d,]+ pieces of young faults in the covered states\.$/,
   /^Shown only: no ranking reads them\.$/,
+  /^[\d,]+ claims, [\d,]+ of them closed by \d{4}-\d\d-\d\d\.$/,
+  /^[\d,]+ name no section of the covered states\.$/,
+  /^[\d,]+ closed claims, [\d,]+ with a holder named, in [\d,]+ outlines\.$/,
+  /^[\d,]+ closed between [A-Z][a-z]+ \d{4} and [A-Z][a-z]+ \d{4}, day not known\.$/,
+  /^[\d,]+ have no closing date and are in the reports only\.$/,
+  /^[\d,]+ in neither list of BLM are still in a claim listing and count as active\.$/,
+  /^[\d,]+ could not be placed\.$/,
   // The source that failed is told by itself.
   /^The last sync of .+ failed; this uses the copy before it\.$/,
 ];

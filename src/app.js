@@ -17,6 +17,7 @@ const { createArcgisClient } = require('./arcgis');
 const { createCells } = require('./cells');
 const { readEvidenceRules, saveEvidenceRules } = require('./ranked');
 const { readGroups, readGroup, readOperation } = require('./staking');
+const { readLargest } = require('./past');
 const { createCandidates } = require('./candidates');
 const { exportCandidate } = require('./export');
 const { createRules } = require('./rules-page');
@@ -103,6 +104,11 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
 
   app.get('/api/explorer/operations/:serial', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readOperation(db, req.params.serial.toUpperCase()));
+  });
+
+  // The largest holders of closed claims in view: ?years=10&box=west,south,east,north (years 0 is all).
+  app.get('/api/explorer/past', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readLargest(db, req.query));
   });
 
   // The map library, from node_modules: nothing is fetched from outside.

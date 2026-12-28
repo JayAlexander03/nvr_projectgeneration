@@ -16,6 +16,9 @@ How the app shows a claimant whose name the source has masked.
 **Inferred owner**
 A probable claimant assigned to a claim no listing names, taken from claims with the same name stem in the same township. Shown as inferred until a source confirms the holder.
 
+**Past holder**
+Who held a claim that has closed: the claimant BLM had for it in March 2025, or in a later listing. Shown by the view "Closed claims by company". Never says who holds active claims, and closed never says the ground is open.
+
 **Company**
 A parent company maintained by the geologist, with ticker and market capitalization. Large means above US$100 million.
 

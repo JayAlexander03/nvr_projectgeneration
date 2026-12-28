@@ -130,6 +130,8 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query(`INSERT INTO geo.fault (kind, is_thrust, trace, map_id, geom) VALUES ('fault', false, 'seen', 'map22', ST_Multi(${crack}))`);
   await pool.query(`INSERT INTO geo.fault_far VALUES (false, 'seen', 90, ${crack})`);
   await pool.query(`INSERT INTO geo.young_fault (name, trace, geom) VALUES ('Y', 'seen', ST_Multi(${crack}))`);
+  await pool.query(`INSERT INTO app.past_cell VALUES ('X', 1, '2020-01-01', NULL, ${box(-117, 39, 0.01)})`);
+  await pool.query("INSERT INTO app.past_township SELECT plss_id, '{1,1,1,1}', '{0,0,0,0}', '2020-01-01', NULL FROM land.township");
   await goodGround();
   for (const [name, layer] of Object.entries(LAYERS)) {
     const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));
@@ -140,7 +142,7 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
     const tile = Buffer.from(await reply.arrayBuffer());
     assert.ok(tile.includes(Buffer.from(name)), name + ' names its layer');
   }
-  await pool.query('TRUNCATE land.mineral_estate, geo.sample, geo.assay, geo.assay_value, geo.report, geo.potential, geo.survey_place, geo.district, claims.operation, app.staking_group, geo.rock, geo.rock_far, geo.rock_unit, geo.rock_map, geo.fault, geo.fault_far, geo.young_fault CASCADE');
+  await pool.query('TRUNCATE land.mineral_estate, geo.sample, geo.assay, geo.assay_value, geo.report, geo.potential, geo.survey_place, geo.district, claims.operation, app.staking_group, geo.rock, geo.rock_far, geo.rock_unit, geo.rock_map, geo.fault, geo.fault_far, geo.young_fault, app.past_cell, app.past_township CASCADE');
   await noGround();
   const [z, x, y] = tileAt(-116.997, 39.003, 12);
   const claims = Buffer.from(await (await fetch(`${base}/tiles/claims/${z}/${x}/${y}.pbf`)).arrayBuffer());

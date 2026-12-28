@@ -6,6 +6,7 @@ const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = requi
 const { isBuilt } = require('./sync/targets');
 const { readRanked, readEvidenceRules, PERIODS } = require('./ranked');
 const { readStakingSetup } = require('./staking');
+const { readPastSetup, pastOf } = require('./past');
 const { mappedStates } = require('./sync/cell-minerals');
 const { near, GRID } = require('./sync/scores');
 const { labelOf } = require('./rules-page');
@@ -62,6 +63,7 @@ async function readSetup(db) {
     commodities: commodities.rows,
     ranked: { built: await isBuilt(db), found: ground, periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), rules: await readEvidenceRules(db) },
     staking: await readStakingSetup(db),
+    past: await readPastSetup(db),
     lands: (await db.query(
       `SELECT EXISTS (SELECT 1 FROM app.open_manager) AS built, ARRAY(SELECT DISTINCT status FROM app.named_area) AS statuses,
               ARRAY(SELECT DISTINCT agency_code FROM app.open_manager WHERE agency_code NOT IN ('BLM', 'USFS')) AS opened`)).rows[0],
@@ -487,6 +489,7 @@ async function readPlace(db, lon, lat) {
     assays: section ? await nearbyAssays(db, section.section_id, scores.nearbyKm) : {},
     reports: section ? await nearbyReports(db, section.section_id, scores.nearbyKm) : [],
     potential: section ? await potentialOf(db, section.section_id) : [],
+    past: section ? await pastOf(db, section.section_id) : null,
     rocks: await rocksAt(db, area, args, clicked, argsWithPoint, share, kept),
     surveyPlaces: await nearbyPlaces(db, ...asked, scores?.nearbyKm ?? Number(await getSetting(db, 'nearby_km'))),
     districts: await districtsOf(db, ...asked),

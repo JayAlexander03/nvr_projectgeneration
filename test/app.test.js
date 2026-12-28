@@ -112,7 +112,7 @@ test('weekly sources fall due after 7 days, state boundaries never do', async ()
   const due = async (now) => (await schedule(pool, now)).filter((s) => s.isDue).map((s) => s.name);
   assert.deepEqual(await due(), []);
   // The claims are due, and with them what is worked out from them.
-  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'availability', 'cell-minerals', 'prospectivity', 'targets', 'staking', 'candidates', 'alerts', 'checks']);
+  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'past-ground', 'availability', 'cell-minerals', 'prospectivity', 'targets', 'staking', 'candidates', 'alerts', 'checks']);
 });
 
 test('a derived step is due whenever a step it is worked out from is due', async () => {

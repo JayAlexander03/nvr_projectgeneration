@@ -11,6 +11,7 @@ const { syncSurface, syncDesignation, syncAreasByLaw, syncRivers } = require('./
 const { syncWithdrawals } = require('./withdrawals');
 const { syncClaimsOnGrid } = require('./claims-on-grid');
 const { syncClosedClaims } = require('./closed-claims');
+const { syncPastClaims, syncPastGround } = require('./past-claims');
 const { syncOperations } = require('./operations');
 const { syncAlerts } = require('./alerts');
 const { syncChecks } = require('./checks');
@@ -116,6 +117,9 @@ const STEPS = {
   'claims-on-grid': { source: 'claims_on_grid', after: [...HOLDERS, 'grid'], run: syncClaimsOnGrid },
   // After the active claims and the grid: it measures each closed claim against both.
   'closed-claims': { source: 'blm_claims_closed', after: ['claims', 'grid'], run: syncClosedClaims },
+  // Who held the ground of closed claims: BLM's records of March 2025, read once, and the ground worked out from them and the closings since.
+  'past-claims': { source: 'claims_historic', once: true, run: syncPastClaims },
+  'past-ground': { source: 'past_ground', after: ['past-claims', 'closed-claims', ...HOLDERS, 'grid'], run: syncPastGround },
   // Notices and Plans of Operations; after the grid, which gives each its township.
   notices: { source: 'blm_notices', after: ['grid'], run: syncOperations('blm_notices') },
   plans: { source: 'blm_plans', after: ['grid'], run: syncOperations('blm_plans') },

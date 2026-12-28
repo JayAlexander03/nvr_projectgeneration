@@ -171,6 +171,18 @@ const LAYERS = {
     minzoom: 6, detailFrom: 12,
     sql: (shape) => `SELECT ${shape('g.geom')} AS geom, g.id, g.days, g.kind, g.newest - DATE '1970-01-01' AS newest FROM app.staking_group g, tile WHERE g.geom && tile.box`,
   },
+  // Closed claims: the quarter sections they lay on, and further out the townships. `named` and `hidden` are the last closing of a holder
+  // BLM names and of one it does not, in days since 1970; n0 to n3 and h0 to h3 count the claims for each period of src/sync/past-claims.js.
+  'past-ground': {
+    minzoom: 9, detailFrom: 9,
+    sql: (shape) => `SELECT ${shape('c.geom')} AS geom, c.named - DATE '1970-01-01' AS named, c.hidden - DATE '1970-01-01' AS hidden FROM app.past_cell c, tile WHERE c.geom && tile.box`,
+  },
+  'past-townships': {
+    minzoom: 3, maxzoom: 8, detailFrom: 10,
+    sql: (shape) => `SELECT ${shape('t.geom')} AS geom, p.last_named - DATE '1970-01-01' AS named, p.last_hidden - DATE '1970-01-01' AS hidden,
+                            ${[1, 2, 3, 4].map((i) => `p.named[${i}] AS n${i - 1}, p.hidden[${i}] AS h${i - 1}`).join(', ')}
+                       FROM app.past_township p JOIN land.township t USING (plss_id), tile WHERE t.geom && tile.box`,
+  },
   // Notices and Plans of Operations that BLM lists, a point for each.
   operations: {
     minzoom: 3, detailFrom: 3,

@@ -24,7 +24,7 @@ agreed decision, the data audit, the current state and the next steps.
     npm run db:migrate   # apply db/migrations
     npm run db:psql      # open a SQL prompt in the container
     npm start            # the app, http://localhost:3210 (runs a sync if one is due)
-    npm run sync         # copy every remote source into the database, due or not (about 30 minutes)
+    npm run sync         # copy every remote source into the database, due or not (about 35 minutes; 10 more the first time)
     npm run sync -- grid # run one step; the names are in src/sync/steps.js
     npm run sync -- rules candidates # work out settings of the Rules page again (the page does it by itself)
     npm run sync:schedule # have Windows sync when the app is closed (daily look, docs/setup.md)
