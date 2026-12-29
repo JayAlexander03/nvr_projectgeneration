@@ -13,6 +13,7 @@ const { recordSync, getSetting } = require('./run');
 const scores = require('./scores');
 const { OTHER_CODES } = require('./geochem');
 const lands = require('./lands');
+const { CLAIMS_DAY } = require('../claims-day');
 
 const { near, GRID } = scores;
 const CLAIM_ACRES = 20.66; // a full lode claim, 1,500 by 600 feet
@@ -220,6 +221,8 @@ async function storeOpen(db, states) {
 // Distances are measured on a map that is true to within a hundredth (EPSG:5070). Call it in a transaction.
 // `claimantIds`: only the ground in reach of their recent claims.
 async function rebuildClose(db, claimantIds = null) {
+  // After an edit of a company the rest keeps its day, so its ground does too.
+  const { day } = (await db.query(`SELECT coalesce(${claimantIds === null ? 'NULL' : '(SELECT as_of FROM app.close_state)'}, ${CLAIMS_DAY})::text AS day`)).rows[0];
   const w = {};
   for (const tier of ['large', 'tracked', 'untracked', 'private', 'unknown']) w[tier] = Number(await getSetting(db, 'tier_weight_' + tier));
   await db.query('DROP TABLE IF EXISTS pg_temp.lately, pg_temp.ground');
@@ -229,12 +232,12 @@ async function rebuildClose(db, claimantIds = null) {
     `CREATE TEMP TABLE lately AS
      SELECT ST_Transform(geom, 5070) AS g, min(age) AS age, ${PERIODS.map((d) => `coalesce(sum(1.0 / parts) FILTER (WHERE age <= ${d}), 0)::float8 AS n${d}, ${counted(d, 'weight / parts')} AS w${d}`).join(', ')}
        FROM (SELECT coalesce(c.geom, p.geom) AS geom, CASE WHEN c.geom IS NULL THEN count(*) OVER (PARTITION BY c.serial_number) ELSE 1 END AS parts,
-                    greatest(0, (now() AT TIME ZONE 'UTC')::date - (c.blm_created AT TIME ZONE 'UTC')::date) AS age,
+                    greatest(0, $7::date - (c.blm_created AT TIME ZONE 'UTC')::date) AS age,
                     CASE o.tier WHEN 'large' THEN $2::float8 WHEN 'tracked' THEN $3 WHEN 'untracked' THEN $4 WHEN 'private' THEN $5 ELSE $6 END AS weight
                FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claim_placement p ON c.geom IS NULL AND p.serial_number = c.serial_number
-              WHERE c.is_open AND c.claim_type IN ('lode', 'placer') AND c.blm_created >= ((now() AT TIME ZONE 'UTC')::date - $1::int)::timestamp AT TIME ZONE 'UTC') x
+              WHERE c.is_open AND c.claim_type IN ('lode', 'placer') AND c.blm_created >= ($7::date - $1::int)::timestamp AT TIME ZONE 'UTC') x
       WHERE geom IS NOT NULL GROUP BY geom`,
-    [Math.max(...PERIODS), w.large, w.tracked, w.untracked, w.private, w.unknown]
+    [Math.max(...PERIODS), w.large, w.tracked, w.untracked, w.private, w.unknown, day]
   );
   await db.query('CREATE INDEX ON lately USING gist (g)');
   await db.query('ANALYZE lately');
@@ -245,14 +248,17 @@ async function rebuildClose(db, claimantIds = null) {
        WITH theirs AS MATERIALIZED (
          SELECT DISTINCT ST_Transform(coalesce(c.geom, p.geom), 5070) AS g FROM claims.claim c
            LEFT JOIN claims.claim_placement p ON c.geom IS NULL AND p.serial_number = c.serial_number
-          WHERE c.serial_number IN (SELECT serial_number FROM claims.claim_holder WHERE claimant_id = ANY ($1)) AND c.is_open AND c.blm_created >= now() - ($2::int + 1) * interval '1 day' AND coalesce(c.geom, p.geom) IS NOT NULL)
+          WHERE c.serial_number IN (SELECT serial_number FROM claims.claim_holder WHERE claimant_id = ANY ($1)) AND c.is_open AND c.blm_created >= ($3::date - $2::int)::timestamp AT TIME ZONE 'UTC' AND coalesce(c.geom, p.geom) IS NOT NULL)
        SELECT DISTINCT ON (o.section_id, o.part) o.section_id, o.part, ST_Transform(o.geom, 5070) AS g
          FROM theirs t JOIN app.section_open o ON o.geom && ST_Transform(ST_Expand(t.g, ${REACH + 500}), 4326)`,
-      [claimantIds, Math.max(...PERIODS)]
+      [claimantIds, Math.max(...PERIODS), day]
     );
   }
   await db.query('DELETE FROM app.section_close k USING ground g WHERE k.section_id = g.section_id AND k.part = g.part');
-  if (claimantIds === null) await db.query('DELETE FROM app.section_close');
+  if (claimantIds === null) {
+    await db.query('DELETE FROM app.section_close');
+    await db.query('INSERT INTO app.close_state (as_of) VALUES ($1) ON CONFLICT (one) DO UPDATE SET as_of = EXCLUDED.as_of', [day]);
+  }
   await db.query(
     `INSERT INTO app.section_close (section_id, part, days, metres, claims, weight)
      SELECT x.section_id, x.part, d.days, d.metres, d.claims, d.weight FROM (
@@ -287,6 +293,8 @@ function judge(facts, r) {
 }
 
 const ringOf = (metres) => RINGS.find(([most]) => metres <= most)?.[1] ?? 0;
+// The same in SQL, for the metres `m`.
+const RING = (m) => `CASE ${RINGS.map(([most, ring]) => `WHEN ${m} <= ${most} THEN ${ring}`).join(' ')} ELSE 0 END`;
 const STRONG = 10; // the summed weight from which recent staking is drawn darker within its ring
 
 // Joins the pieces of one rank: `rank(i)` of piece i, or null; `acres(i)` its room. Returns the room of the block of each piece.
@@ -442,4 +450,4 @@ async function followLand(db, states) {
   });
 }
 
-module.exports = { syncTargets, followLand, followClaims, rebuildEvidence, stageEvidence, storeEvidence, samplesSql, stageOpen, storeOpen, rebuildClose, rebuildBlocks, isBuilt, reading, judge, isExact, EXACT, joinBlocks, ringOf, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS, DEPOSIT_BIT, FULL_FROM };
+module.exports = { syncTargets, followLand, followClaims, rebuildEvidence, stageEvidence, storeEvidence, samplesSql, stageOpen, storeOpen, rebuildClose, rebuildBlocks, isBuilt, reading, judge, isExact, EXACT, joinBlocks, ringOf, RING, RINGS, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS, DEPOSIT_BIT, FULL_FROM };

@@ -68,6 +68,9 @@ async function raiseAlerts(db, runId) {
   // What may alert: on the first run the last few days only.
   const entered = (days) => since(first ? Math.min(firstDays, days) : days + pause);
 
+  // The claims `p` the alerts `a` of this run are about, for the Alerts page.
+  const remember = (claims) => db.query(`INSERT INTO app.alert_claim (alert_id, serial_number) SELECT a.id, p.serial_number FROM app.alert a ${claims} AND a.sync_run_id = $1`, [runId]);
+
   // ---- a tracked company stakes: one alert per company, for the claims not yet alerted on for it
   await db.query('DROP TABLE IF EXISTS pg_temp.alert_pairs');
   await db.query(
@@ -104,6 +107,7 @@ async function raiseAlerts(db, runId) {
        JOIN claims.company co ON co.id = total.company_id`,
     [runId]
   );
+  await remember("JOIN alert_pairs p ON p.company_id = a.company_id AND p.alerts WHERE a.kind = 'company_stakes'");
   await db.query(
     `INSERT INTO app.alert_item (kind, item_id) SELECT 'claim_company', serial_number || ':' || company_id FROM alert_pairs`
   );
@@ -147,6 +151,7 @@ async function raiseAlerts(db, runId) {
                  AND b.raised_at >= now() - $5::int * interval '1 day'))`,
     [runId, burst, masked, window, burstDays]
   );
+  await remember("JOIN alert_claims p ON p.plss_id = a.plss_id AND p.counts WHERE a.kind = 'township_burst'");
   await db.query("INSERT INTO app.alert_item (kind, item_id) SELECT 'claim', serial_number FROM alert_claims WHERE fresh");
 
   // ---- ground that fell open: closed claims with no active claim recorded on their ground
@@ -177,6 +182,7 @@ async function raiseAlerts(db, runId) {
        JOIN land.township w ON w.plss_id = total.plss_id`,
     [runId, openMin]
   );
+  await remember(`JOIN alert_closed p ON p.plss_id = a.plss_id AND p.alerts AND p.open_share < ${OPEN_BELOW} WHERE a.kind = 'ground_open'`);
   await db.query("INSERT INTO app.alert_item (kind, item_id) SELECT 'closed', serial_number FROM alert_closed");
 
   // ---- Notices and Plans of Operations: one alert per case that is new to BLM's list, and per case that left it

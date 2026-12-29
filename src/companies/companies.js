@@ -19,7 +19,7 @@ const { rebuildClaimOwners } = require('../sync/claim-owners');
 const CURRENT = "h.is_current AND h.basis IN ('source', 'inferred')";
 const STAKER = `CASE WHEN a.is_masked THEN 'p' WHEN a.company_id IS NOT NULL THEN 'c' || a.company_id ELSE 'n' || a.name_norm END`;
 const ENTERED = "(c.blm_created AT TIME ZONE 'UTC')::date";
-const TODAY = "(now() AT TIME ZONE 'UTC')::date";
+const { CLAIMS_DAY } = require('../claims-day');
 
 const COMPANY_COLUMNS = `co.id, co.name, co.ticker, co.exchange, co.market_cap_usd::float8 AS "marketCapUsd",
   to_char(co.market_cap_asof, 'YYYY-MM-DD') AS "marketCapAsof", co.is_private AS "isPrivate", co.is_tracked AS "isTracked",
@@ -50,8 +50,8 @@ async function readStakers(db) {
           WHERE ${CURRENT}
        )
        SELECT staker, count(*)::int AS open,
-              count(*) FILTER (WHERE ${ENTERED} >= ${TODAY} - $1::int)::int AS recent,
-              count(*) FILTER (WHERE ${ENTERED} >= ${TODAY} - $2::int)::int AS alt
+              count(*) FILTER (WHERE ${ENTERED} >= ${CLAIMS_DAY} - $1::int)::int AS recent,
+              count(*) FILTER (WHERE ${ENTERED} >= ${CLAIMS_DAY} - $2::int)::int AS alt
          FROM held JOIN claims.claim c USING (serial_number)
         WHERE c.is_open GROUP BY staker`,
       [w.days, w.altDays]
@@ -92,13 +92,13 @@ async function readStakers(db) {
   const totals = (
     await db.query(
       `SELECT count(*)::int AS open,
-              count(*) FILTER (WHERE ${ENTERED} >= ${TODAY} - $1::int)::int AS recent,
-              count(*) FILTER (WHERE ${ENTERED} >= ${TODAY} - $2::int)::int AS alt,
+              count(*) FILTER (WHERE ${ENTERED} >= ${CLAIMS_DAY} - $1::int)::int AS recent,
+              count(*) FILTER (WHERE ${ENTERED} >= ${CLAIMS_DAY} - $2::int)::int AS alt,
               count(*) FILTER (WHERE o.holders = 0)::int AS "unheldOpen",
-              count(*) FILTER (WHERE o.holders = 0 AND ${ENTERED} >= ${TODAY} - $1::int)::int AS "unheldRecent",
-              count(*) FILTER (WHERE o.holders = 0 AND ${ENTERED} >= ${TODAY} - $2::int)::int AS "unheldAlt",
-              to_char(${TODAY} - $1::int, 'YYYY-MM-DD') AS "recentSince",
-              to_char(${TODAY} - $2::int, 'YYYY-MM-DD') AS "altSince"
+              count(*) FILTER (WHERE o.holders = 0 AND ${ENTERED} >= ${CLAIMS_DAY} - $1::int)::int AS "unheldRecent",
+              count(*) FILTER (WHERE o.holders = 0 AND ${ENTERED} >= ${CLAIMS_DAY} - $2::int)::int AS "unheldAlt",
+              to_char(${CLAIMS_DAY} - $1::int, 'YYYY-MM-DD') AS "recentSince",
+              to_char(${CLAIMS_DAY} - $2::int, 'YYYY-MM-DD') AS "altSince"
          FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number)
         WHERE c.is_open`,
       [w.days, w.altDays]
@@ -138,8 +138,8 @@ async function readProfile(db, filter, params) {
     await db.query(
       `${held}
        SELECT geo_state AS state, count(*)::int AS open,
-              count(*) FILTER (WHERE entered >= ${TODAY} - $${next}::int)::int AS recent,
-              count(*) FILTER (WHERE entered >= ${TODAY} - $${next + 1}::int)::int AS alt,
+              count(*) FILTER (WHERE entered >= ${CLAIMS_DAY} - $${next}::int)::int AS recent,
+              count(*) FILTER (WHERE entered >= ${CLAIMS_DAY} - $${next + 1}::int)::int AS alt,
               count(*) FILTER (WHERE inferred)::int AS inferred
          FROM mine GROUP BY geo_state ORDER BY open DESC, geo_state`,
       [...params, w.days, w.altDays]
@@ -274,7 +274,7 @@ function createCompanies(pool) {
   async function stakers() {
     const stamp = (
       await pool.query(
-        `SELECT coalesce((SELECT max(id) FROM meta.sync_run WHERE status IN ('ok', 'warning')), 0) || ' ' || ${TODAY} AS stamp`
+        `SELECT coalesce((SELECT max(id) FROM meta.sync_run WHERE status IN ('ok', 'warning')), 0) || ' ' || ${CLAIMS_DAY} AS stamp`
       )
     ).rows[0].stamp + ' ' + edits;
     if (!cached || cached.stamp !== stamp) {
@@ -304,7 +304,7 @@ function createCompanies(pool) {
         // A tier weighs in the closeness to recent claims, through recent claims only.
         const weighs = await db.query(
           `SELECT 1 FROM claims.claim_holder h JOIN claims.claim c USING (serial_number)
-            WHERE h.claimant_id = ANY ($1) AND ${CURRENT} AND c.is_open AND ${ENTERED} >= ${TODAY} - $2::int LIMIT 1`,
+            WHERE h.claimant_id = ANY ($1) AND ${CURRENT} AND c.is_open AND ${ENTERED} >= ${CLAIMS_DAY} - $2::int LIMIT 1`,
           [claimantIds, Math.max(Number(await getSetting(db, 'activity_window_days')), ...PERIODS)]
         );
         if (weighs.rowCount > 0) { await rebuildStakingPart(db); await followClaims(db, claimantIds); }

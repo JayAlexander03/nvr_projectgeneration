@@ -48,7 +48,9 @@ async function tallyStakers(db, days) {
        FROM claims.claim c JOIN claims.claim_holder h ON h.serial_number = c.serial_number JOIN claims.claimant a ON a.id = h.claimant_id
       WHERE c.is_open AND h.is_current AND h.basis <> 'historic' AND NOT a.is_masked`
   );
-  const since = plusDays(new Date(iso(new Date()) + 'T00:00:00Z'), -days);
+  // As the page: counted back from the day of the last copy.
+  const { at } = (await db.query("SELECT coalesce(max(finished_at), now()) AS at FROM meta.sync_run WHERE source_code = 'blm_claims_open' AND status IN ('ok', 'warning')")).rows[0];
+  const since = plusDays(new Date(iso(at) + 'T00:00:00Z'), -days);
   const sets = { open: new Map(), recent: new Map() };
   const add = (map, key, claim) => (map.get(key) ?? map.set(key, new Set()).get(key)).add(claim);
   for (const r of rows) {

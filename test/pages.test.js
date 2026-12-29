@@ -34,12 +34,12 @@ test('every view of the Explorer offers only layers that exist, and every layer 
   // Recent staking is about claims, and has red for the newest.
   for (const g of ['samples', 'faults', 'geophysics', 'surface', 'designations', 'withdrawals', 'plat-check']) assert.ok(!offers('staking', g), g);
   assert.ok(offers('staking', 'minerals') && offers('rocks', 'geophysics') && !offers('ranked', 'geophysics'));
-  assert.deepEqual([isOnAtFirst('rocks', 'faults'), isOnAtFirst('', 'faults'), isOnAtFirst('split', 'surface'), isOnAtFirst('lands', 'surface')], [true, false, false, true]);
+  assert.deepEqual([isOnAtFirst('rocks', 'faults'), isOnAtFirst('', 'faults'), isOnAtFirst('lands', 'split'), isOnAtFirst('lands', 'surface')], [true, false, false, true]);
   // What the browser kept from before the views had ticks of their own.
   const { ticks, overlays } = ticksOf({ layers: { minerals: false, surface: true, estate: true, grid: false }, stripes: false, overlay: 'magnetic' });
-  assert.deepEqual([ticks.all, ticks.lands, ticks.split, ticks.falling], [{ minerals: false, surface: true, estate: true }, { minerals: false, surface: true }, { minerals: false }, { minerals: false, surface: true, estate: true, stripes: false }]);
+  assert.deepEqual([ticks.all, ticks.lands, ticks.falling], [{ minerals: false, surface: true, estate: true }, { minerals: false, surface: true }, { minerals: false, surface: true, estate: true, stripes: false }]);
   assert.equal('stripes' in ticks.staking, false);
   assert.deepEqual(overlays, { rocks: 'magnetic', all: 'magnetic' });
-  assert.deepEqual(ticksOf({ ticks: { past: { minerals: false } }, layers: { minerals: true } }), { ticks: { past: { minerals: false } }, overlays: {} });
+  assert.deepEqual(ticksOf({ ticks: { past: { minerals: false }, split: { surface: true } }, layers: { minerals: true } }), { ticks: { past: { minerals: false } }, overlays: {} });
   assert.deepEqual(ticksOf({}).ticks.rocks, {});
 });

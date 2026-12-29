@@ -5,7 +5,7 @@
 const { getSetting } = require('./sync/run');
 const { GRID } = require('./sync/scores');
 const { isBuilt } = require('./sync/targets');
-const { CANDIDATE, tell, reading, ringOf, CLAIM_ACRES } = require('./ranked');
+const { CANDIDATE, tell, reading, possibleEvidence, ringOf, CLAIM_ACRES } = require('./ranked');
 const { townshipName } = require('./tiles');
 const { WITHDRAWAL_COLUMNS, WITHDRAWAL_RULE, TYPE_NAME } = require('./explorer');
 const { unmappedOn, mayCloseTo } = require('./unmapped');
@@ -151,7 +151,7 @@ async function list(db) {
     c.unmapped = unmappedFor(cases.filter((w) => w.places.some((s) => sections.has(s))), { is_metal: c.isMetal, metals_doubt: c.metalsDoubt }).closing.length;
   }
   const commodities = (await db.query('SELECT code, name, followed FROM app.commodity_shown ORDER BY followed DESC, priority, code')).rows;
-  return { statuses: STATUSES, candidates, commodities, scored: await isBuilt(db), asOf: await claimsAsOf(db) };
+  return { statuses: STATUSES, candidates, commodities, scored: await isBuilt(db), possible: await possibleEvidence(db), asOf: await claimsAsOf(db) };
 }
 
 const claimsAsOf = async (db) => (
@@ -262,7 +262,7 @@ async function read(db, id) {
     // Private individuals share one row, and so do claims with no known holder: neither is one holder.
     neighbours: { km, holders: neighbours.rows.filter((r) => r.holder !== null && !r.masked).length, listed: neighbours.rows.length,
       masked: neighbours.rows.find((r) => r.masked)?.claims ?? 0, unknown: neighbours.rows.find((r) => r.holder === null)?.claims ?? 0, claims: neighbours.rows.reduce((sum, r) => sum + r.claims, 0), rows: neighbours.rows.slice(0, 20) },
-    sections: sections.rows.map(({ facts: f, ...s }) => ({ ...s, evidence: tell(f, rules) })), commentList: comments.rows, scored: await isBuilt(db), evidenceKm: Number(await getSetting(db, 'evidence_km')), asOf: await claimsAsOf(db),
+    sections: sections.rows.map(({ facts: f, ...s }) => ({ ...s, evidence: tell(f, rules) })), commentList: comments.rows, scored: await isBuilt(db), possible: await possibleEvidence(db), evidenceKm: Number(await getSetting(db, 'evidence_km')), asOf: await claimsAsOf(db),
   };
 }
 

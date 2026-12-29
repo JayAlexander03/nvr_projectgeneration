@@ -139,6 +139,7 @@ function wholeBox(c) {
 
 function fold(id, title, about, ...content) {
   const box = el('details', { open: unfolded.has(id) }, el('summary', {}, el('strong', {}, title), about ? el('span', { className: 'note' }, ' ' + about) : null), ...content);
+  box.dataset.fold = id;
   box.addEventListener('toggle', () => { if (box.open) unfolded.add(id); else unfolded.delete(id); });
   return box;
 }
@@ -154,13 +155,14 @@ function drawNational() {
   const sized = (cs, text) => { const own = cs.filter((c) => ruleOf(c)?.setting).length; return text + (own > 0 ? ', ' + number.format(own) + ' with a setting of yours' : ''); };
   const checked = types.filter((c) => c.basis !== 'draft');
   const unchecked = types.filter((c) => c.basis === 'draft');
+  const locked = unchecked.filter((c) => c.most === 'closed').length;
   $('national-list').replaceChildren(
     data.measured ? '' : el('p', { className: 'bad' }, 'The layers are not measured yet. Run: npm run sync -- rules'),
     ...(lost.length > 0 ? [el('p', {}, 'Your settings on layers that hold nothing at present:'), table(HEADS, lost.map(ruleLine), 'Settings on empty layers')] : []),
     fold('surface', 'Who manages the surface', sized(of('surface'), plural(of('surface').length, 'manager')), table(HEADS, of('surface').map((c) => line(c)), 'Who manages the surface')),
     fold('designation', 'Areas set apart', sized(of('designation'), plural(of('designation').length, 'kind')), table(HEADS, of('designation').map((c) => line(c)), 'Areas set apart')),
     fold('checked', 'Withdrawals, types checked by the geologist', sized(checked, plural(checked.length, 'type')), table(HEADS, checked.map((c) => line(c)), 'Withdrawal types checked')),
-    fold('unchecked', 'Withdrawals, types not checked yet', sized(unchecked, plural(unchecked.length, 'type') + ', largest first'), table(HEADS, unchecked.map((c) => line(c)), 'Withdrawal types not checked yet')));
+    fold('unchecked', 'Withdrawals, types not checked yet', sized(unchecked, plural(unchecked.length, 'type') + (locked > 0 ? ', ' + number.format(locked) + ' of them closed for good by law' : '') + ', largest first'), table(HEADS, unchecked.map((c) => line(c)), 'Withdrawal types not checked yet')));
 }
 
 const areaRow = (a) => ({ layer: 'area', category: String(a.id), label: a.name, state: '', item: '', most: 'open', area: a });
@@ -210,7 +212,9 @@ function drawState() {
     ...data.areas.filter((a) => a.level === 'state').map(areaLine),
     ...cases.map((c) => line(c)),
   ];
-  $('undecided').hidden = data.undecided.length === 0;
+  // Not those a law closes for good: there is nothing to decide on them.
+  const unchecked = data.categories.filter((c) => c.layer === 'withdrawal' && c.basis === 'draft' && c.most !== 'closed' && !ruleOf(c)?.setting).length;
+  $('undecided').hidden = data.undecided.length === 0 && unchecked === 0;
   $('undecided-list').replaceChildren(...data.undecided.map((u) => {
       const load = el('button', { type: 'button' }, 'Load this area');
       load.addEventListener('click', () => act('Reading the outlines from BLM.', async () => {
@@ -219,6 +223,17 @@ function drawState() {
       }));
       return el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, u.name + ' (' + u.state + '). '), u.why), load);
   }));
+  if (unchecked > 0) {
+    const show = el('button', { type: 'button', className: 'show' }, 'Show them');
+    show.addEventListener('click', () => {
+      unfolded.add('unchecked');
+      drawNational();
+      const summary = $('national-list').querySelector('[data-fold="unchecked"] > summary');
+      summary.focus({ preventScroll: true });
+      summary.scrollIntoView({ block: 'center' });
+    });
+    $('undecided-list').append(el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, plural(unchecked, 'type') + ' of withdrawal not checked yet. '), 'Each counts by the app\'s own reading, which you have not confirmed, unless you give it a setting. The largest come first.'), show));
+  }
   $('state-list').replaceChildren(table(HEADS, rows, 'State cases'));
 }
 
@@ -452,7 +467,7 @@ function draw() {
   drawSpecial();
   drawHistory();
   drawDrafts();
-  if (w.running) for (const b of document.querySelectorAll('.history button, .undecided button, #area-add button, #state-list .buttons button, #special-list .buttons button')) b.disabled = true;
+  if (w.running) for (const b of document.querySelectorAll('.history button, .undecided button:not(.show), #area-add button, #state-list .buttons button, #special-list .buttons button')) b.disabled = true;
   else document.querySelector('#area-add button')?.removeAttribute('disabled');
 }
 

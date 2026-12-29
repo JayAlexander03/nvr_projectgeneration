@@ -8,6 +8,7 @@ const { createPool } = require('../src/db');
 const { createApp } = require('../src/app');
 const { createTiles, LAYERS } = require('../src/tiles');
 const { readPlace, readClaim, findClaims, readSetup } = require('../src/explorer');
+const { findPlaces } = require('../src/find-place');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 let scratch;
@@ -135,9 +136,11 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query(`INSERT INTO claims.closed_claim (serial_number, geo_state, claim_type, closed_about, closed_basis, is_listed, first_seen, last_seen, open_share, geom)
                     VALUES ('C1', 'NV', 'lode', now()::date - 5, 'blm_modified', true, now(), now(), 0, ST_Multi(${box(-117, 39, 0.01)}))`);
   await goodGround();
+  const middle = Object.values((await pool.query('SELECT ST_X(p) AS x, ST_Y(p) AS y FROM (SELECT ST_PointOnSurface(geom) AS p FROM land.township LIMIT 1) t')).rows[0]);
   for (const [name, layer] of Object.entries(LAYERS)) {
     const z = Math.max(layer.minzoom, Math.min(12, layer.maxzoom ?? 12));
-    const [, x, y] = tileAt(-116.997, 39.003, z);
+    // The name of a township stands in its middle.
+    const [, x, y] = tileAt(...(name === 'township-names' ? middle : [-116.997, 39.003]), z);
     const reply = await fetch(`${base}/tiles/${name}/${z}/${x}/${y}.pbf`);
     assert.equal(reply.status, 200, name);
     assert.equal(reply.headers.get('content-type'), 'application/vnd.mapbox-vector-tile', name);
@@ -311,7 +314,10 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
   assert.deepEqual(lands, { built: true, statuses: ['closed'], opened: [] });
   // Zoomed in, a name is written on every tile the area fills.
   for (const z of [5, 9, 11, 14]) assert.ok((await tile('area-names', z)).includes('Quiet\nACEC'), 'zoom ' + z);
-  assert.deepEqual([ranked.built, ranked.found, ranked.periods, ranked.least], [true, [{ code: 'f', sections: 1 }], [30, 90, 180, 365], 20]);
+  assert.deepEqual([ranked.built, ranked.found, ranked.periods, ranked.least], [true, [], [30, 90, 180, 365], 20], 'room for 12 claims is less than the 20 the map asks for');
+  await pool.query("UPDATE meta.setting SET value = '12' WHERE key = 'target_min_claims'");
+  assert.deepEqual((await readSetup(pool)).ranked.found, [{ code: 'f', sections: 1 }]);
+  await pool.query("UPDATE meta.setting SET value = '20' WHERE key = 'target_min_claims'");
   place = await read();
   assert.deepEqual(place.ranked.evidence.f, { rank: 2, record: true, deposit: false, geochem: true, samples: ['rock'], records: ['producer'] });
   assert.deepEqual(place.ranked.parts.map((p) => [p.part, p.acres, p.acresNonMetal, p.found.r_f]), [['free', 250, 0, 12]]);
@@ -363,12 +369,12 @@ test('where no section is loaded, reports what lies at the point', async () => {
 
 test('finds claims by serial number or the start of a name, and says where they are', async () => {
   const names = async (q) => (await findClaims(pool, q)).map((c) => c.serial_number);
-  assert.deepEqual(await names('gold bar'), ['NV1', 'NV2']);
-  assert.deepEqual(await names('gold_'), ['NV3'], 'an underscore is not a wildcard');
+  assert.deepEqual(await names('gold bar'), ['NV1', 'NV2', 'NV3']);
+  assert.deepEqual(await names('gold  bar-'), await names('gold bar'), 'whatever its spaces and signs');
   assert.deepEqual(await names('nv4'), ['NV4']);
   assert.deepEqual(await names('%'), []);
   assert.deepEqual(await names('g'), []);
-  const found = await (await fetch(base + '/api/explorer/claims?q=nowhere')).json();
+  const found = await findClaims(pool, 'nowhere');
   assert.deepEqual(found.map((c) => [c.serial_number, c.on_map]), [['NV6', false]]);
 
   const shaped = await readClaim(pool, 'NV1');
@@ -382,7 +388,7 @@ test('finds claims by serial number or the start of a name, and says where they 
 
 test('finds a township or a section by its name, nearest first', async () => {
   await pool.query(`INSERT INTO land.township VALUES ('CA210260N0480E0', 'CA', '26N 48E', ${box(-116.8, 39, 0.1)}), ('OR330030N0210E0', 'OR', 'T03N R21E', ${box(-120, 45, 0.1)}), ('NV210105N0130E0', 'NV', '10.5N 13E', ${box(-118, 38, 0.1)})`);
-  const ask = async (q, at = '&lon=-117&lat=39') => (await fetch(base + '/api/explorer/places?q=' + encodeURIComponent(q) + at)).json();
+  const ask = async (q, at = '&lon=-117&lat=39') => { const { lon = 0, lat = 0 } = Object.fromEntries(new URLSearchParams(at)); return findPlaces(pool, q, Number(lon), Number(lat)); };
   const names = async (...args) => (await ask(...args)).places.map((p) => [p.state, p.township, p.section]);
   assert.deepEqual(await names('t26n r48e'), [['NV', 'T26N R48E', null], ['CA', 'T26N R48E', null]]);
   assert.deepEqual(await names('26N 48E', '&lon=-116&lat=39'), [['CA', 'T26N R48E', null], ['NV', 'T26N R48E', null]], 'the nearest to the map first');
@@ -396,7 +402,7 @@ test('finds a township or a section by its name, nearest first', async () => {
   assert.deepEqual(await names('T26N R48E Mount Diablo Meridian'), [['NV', 'T26N R48E', null], ['CA', 'T26N R48E', null]]);
   await pool.query(`INSERT INTO land.township VALUES ('OR330360S0070E1', 'OR', 'T36S R07E A', ${box(-121, 43, 0.1)})`);
   assert.deepEqual(await names('T36S R7E'), [['OR', 'T36S R7E A', null]], 'a part of a township');
-  assert.deepEqual(await ask('T99N R99E', ''), { section: null, places: [] });
+  assert.deepEqual(await ask('T99N R99E', ''), { section: null, quarter: null, part: false, places: [] });
   // Anything else may be a claim.
   for (const text of ['', 'GOLD BAR 1', 'T33N', 'NMC 123', 'BAR 26N 48E LODE', "26N' 48E"]) assert.equal(await ask(text), null, text);
 });

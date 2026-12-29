@@ -36,6 +36,7 @@ const { syncReports } = require('./reports');
 const { syncActiveMines, syncCores, syncDistricts } = require('./arizona');
 const { syncPotential } = require('./potential');
 const { syncRocks, syncYoungFaults } = require('./rocks');
+const { syncPlaceNames } = require('./place-names');
 const { syncMarketPrices } = require('./market-prices');
 const { syncMonthlyPrices } = require('./monthly-prices');
 const { createWorldBank } = require('../worldbank');
@@ -82,6 +83,8 @@ const STEPS = {
   'acquired-land': { source: 'usfs_acquired', run: syncDesignation('usfs_acquired') },
   surface: { source: 'blm_sma', run: syncSurface },
   grid: { source: 'blm_plss', once: true, run: syncGrid },
+  // For the search box only.
+  'place-names': { source: 'usgs_names', once: true, run: syncPlaceNames() },
   // The USGS stopped updating it in 2011. After the grid, to say how many records lie outside it.
   mrds: { source: 'usgs_mrds', once: true, run: syncMrds },
   // The minerals that can be followed, from newer sources; after MRDS, whose record of a mine is the one that counts.

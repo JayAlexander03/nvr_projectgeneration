@@ -2,6 +2,7 @@
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { platGroups } from '/plat.js';
 import { COLOR } from '/colours.js';
+import { AGENCIES, kindsText } from '/answer.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -39,12 +40,6 @@ async function ask(url, options) {
 }
 const send = (url, method, body) => ask(url, { method, headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
 
-const AGENCIES = {
-  BLM: 'Bureau of Land Management', USFS: 'Forest Service', PVT: 'Private', UND: 'Undetermined', ST: 'State',
-  NPS: 'National Park Service', FWS: 'Fish and Wildlife Service', BIA: 'Bureau of Indian Affairs',
-  DOD: 'Department of Defense', LG: 'Local government', USBR: 'Bureau of Reclamation',
-  USACE: 'Army Corps of Engineers', DOE: 'Department of Energy', OTHFE: 'Other federal',
-};
 const LAND = { open: 'Open land', private: 'Possible, not recommended', excluded: 'Excluded' };
 const KINDS = {
   own_area: 'Area of your own', manager_doubt: 'Land of another manager',
@@ -64,12 +59,13 @@ let busy = false;
 const sectionText = (label) => (/^\d+$/.test(label) ? String(Number(label)) : label);
 const where = (c) => c.places.map((p) => p.township + (p.sections.length > 0 ? ' sec. ' + p.sections.map(sectionText).join(', ') : ', no sections')).join('; ');
 const states = (c) => [...new Set(c.places.map((p) => p.state))];
-const kinds = (e) => (e.rank === null ? 'no evidence that counts' : e.rank === 0 ? 'only samples that count as support' : e.rank + ' of 3 kinds of evidence');
+const kinds = (e, most) => (e.rank === null ? 'no evidence that counts' : e.rank === 0 ? 'only samples that count as support' : kindsText(e.rank, most));
 const KIND_NAMES = [['record', 'mineral record'], ['geochem', 'geochemistry'], ['deposit', 'known deposit']];
 const agree = (e) => KIND_NAMES.filter(([k]) => e[k]).map(([, text]) => text).join(', ');
 // Closeness is worked out for open ground only.
-const nearOf = (c) => (!c.close && !c.closeKnown ? 'no open ground left' : near(c.close?.metres));
+const nearOf = (c) => (!c.close && !c.closeKnown ? 'no likely open ground' : near(c.close?.metres));
 const near = (metres) => (metres === null || metres === undefined ? 'none within 5 km' : metres < 50 ? 'touching' : (metres / 1000).toFixed(1) + ' km');
+const closeText = (c) => (!c.close && !c.closeKnown ? 'no likely open ground' : 'nearest claim of the last 12 months: ' + near(c.close?.metres));
 const conflicts = (c) => c.claimed + c.closed + c.newClaims;
 const conflictText = (c) => [c.claimed > 0 ? plural(c.claimed, 'cell') + ' now claimed' : null, c.newClaims > 0 ? plural(c.newClaims, 'cell') + ' with a new claim in the quarter section' : null, c.closed > 0 ? plural(c.closed, 'cell') + ' now closed' : null].filter(Boolean).join(', ');
 const tags = (c) => [
@@ -114,11 +110,11 @@ function drawList() {
   if (all === 0) { $('list').replaceChildren(); return; }
   if ($('view').value === 'table') {
     $('list').replaceChildren(el('div', { className: 'scroll' }, el('table', {},
-      el('thead', {}, el('tr', {}, ...['Name', 'Status', 'Commodity', 'Where', 'Acres', 'Room for claims', 'Likely open', 'Evidence', 'Recent claims', 'Changed'].map((h, i) => el('th', { scope: 'col', className: i >= 4 && i <= 6 ? 'n' : null }, h)))),
+      el('thead', {}, el('tr', {}, ...['Name', 'Status', 'Commodity', 'Where', 'Acres', 'Room for claims', 'Likely open', 'Evidence', 'Nearest new claim', 'Changed'].map((h, i) => el('th', { scope: 'col', className: i >= 4 && i <= 6 ? 'n' : null }, h)))),
       el('tbody', {}, ...kept.map((c) => el('tr', {},
         el('td', {}, el('a', { href: '?id=' + c.id, 'aria-current': c.id === chosen ? 'true' : null, onclick: (event) => { event.preventDefault(); show(c.id); } }, c.name), ...tags(c)),
         el('td', {}, c.status), el('td', {}, c.commodityName), el('td', {}, states(c).join(', ') + ' · ' + where(c)),
-        el('td', { className: 'n' }, count(Math.round(c.acres))), el('td', { className: 'n' }, count(c.room)), el('td', { className: 'n' }, Math.round(c.availability) + '%'), el('td', {}, !data.scored ? 'not ranked yet' : c.evidence.rank === null ? 'none' : c.evidence.rank + ' of 3'), el('td', {}, data.scored ? nearOf(c) : 'not ranked yet'),
+        el('td', { className: 'n' }, count(Math.round(c.acres))), el('td', { className: 'n' }, count(c.room)), el('td', { className: 'n' }, Math.round(c.availability) + '%'), el('td', {}, !data.scored ? 'not ranked yet' : c.evidence.rank === null ? 'none' : c.evidence.rank + ' of ' + (data.possible[c.commodity]?.rank ?? 3)), el('td', {}, data.scored ? nearOf(c) : 'not ranked yet'),
         el('td', { className: 'when' }, date(c.updated))))))));
     return;
   }
@@ -129,7 +125,8 @@ function drawList() {
         el('button', { type: 'button', className: 'card', 'data-id': c.id, 'aria-current': c.id === chosen ? 'true' : null, onclick: () => show(c.id) },
           el('strong', {}, c.name),
           el('small', {}, c.commodityName + ' · ' + states(c).join(', ') + ' · ' + where(c) + ' · ' + count(Math.round(c.acres)) + ' acres'),
-          el('span', { className: 'figures' }, el('span', {}, data.scored ? kinds(c.evidence) : 'not ranked yet'), el('span', {}, 'room for ' + plural(c.room, 'claim'))),
+          el('span', { className: 'figures' }, el('span', {}, data.scored ? kinds(c.evidence, data.possible[c.commodity]?.rank) : 'not ranked yet'), el('span', {}, 'room for ' + plural(c.room, 'claim'))),
+          data.scored ? el('span', { className: 'figures' }, el('span', {}, closeText(c))) : null,
           ...tags(c),
           el('small', {}, (c.comments > 0 ? plural(c.comments, 'comment') + ' · ' : '') + 'changed ' + date(c.updated)))))));
   })));
@@ -242,14 +239,14 @@ function drawFacts(c) {
   if (beside.length > 0) body.push(el('p', { className: 'bad' }, plural(beside.length, 'cell is', 'cells are') + ' partly claimed: ' + beside.slice(0, 10).map(title).join('; ') + (beside.length > 10 ? ' and others' : '') +
     '. BLM names only the quarter section of the claims there. Check the county records for where they lie; the claims and their holders are listed below.'));
   body.push(el('h3', {}, 'Why this ground'), !c.scored ? note('Not ranked yet: run a sync from Data health.') : table(['', 'Now'], [
-    row('Evidence of ' + c.commodityName.toLowerCase() + ' within ' + c.evidenceKm + ' km' + (c.sections.length > 1 ? ', best section' : ''), kinds(c.evidence) + (agree(c.evidence) ? ': ' + agree(c.evidence) : '')),
+    row('Evidence of ' + c.commodityName.toLowerCase() + ' within ' + c.evidenceKm + ' km' + (c.sections.length > 1 ? ', best section' : ''), kinds(c.evidence, c.possible[c.commodity]?.rank) + (agree(c.evidence) ? ': ' + agree(c.evidence) : '')),
     row('Nearest claim entered in the last 12 months', nearOf(c)),
     row('Room for full lode claims', 'about ' + count(c.room)),
     row('Likely open', Math.round(c.availability) + '%'),
   ]), saved.length > 0 ? note('When the outline was saved on ' + date(c.outlined) + ', ' + saved.join(' and ') + '.') : null);
   if (c.sections.length > 0) {
     body.push(table(['Section', { text: 'Acres', n: true }, 'Evidence', 'Recent claims'],
-      c.sections.map((s) => row((s.township ? s.township + ' ' : '') + 'sec. ' + sectionText(s.label || s.id.slice(-3)), num(count(Math.round(s.acres))), agree(s.evidence) || 'none that counts', s.metres === null && !s.closeKnown ? 'no open ground left' : near(s.metres)))));
+      c.sections.map((s) => row((s.township ? s.township + ' ' : '') + 'sec. ' + sectionText(s.label || s.id.slice(-3)), num(count(Math.round(s.acres))), agree(s.evidence) || 'none that counts', s.metres === null && !s.closeKnown ? 'no likely open ground' : near(s.metres)))));
   }
 
   if (c.holdingNote) body.push(note(c.holdingNote));

@@ -5,7 +5,7 @@ const path = require('node:path');
 const express = require('express');
 const { explain } = require('./db');
 const { readHealth, currentRun, lastRunAt } = require('./health');
-const { readSetup, readPlace, readClaim, findClaims } = require('./explorer');
+const { readSetup, readPlace, readClaim } = require('./explorer');
 const { createTiles } = require('./tiles');
 const geophysics = require('./geophysics');
 const { createCommodities } = require('./scores');
@@ -14,14 +14,14 @@ const { createCompanies } = require('./companies/companies');
 const { readFalling } = require('./falling-open');
 const { createArcgisClient } = require('./arcgis');
 const { createCells } = require('./cells');
-const { readEvidenceRules, saveEvidenceRules } = require('./ranked');
+const { readEvidenceRules, saveEvidenceRules, readNear, readBlock } = require('./ranked');
 const { readGroups, readGroup, readOperation, readTownships, readLocated, readClaimPlace, readParty } = require('./staking');
 const { readLargest } = require('./past');
 const { createCandidates } = require('./candidates');
-const { findPlaces } = require('./find-place');
+const { find } = require('./find');
 const { exportCandidate } = require('./export');
 const { createRules } = require('./rules-page');
-const { readAlerts, setDismissed, dismissMany, openCount } = require('./alerts');
+const { readAlerts, readGround, setDismissed, dismissMany, openCount } = require('./alerts');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -83,14 +83,10 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     res.set('cache-control', 'no-store').json(await readPlace(db, lon, lat, /^\d{1,9}$/.test(req.query.sample ?? '') ? Number(req.query.sample) : null, req.query.part === 'quarter' ? 'quarter' : 'section'));
   });
 
-  // The townships, or their section, that a text such as 'T33N R53E sec 21' names; null where it names none. ?lon= and &lat=: the nearest first.
-  app.get('/api/explorer/places', async (req, res) => {
+  // The search box. ?lon= and &lat=: the middle of the map, as the nearest of equals comes first.
+  app.get('/api/explorer/find', async (req, res) => {
     const at = (name, most) => (Math.abs(Number(req.query[name])) <= most ? Number(req.query[name]) : 0);
-    res.set('cache-control', 'no-store').json(await findPlaces(db, typeof req.query.q === 'string' ? req.query.q.slice(0, 80) : '', at('lon', 180), at('lat', 90)));
-  });
-
-  app.get('/api/explorer/claims', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await findClaims(db, typeof req.query.q === 'string' ? req.query.q.slice(0, 80) : ''));
+    res.set('cache-control', 'no-store').json(await find(db, typeof req.query.q === 'string' ? req.query.q.slice(0, 80) : '', at('lon', 180), at('lat', 90)));
   });
 
   app.get('/api/explorer/claims/:serial', async (req, res) => {
@@ -126,6 +122,15 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
   // Closed or overdue claims per township: ?list=closed|overdue&when=recent|alt|all, narrowed by &type= and &tier=.
   app.get('/api/explorer/falling', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readFalling(db, req.query));
+  });
+
+  // The evidence near claims entered lately, by township, and the block of evidence a section lies in: see src/ranked.js.
+  app.get('/api/explorer/near', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readNear(db, req.query));
+  });
+
+  app.get('/api/explorer/block', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readBlock(db, req.query));
   });
 
   // The cases that name a company or claimant, and the claims it holds under another leader: ?company=12 or ?name=...
@@ -315,6 +320,11 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
 
   app.get('/api/alerts', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readAlerts(db, req.query));
+  });
+
+  // What the ground of the alerts shown is worth now: ?ids=1,2,3.
+  app.get('/api/alerts/ground', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readGround(db, req.query));
   });
 
   // For the count beside "Alerts" in the bar of every page.

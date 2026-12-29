@@ -3,7 +3,9 @@
 
 import { OPEN_STRIPES, holdsFor, partlyPaint } from '/lands.js';
 
-const GROUND = { free: ['#1b7a35', 'No active claim on it now'], partly: ['#f0b429', 'Active claims on part of it'], claimed: ['#a9a9a9', 'Claimed again'] };
+// Not "claimed again": most claims are drawn as their whole quarter section, and most of these were there before.
+const SAME_QUARTER = 'Active claims on the same quarter section';
+const GROUND = { free: ['#1b7a35', 'No active claim on it now'], partly: ['#f0b429', 'Active claims on part of it'], claimed: ['#a9a9a9', SAME_QUARTER] };
 const OVERDUE = [['#e08214', 'Due in the last 12 months'], ['#7f2704', 'Due longer ago']];
 export const LISTS = ['closed', 'overdue'];
 export const WHENS = ['recent', 'alt', 'all'];
@@ -12,7 +14,7 @@ const CLOSED_FROM = 9; // from here the ground itself
 const OVERDUE_FROM = 10; // from here the claims themselves
 export const FALLING_STRIPES_FROM = 10;
 const OPEN = { source: 'falling-open', 'source-layer': 'falling-open', minzoom: FALLING_STRIPES_FROM };
-const OPACITY = 0.7;
+const OPACITY = 0.85; // on the green of a forest a paler green was lost
 const off = { visibility: 'none' };
 const dayOf = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000);
 
@@ -68,7 +70,7 @@ export function createFalling({ map, ask, today, days, onCounts, onProblem }) {
     }
     // Zoomed out: the best ground of the township gives the colour, and how many claims of that kind its strength.
     const [a, b, c] = ['a', 'b', 'c'].map(count);
-    const strength = (n) => ['step', n, 0, 1, 0.45, 10, 0.65, 50, 0.85];
+    const strength = (n) => ['step', n, 0, 1, 0.65, 10, 0.78, 50, 0.9];
     map.setPaintProperty('falling-far', 'fill-color', isClosed ? ['case', ['>', a, 0], GROUND.free[0], ['>', b, 0], GROUND.partly[0], GROUND.claimed[0]] : OVERDUE[0][0]);
     map.setPaintProperty('falling-far', 'fill-opacity', !isClosed || free ? strength(a) : ['case', ['>', a, 0], strength(a), ['>', b, 0], strength(b), strength(c)]);
 
@@ -102,7 +104,7 @@ export function createFalling({ map, ask, today, days, onCounts, onProblem }) {
 // ------------------------------------------------------------------- report
 
 const FIRST = 5;
-const GROUND_NOW = { free: 'No active claim', partly: 'Active claims on part', claimed: 'Claimed again', unknown: 'Not known' };
+const GROUND_NOW = { free: 'No active claim', partly: 'Active claims on part', claimed: SAME_QUARTER, unknown: 'Not known' };
 
 // The closed and overdue claims of a section. `outline`: makes the button that outlines a candidate on the ground of one, or null.
 export function fallingBlock({ el, tag, table, row, block, part, plural, count: say, date }, found, { outline, listedOn }) {
@@ -123,6 +125,7 @@ export function fallingBlock({ el, tag, table, row, block, part, plural, count: 
     closed.total === 0 ? null : part('Closed lately',
       ...listOf(['Claim', 'Closed about', 'Its ground now', 'Last holder listed'], closed, (c) => [
         el('td', {}, date(c.closed), c.basis === 'seen' ? tag('seen', 'The first sync that found this claim gone from the active claims. BLM’s closed list does not hold it.') : null),
-        el('td', {}, GROUND_NOW[c.ground], outline && ['free', 'partly'].includes(c.ground) ? el('div', {}, outline(c)) : null), c.holder || 'Not known']),
-      el('p', { className: 'note' }, 'BLM gives no closing day and no reason: the day is that of its last change to the record. No active claim does not mean open land: the rest of this report says what is likely open.')));
+        el('td', {}, GROUND_NOW[c.ground], outline && (['free', 'partly'].includes(c.ground) || (c.ground === 'claimed' && c.open)) ? el('div', {}, outline(c)) : null), c.holder || 'Not known']),
+      el('p', { className: 'note' }, 'BLM gives no closing day and no reason: the day is that of its last change to the record. ' +
+        (closed.claims.some((c) => c.ground === 'claimed') ? 'BLM draws most claims as their whole quarter section, so active claims there may lie beside the closed one, not on it, and may be older. ' : '') + 'No active claim does not mean open land: the rest of this report says what is likely open.')));
 }

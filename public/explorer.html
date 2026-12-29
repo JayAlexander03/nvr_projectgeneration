@@ -27,8 +27,8 @@
     <h1 class="unseen">Explorer</h1>
 
     <form id="find" role="search" autocomplete="off">
-      <label for="find-text" class="unseen">Find a claim or a place</label>
-      <input id="find-text" type="search" placeholder="Claim, T33N R53E or lat, lon">
+      <label for="find-text" class="unseen">Find a place, a mine, a company or a claim</label>
+      <input id="find-text" type="search" placeholder="Place, mine, company or claim">
       <ul id="find-results" hidden></ul>
       <p id="find-note" class="note" role="status"></p>
     </form>
@@ -42,7 +42,6 @@
         <option value="lands">Open ground and lands</option>
         <option value="rocks">Geology</option>
         <option value="past">Closed claims by company</option>
-        <option value="split">Private land over federal minerals</option>
         <option value="">Active claims and land managers</option>
       </optgroup>
     </select>
@@ -74,6 +73,7 @@
         <div class="buttons">
           <button id="outline-add" type="button" class="quiet">Pick its cells</button>
           <button id="outline-drop" type="button" class="quiet">Take them out</button>
+          <button id="outline-block" type="button" class="quiet">Take the whole block</button>
         </div>
         <ul class="key" id="outline-key"></ul>
       </div>
@@ -84,6 +84,10 @@
         <option value="evidence">Evidence</option>
         <option value="close">Closeness to recent claims</option>
       </select>
+      <div id="near-box">
+        <label for="near">Only near new claims</label>
+        <select id="near"><option value="0">No, show all evidence</option><option value="4">Touching them</option><option value="3">Up to 1 km away</option><option value="2">Up to 2.5 km away</option><option value="1">Up to 5 km away</option></select>
+      </div>
       <div id="days-box">
         <label for="rank-days">Claims entered in the last</label>
         <select id="rank-days"><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">12 months</option></select>
@@ -201,7 +205,6 @@
       <ol id="largest" class="busiest"></ol>
       <p id="largest-note" class="note" role="status"></p>
     </div>
-    <ul class="key scores" id="score-key" hidden></ul>
     <p id="score-note" class="note" hidden></p>
     <ul class="key scores" id="check-key" hidden>
       <li><span class="swatch plat-check"></span>May not be open: check the Master Title Plat</li>
@@ -250,11 +253,11 @@
         </ul>
         <label class="layer"><input type="checkbox" data-group="plat-check" checked> Check before staking</label>
         <ul class="key" data-for="plat-check">
-          <li><span class="swatch plat-check"></span>May not be open, even where it counts as open: check the Master Title Plat. From zoom 10</li>
+          <li><span class="swatch plat-check"></span><span>May not be open, even where it counts as open: check the Master Title Plat. <span data-from="10">Zoom in to see them.</span></span></li>
         </ul>
         <label class="layer"><input type="checkbox" data-group="open-withdrawals"> Withdrawals that leave land open</label>
         <ul class="key" data-for="open-withdrawals">
-          <li><span class="swatch open-withdrawal"></span>In force, but open to claims. From zoom 7</li>
+          <li><span class="swatch open-withdrawal"></span><span>In force, but open to claims. <span data-from="7">Zoom in to see them.</span></span></li>
           <li>Old Status Records are left out.</li>
         </ul>
         <label class="layer"><input type="checkbox" data-group="estate"> Mineral ownership</label>
@@ -264,12 +267,14 @@
           <li><span class="swatch unknown"></span>Tribal or undetermined</li>
           <li id="estate-states"></li>
         </ul>
+        <label class="layer"><input type="checkbox" data-group="split"> Private land over federal minerals</label>
+        <ul class="key" data-for="split"></ul>
       </details>
       <details class="group" data-panel="minerals">
         <summary>Minerals <span class="on-count"></span></summary>
         <label class="layer"><input type="checkbox" data-group="minerals" checked> Mineral records</label>
         <ul class="key" data-for="minerals">
-          <li><span class="dot mineral"></span><span id="minerals-key">Mines and occurrences, from zoom 8</span></li>
+          <li><span class="dot mineral"></span><span><span id="minerals-key">Mines and occurrences</span> <span data-from="8">Zoom in to see them.</span></span></li>
           <li><span class="dot placer"></span>Placer; with a teal edge, lode and placer</li>
           <li id="uncounted-key"><span class="dot uncounted"></span>Not counted as evidence</li>
         </ul>
@@ -291,7 +296,7 @@
         </ul>
         <label class="layer"><input type="checkbox" data-group="young-faults"> Young faults, with names</label>
         <ul class="key" data-for="young-faults">
-          <li><span class="fault-line young"></span>Moved in the last 2.6 million years. From zoom 6, names from zoom 9</li>
+          <li><span class="fault-line young"></span><span>Moved in the last 2.6 million years. <span data-from="6">Zoom in to see them.</span> <span data-from="9">Closer in, with names.</span></span></li>
         </ul>
       </details>
       <details class="group" data-panel="geochemistry" open>
@@ -311,7 +316,7 @@
           <li><span class="square low"></span><span id="assay-low"></span></li>
           <li><span class="square high"></span><span id="assay-high"></span></li>
           <li><span class="square top"></span><span id="assay-top"></span></li>
-          <li>Earth MRI, New Mexico and old Oregon assays. Oregon's lie in the middle of the section, or quarter section, they name. From zoom 8.</li>
+          <li><span>Earth MRI, New Mexico and old Oregon assays. Oregon's lie in the middle of the section, or quarter section, they name. <span data-from="8">Zoom in to see them.</span></span></li>
         </ul>
       </details>
       <details class="group" data-panel="geophysics">
@@ -331,22 +336,22 @@
         <p class="note">Nothing here is ranked.</p>
         <label class="layer"><input type="checkbox" data-group="reports"> Technical reports</label>
         <ul class="key" data-for="reports">
-          <li><span class="sheet"></span>Project with a report on the commodity picked, from Nevada's survey and nearly all there. From zoom 5</li>
+          <li><span class="sheet"></span><span>Project with a report on the commodity picked, from Nevada's survey and nearly all there. <span data-from="5">Zoom in to see them.</span></span></li>
         </ul>
         <label class="layer"><input type="checkbox" data-group="potential"> Industrial mineral potential</label>
         <ul class="key" data-for="potential">
           <li><span class="swatch potential-high"></span>Utah: ranked high for limestone, silica, gypsum or another</li>
-          <li><span class="swatch potential-moderate"></span>Ranked moderate. Click for the mineral. From zoom 7</li>
+          <li><span class="swatch potential-moderate"></span><span>Ranked moderate. Click for the mineral. <span data-from="7">Zoom in to see them.</span></span></li>
           <li>No mark means not ranked, not poor.</li>
         </ul>
         <label class="layer"><input type="checkbox" data-group="survey-places"> Arizona: mines at work, drill cores</label>
         <ul class="key" data-for="survey-places">
           <li><span class="survey-dot"></span>Mine at work in 2024, of metals or industrial minerals</li>
-          <li><span class="survey-dot core"></span>Drill hole whose core the survey keeps. From zoom 5</li>
+          <li><span class="survey-dot core"></span><span>Drill hole whose core the survey keeps. <span data-from="5">Zoom in to see them.</span></span></li>
         </ul>
         <label class="layer"><input type="checkbox" data-group="districts"> Arizona: mineral districts</label>
         <ul class="key" data-for="districts">
-          <li><span class="swatch district"></span>As the survey outlines them. From zoom 6</li>
+          <li><span class="swatch district"></span><span>As the survey outlines them. <span data-from="6">Zoom in to see them.</span></span></li>
           <li>Never used to find ground.</li>
         </ul>
       </details>

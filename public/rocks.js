@@ -50,7 +50,7 @@ export function createRocks(map, units, before) {
     const codes = new Set(map.queryRenderedFeatures({ layers: ['rocks-fill'] }).map((f) => f.properties.u));
     return units.filter((u) => codes.has(u.code));
   }
-  return { apply, inView, opacity: OPACITY, linesFrom: LINES_FROM, labelsFrom: LABELS_FROM };
+  return { apply, inView, opacity: OPACITY, labelsFrom: LABELS_FROM };
 }
 
 const TRACE_WORDS = { seen: '', approximate: 'place less sure', concealed: 'covered by younger ground' };

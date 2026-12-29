@@ -68,9 +68,10 @@ export function createLands(map) {
   } catch { /* a click still names the area */ }
 
   // `only`: nothing but the ground likely open. `managers` and `areas`: the ticks of Surface manager and Designations.
-  // `striped`: a geophysics picture lies under the open ground. `stripesAlone`: the Geology view, which wants only these stripes
+  // `shares`: another figure per township has the ground zoomed out.
+  // `striped`: something else lies under the open ground. `stripesAlone`: the Geology view, which wants only these stripes
   // and the dotted edge of what is partly claimed. `edges`: of the other views, those with only the edge and name of areas closed or under study.
-  function apply({ on, metal, only, managers, areas, striped, stripesAlone, edges }) {
+  function apply({ on, metal, only, managers, areas, striped, shares, stripesAlone, edges }) {
     const show = (id, yes) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on && yes ? 'visible' : 'none'); };
     const holds = holdsFor(metal);
     if (on || stripesAlone) {
@@ -82,7 +83,7 @@ export function createLands(map) {
       map.setFilter('lands-townships', ['>=', share, 1]);
       map.setPaintProperty('lands-townships', 'fill-opacity', ['step', share, 0.15, 25, 0.35, 50, 0.6, 75, 0.85]);
     }
-    show('lands-townships', true);
+    show('lands-townships', !shares);
     map.setLayoutProperty('lands-partly', 'visibility', on || stripesAlone ? 'visible' : 'none');
     show('lands-open', !striped);
     map.setLayoutProperty('lands-open-stripes', 'visibility', stripesAlone || (on && striped) ? 'visible' : 'none');

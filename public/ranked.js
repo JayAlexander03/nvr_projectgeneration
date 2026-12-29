@@ -41,17 +41,25 @@ function stripesOf(color, { gap = 5, back = false } = {}) {
   return { width: size, height: size, data };
 }
 
-export function createRanked(map) {
+// `asOf`: the day closeness was worked out, from which its periods count back.
+export function createRanked(map, asOf) {
   HUES.forEach((hue, i) => map.addImage('second-' + i, stripesOf(hue[3]), { pixelRatio: 2 }));
   map.addImage('shut', stripesOf('#ffffff', { gap: 6, back: true }), { pixelRatio: 2 });
   const get = (key) => ['coalesce', ['get', key], 0];
   const NONE = 'rgba(0,0,0,0)';
 
-  // The rank of a commodity where the block has room enough, or -1.
-  function rankOf(level, c, { least, carried }) {
+  // The rank of a commodity where the block has room enough, or -1. `near`: only on ground so near claims entered lately, { ring, days,
+  // townships }, where `townships` holds per commodity [plss_id, best rank] of those with such ground, or nothing while it is read.
+  function rankOf(level, c, { least, carried, near }) {
     const lowest = carried ? 0 : 1;
+    if (near && level === 'township') {
+      const ids = (n) => (near.townships[c.code] ?? []).filter(([, rank]) => rank === n).map(([id]) => id);
+      const some = [3, 2, 1, 0].filter((n) => n >= lowest).map((n) => [ids(n), n]).filter(([list]) => list.length > 0);
+      return some.length === 0 ? ['literal', -1] : ['match', ['get', 'plss_id'], ...some.flat(), -1];
+    }
+    const isNear = near ? [['>=', get('d' + near.days), near.ring]] : [];
     if (level === 'township') return ['case', ...[3, 2, 1, 0].filter((n) => n >= lowest).flatMap((n) => [['>=', get('t_' + c.code + '_' + n), least], n]), -1];
-    return ['case', ['all', ['has', 'l_' + c.code], ['>=', get('l_' + c.code), lowest], ['>=', get('r_' + c.code), least], ['in', ['get', 'holds'], ['literal', ['both', c.is_metal ? 'metal' : 'other']]]], ['get', 'l_' + c.code], -1];
+    return ['case', ['all', ['has', 'l_' + c.code], ['>=', get('l_' + c.code), lowest], ['>=', get('r_' + c.code), least], ['in', ['get', 'holds'], ['literal', ['both', c.is_metal ? 'metal' : 'other']]], ...isNear], ['get', 'l_' + c.code], -1];
   }
   const allOf = (c, carried) => ['case', ['all', ['has', 'a_' + c.code], ['>=', get('a_' + c.code), carried ? 0 : 1]], ['get', 'a_' + c.code], -1];
   // The colour of the strongest of several ranks; of two alike, the first commodity.
@@ -64,7 +72,7 @@ export function createRanked(map) {
   }
 
   // `faint`: under the cells of an outline.
-  function apply({ on, commodities, rank, days, least, carried, shut, faint = false }) {
+  function apply({ on, commodities, rank, days, least, carried, shut, near = null, faint = false }) {
     const strength = faint ? 0.6 : 1;
     const close = rank === 'close';
     const show = (id, yes) => map.setLayoutProperty(id, 'visibility', yes ? 'visible' : 'none');
@@ -73,7 +81,7 @@ export function createRanked(map) {
     if (!any) return;
     let drawn;
     for (const [id, level] of FILLS) {
-      const ranks = close ? [closeness(level, commodities[0]?.is_metal ?? true, { days, least })] : commodities.map((c) => rankOf(level, c, { least, carried }));
+      const ranks = close ? [closeness(level, commodities[0]?.is_metal ?? true, { days, least })] : commodities.map((c) => rankOf(level, c, { least, carried, near }));
       const isShown = ['any', ...ranks.map((r) => ['>=', r, 0])];
       map.setFilter(id, isShown);
       map.setPaintProperty(id, 'fill-color', close ? ['match', ranks[0], 4, NEAR[3], 3, NEAR[2], 2, NEAR[1], 1, NEAR[0], NONE] : strongest(ranks));
@@ -105,8 +113,9 @@ export function createRanked(map) {
         map.setPaintProperty(id, 'fill-color', strongest(ranks));
       }
     }
-    if (close) {
-      const since = Math.floor(Date.now() / 86400000) - days;
+    // The claims that make it near are drawn with it.
+    if (close || near) {
+      const since = Math.floor((asOf ? Date.parse(asOf + 'T00:00:00Z') : Date.now()) / 86400000) - days;
       for (const id of ['recent-claims', 'recent-placed-claims']) { map.setFilter(id, ['>=', get('entered'), since]); show(id, true); }
     }
   }

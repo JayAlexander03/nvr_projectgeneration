@@ -9,6 +9,8 @@ import { EDGES, MANAGERS, createLands, landAreas, landGround, landManagers, mana
 import { COLOR, broken, hatched, onPaper, rgbOf } from '/colours.js';
 import { PAST_STRIPES_FROM, createPast, pastBlock, pastFills, pastMarks, pastSources, yearsText } from '/past.js';
 import { FALLING_STRIPES_FROM, FAR, LISTS, WHENS, createFalling, fallingBlock, fallingFills } from '/falling.js';
+import { kindsText, kindsUpTo, openGround } from '/answer.js';
+import { readCoordinates } from '/coordinates.js';
 import { FAULT_GROUPS, createRocks, faultLines, rockBlock, rockFills } from '/rocks.js';
 import { MEDIA, createSamples, drawKey, sampleBlock, sampleLayers } from '/geochem.js';
 import { HUES, KIND_WORDS, NOT_OPEN, createRanked, targetLayers } from '/ranked.js';
@@ -93,11 +95,11 @@ const TIER_COLOR = ['match', ['get', 'tier'], 'large', COLOR.large, 'tracked', C
 const claimColour = () => (state.claimColour === 'tier' ? TIER_COLOR : CLAIM_COLOR);
 const DENSITY = ['step', ['get', 'open_claims'], '#c6dbef', 10, '#6baed6', 50, '#3182bd', 200, '#08519c', 500, '#08306b'];
 
-// Private land over federal minerals, by its share, and the figure of a township from its samples: where each step starts, its colour, and what the key says.
+// Private land over federal minerals (split estate), by its share, and the figure of a township from its samples: where each step starts, its colour, and what the key says.
 const SPLIT = [[1, '#d9eef0', '1% to 24% of the ground'], [25, '#9ad0d6', '25% to 49%'], [50, '#4ba7b3', '50% to 74%'], [75, COLOR.mineral, '75% to 94%'], [95, '#004552', '95% and more']];
 // 40 to 60 is ordinary: often nothing was found there. So it stays pale. Low is blue, to stand apart from no figure.
 const FIGURE = [[0, '#b4c7d1', 'Under 40: lower than usual'], [40, '#e3d8bb', '40 to 59: ordinary'], [60, '#cfa75a', '60 to 69'], [70, '#9c6a1c', '70 to 79'], [80, '#5a3406', '80 to 100: among the highest']];
-const scoredFor = (colour) => (colour === 'ranked' ? setup.ranked.built : colour === 'staking' ? setup.staking.built : colour === 'falling' ? setup.falling.built : colour === 'lands' ? setup.lands.built : colour === 'rocks' ? setup.rocks.units.length > 0 : colour === 'past' ? setup.past.built : colour === 'split' && setup.mineralStates.length > 0);
+const scoredFor = (colour) => (colour === 'ranked' ? setup.ranked.built : colour === 'staking' ? setup.staking.built : colour === 'falling' ? setup.falling.built : colour === 'lands' ? setup.lands.built : colour === 'rocks' ? setup.rocks.units.length > 0 : colour === 'past' ? setup.past.built : false);
 
 // Land to check on the Master Title Plat is drawn from here: further out its stripes pass for strong evidence.
 const CHECK_FROM = 10;
@@ -123,6 +125,7 @@ const GROUPS = {
   districts: ['districts-line'],
   ...FAULT_GROUPS,
   estate: ['estate-fill'],
+  split: ['township-scores-fill', 'section-scores-fill'],
   candidates: ['candidates-casing', 'candidates-line', 'candidates-rejected', 'candidate-labels'],
   grid: ['townships-line', 'sections-line', 'township-labels', 'section-labels'],
   background: ['osm'],
@@ -136,7 +139,7 @@ const saved = (() => {
 // The map opens on ranked ground. Another view is kept only while this browser tab is open.
 const REPORT_ZOOM = 11; // from here a click on recent staking reads the ground too, and any click takes the quarter section
 const tiles = (name) => [location.origin + '/tiles/' + name + '/{z}/{x}/{y}.pbf?v=' + encodeURIComponent(setup.version)];
-const VIEWS = ['ranked', 'staking', 'falling', 'lands', 'rocks', 'past', 'split', ''];
+const VIEWS = ['ranked', 'staking', 'falling', 'lands', 'rocks', 'past', ''];
 const firstColour = (() => {
   try {
     const kept = sessionStorage.getItem('nvr.explorer.colour');
@@ -146,9 +149,9 @@ const firstColour = (() => {
 const state = {
   // The ticks: `layers` of what every view has, `ticks` of each view by itself. Ticks from before that hold for every view.
   layers: { ...saved.layers }, ...ticksOf(saved), panels: { ...saved.panels }, commodity: saved.commodity || null, colour: firstColour, claimColour: saved.claimColour === 'tier' ? 'tier' : 'kind',
-  // Of ranked ground: the ranking, its period, the least room for claims, the other commodities ticked, and two extras.
+  // Of ranked ground: the ranking, its period, the least room for claims, how near to new claims evidence must lie (4 touching to 1 up to 5 km, 0 anywhere), the other commodities ticked, and two extras.
   also: Array.isArray(saved.also) ? saved.also : [], rank: saved.rank === 'close' ? 'close' : 'evidence', days: [30, 90, 180, 365].includes(saved.days) ? saved.days : 90,
-  least: Number.isInteger(saved.least) && saved.least > 0 ? saved.least : null, carried: Boolean(saved.carried), shut: Boolean(saved.shut),
+  least: Number.isInteger(saved.least) && saved.least > 0 ? saved.least : null, near: [1, 2, 3, 4].includes(saved.near) ? saved.near : 0, carried: Boolean(saved.carried), shut: Boolean(saved.shut),
   // Of recent staking, where the period is the length of a step: Notices and Plans of Operations, and those entered before it.
   operations: saved.operations !== false, earlier: Boolean(saved.earlier),
   older: saved.older !== false, span: [1, 3, 5, 10].includes(saved.span) ? saved.span : 1, // the claims beyond the last step, and how many years of located ones
@@ -159,9 +162,20 @@ const state = {
   media: Array.isArray(saved.media) ? MEDIA.map(([m]) => m).filter((m) => saved.media.includes(m)) : MEDIA.map(([m]) => m), // the kinds of sample drawn
   strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : 60, // how strong the geophysics picture is, in percent
 };
+// What a link from another page set holds for this visit only: the owner's own setting is kept, until it is changed here.
+const LINKED = ['rank', 'days', 'least', 'near', 'operations', 'span', 'fallingList', 'fallingWhen', 'fallingFree'];
+let linked = {}; // setting -> { was, now }
+const underLink = (set) => {
+  const before = LINKED.map((key) => [key, state[key]]);
+  set();
+  linked = Object.fromEntries(before.filter(([key, was]) => state[key] !== was).map(([key, was]) => [key, { was, now: state[key] }]));
+};
+// Once changed here, a setting is the owner's again, also when it is set back to what the link said.
+const own = () => Object.fromEntries(Object.entries(linked).map(([key, { was }]) => [key, was]));
 const remember = () => {
+  for (const key of Object.keys(linked)) if (state[key] !== linked[key].now) delete linked[key];
   try {
-    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, ticks: state.ticks, overlays: state.overlays, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, carried: state.carried, shut: state.shut, operations: state.operations, earlier: state.earlier, older: state.older, span: state.span, fallingList: state.fallingList, fallingWhen: state.fallingWhen, fallingFree: state.fallingFree, onlyOpen: state.onlyOpen, years: state.years, pastHidden: state.pastHidden, media: state.media, strength: state.strength }));
+    localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, ticks: state.ticks, overlays: state.overlays, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, near: state.near, carried: state.carried, shut: state.shut, operations: state.operations, earlier: state.earlier, older: state.older, span: state.span, fallingList: state.fallingList, fallingWhen: state.fallingWhen, fallingFree: state.fallingFree, onlyOpen: state.onlyOpen, years: state.years, pastHidden: state.pastHidden, media: state.media, strength: state.strength, ...own() }));
     sessionStorage.setItem('nvr.explorer.colour', state.colour);
   } catch { /* private window */ }
 };
@@ -236,6 +250,9 @@ function buildStyle() {
     { id: 'estate-fill', type: 'fill', ...from('mineral-estate'), paint: {
       'fill-color': ['match', ['get', 'class'], 'hardrock', COLOR.mineral, ['not_hardrock', 'acquired'], COLOR.leased, COLOR.undecided], 'fill-opacity': 0.35, 'fill-antialias': false } },
 
+    // Private land over federal minerals: under closures and the stripes over open ground.
+    { id: 'township-scores-fill', type: 'fill', ...from('township-scores'), maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
+    { id: 'section-scores-fill', type: 'fill', ...from('section-scores'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
     { id: 'potential-fill', type: 'fill', ...from('potential'), paint: { 'fill-color': COLOR.potential, 'fill-opacity': ['match', ['get', 'rank'], 'high', 0.45, 0.18], 'fill-antialias': false } },
     { id: 'potential-line', type: 'line', ...from('potential'), paint: { 'line-color': COLOR.potential, 'line-width': ['match', ['get', 'rank'], 'high', 1.6, 0.7], 'line-opacity': 0.9 } },
 
@@ -259,8 +276,6 @@ function buildStyle() {
     { id: 'withdrawals-part-line', type: 'line', ...from('withdrawals'), filter: ['!=', ['get', 'effect'], 'closes'],
       paint: { 'line-color': COLOR.withdrawn, 'line-width': 1.2, 'line-dasharray': [3, 2] } },
 
-    { id: 'township-scores-fill', type: 'fill', ...from('township-scores'), maxzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
-    { id: 'section-scores-fill', type: 'fill', ...from('section-scores'), minzoom: 11, layout: { visibility: 'none' }, paint: { 'fill-antialias': false } },
     ...targetLayers,
     ...stakingFills,
     ...landAreas,
@@ -338,7 +353,7 @@ function addLabels() {
     paint: { 'text-color': COLOR.grid, 'text-halo-color': 'rgba(255,255,255,0.9)', 'text-halo-width': 1.5 },
   });
   try {
-    map.addLayer(label('township-labels', 'townships', 10, ['get', 'label'], 13), 'selected-casing');
+    map.addLayer(label('township-labels', 'township-names', 10, ['get', 'label'], 13), 'selected-casing');
     map.addLayer(label('section-labels', 'sections', 12.5, ['get', 'label'], 11), 'selected-casing');
     for (const id of ['township-labels', 'section-labels']) applyVisibility('grid', id);
     map.addLayer({
@@ -368,20 +383,24 @@ const inLands = () => state.colour === 'lands' && scoredFor('lands') && !outlini
 const inRocks = () => state.colour === 'rocks' && scoredFor('rocks') && !outlining();
 const inPast = () => state.colour === 'past' && scoredFor('past') && !outlining();
 // That view draws the managers and the areas set apart itself, and can leave out all that is closed.
-// Mineral ownership takes the ground from the solid colours, which turn to stripes; of split, it takes the place of the shares.
-const UNDER_SPLIT = ['density-fill', 'claims-fill', 'placed-fill'];
-const UNDER_LANDS = [...UNDER_SPLIT, 'surface-fill', 'designations-fill', 'wsa-fill'];
+// Mineral ownership and private land over federal minerals take the ground from the solid colours, which turn to stripes; ownership takes it from those shares too.
+const UNDER_FILLS = ['density-fill', 'claims-fill', 'placed-fill'];
+const UNDER_LANDS = [...UNDER_FILLS, 'surface-fill', 'designations-fill', 'wsa-fill'];
 const drawsLands = (group) => inLands() && ['surface', 'designations'].includes(group);
 // Their colours would be mistaken for closed ground or cover it: there the areas set apart have an edge and a name only.
 const edgesAreas = () => inRanked() || inFalling();
 // What the view never draws, whatever else is ticked: such a layer is not listed.
-const isLeftOut = (id) => (!isOffered(GROUP_OF[id]) ? true : id === 'township-figure' ? outlining() || !(inRocks() || state.colour === '') : outlining() || inRanked() || inStaking() || inRocks() || inPast() || inFalling() ? UNDER_CELLS.includes(id)
-  : inLands() ? UNDER_LANDS.includes(id) : Boolean(state.colour && scoredFor(state.colour)) && UNDER_SPLIT.includes(id));
+const isLeftOut = (id) => (!isOffered(GROUP_OF[id]) ? true : GROUP_OF[id] === 'split' ? outlining() || !(inLands() || state.colour === '') : id === 'township-figure' ? outlining() || !(inRocks() || state.colour === '') : outlining() || inRanked() || inStaking() || inRocks() || inPast() || inFalling() ? UNDER_CELLS.includes(id)
+  : inLands() ? UNDER_LANDS.includes(id) : Boolean(state.colour && scoredFor(state.colour)) && UNDER_FILLS.includes(id));
 const isListed = (group) => drawsLands(group) || (group === 'designations' && edgesAreas()) || GROUPS[group].some((id) => !isLeftOut(id));
 // The figures of the townships take the ground for themselves, and give way to a geophysics picture.
 const inFigure = () => isOn('township-figure') && isListed('township-figure') && setup.sampled && hasFigure(commodity()) && !overlay();
+// Private land over federal minerals: in Open ground and lands below the stripes of the open ground, in the view of every layer instead of the claims and managers.
+const inSplit = () => isOn('split') && isListed('split') && setup.mineralStates.length > 0 && !(inLands() && state.onlyOpen) && !inFigure() && !overlay();
+const takesGround = () => isOn('estate') || isOn('split'); // of Open ground and lands
 // Also what gives way for now. A picture of one state hides the claims per township of that state only (applyOverlay).
 const isUnder = (id) => isLeftOut(id) || (id === 'density-fill' && Boolean(overlay()) && !overlay().state) || (inLands() && state.onlyOpen && ['withdrawals', 'estate'].includes(GROUP_OF[id]))
+  || (GROUP_OF[id] === 'split' ? !inSplit() : state.colour === '' && [...UNDER_FILLS, 'surface-fill'].includes(id) && inSplit())
   || (id === 'township-figure' ? !inFigure() : inFigure() && UNDER_CELLS.includes(id)); // a closure tinting a figure would make it look like the next one up
 function applyVisibility(group, only) {
   for (const id of only ? [only] : GROUPS[group]) {
@@ -422,6 +441,13 @@ function applyOverlay() {
   drawZoomNote();
 }
 
+// What a layer that starts closer in says until then: drawZoomNote takes it away.
+function closer(from) {
+  const x = el('span', { hidden: Boolean(map) && map.getZoom() >= from }, ' Zoom in to see them.');
+  x.dataset.from = from;
+  return x;
+}
+
 const stepRows = (steps) => steps.map(([, color, text]) => {
   const swatch = el('span', { className: 'swatch' });
   swatch.style.background = onPaper(color, 0.8);
@@ -434,6 +460,10 @@ function drawPanel() {
   const c = commodity();
   $('about-figure').textContent = !inFigure() ? '' : 'The township figure: how high the ' + measured(c) + ' of sediment and soil samples stands among all samples in the eleven states. Ordinary rock such as ' + (['cr', 'ni', 'co', 'fe', 'cu', 'magnesite'].includes(c.code) ? 'basalt' : 'granite') + ' can give a high figure. ' + figureTest(c);
   document.querySelector('#panel ul[data-for="township-figure"]').replaceChildren(...stepRows(FIGURE), el('li', {}, 'No colour means not enough samples, not a low figure.'));
+  document.querySelector('#panel ul[data-for="split"]').replaceChildren(...(setup.mineralStates.length === 0 ? [el('li', {}, 'Not loaded yet: run a sync from Data health.')] : [
+    ...(inLands() ? [] : stepRows(SPLIT)), el('li', {}, 'The share of the ground, less what is closed or claimed. Never counted as likely open: special rules apply.'),
+    el('li', {}, 'Mapped for ' + setup.mineralStates.join(', ') + '. No colour elsewhere means not mapped.'), c.metals_doubt ? el('li', {}, 'Ground closed except to metals is counted in. ' + c.metals_doubt) : null, c.holding_note && !inLands() ? el('li', {}, c.holding_note) : null,
+    isOn('estate') ? el('li', {}, 'Zoomed in, mineral ownership takes the place of these shares.') : null].filter(Boolean)));
   const manager = ([name, hex, codes]) => { const x = el('span', { className: 'swatch' }); x.style.background = onPaper(hex, paleOf(codes)); return el('span', {}, x, ' ' + name); };
   document.querySelector('#panel ul[data-for="surface"]').replaceChildren(el('li', {}, 'Who manages the land, not whether it is open.'), el('li', { className: 'managers' }, ...MANAGERS.map(manager)),
     el('li', {}, 'Claims can be made on BLM and Forest Service land' + (setup.lands.opened.length > 0 ? ', and on what you opened on the Rules page: ' + setup.lands.opened.map((code) => AGENCIES[code] ?? code).join(', ') : '') + '. Private: possible, not recommended.'));
@@ -448,21 +478,21 @@ function drawPanel() {
     key.hidden = !isOn(group) || !isListed(group);
     key.classList.toggle('undrawn', !isDrawn);
     key.querySelector('.drawn')?.remove();
-    const why = outlining() ? 'while a candidate is outlined' : state.colour === '' && inFigure() ? 'under the township figures' : 'in this view';
+    const why = outlining() ? 'while a candidate is outlined' : state.colour === '' && inFigure() ? 'under the township figures' : state.colour === '' && inSplit() ? 'while private land over federal minerals is ticked' : group === 'split' && overlay() ? 'over the geophysics picture' : 'in this view';
     const own = drawsLands(group);
     if (isEdged) key.append(el('li', { className: 'drawn' }, 'Edges and names only in this view'));
     else if (inLands() && state.onlyOpen && (own || !isDrawn)) key.append(el('li', { className: 'drawn' }, 'Left out: only open ground is shown'));
-    else if (own && group === 'surface' && isOn('estate')) key.append(el('li', { className: 'drawn' }, 'Left out while mineral ownership is ticked, also where that is not mapped'));
+    else if (own && group === 'surface' && takesGround()) key.append(el('li', { className: 'drawn' }, 'Left out while ' + [isOn('estate') ? 'mineral ownership' : null, isOn('split') ? 'private land over federal minerals' : null].filter(Boolean).join(' or ') + ' is ticked, also where that is not mapped'));
     else if (own) key.append(el('li', { className: 'drawn' }, 'In this view: see the colours above'));
     else if (group === 'township-figure' && !isDrawn) key.append(el('li', { className: 'drawn' }, !setup.sampled ? 'Not worked out yet: run a sync from Data health.' : hasFigure(commodity()) ? 'Not drawn over the geophysics picture' : noFigure(commodity())));
     else if (!isDrawn) key.append(el('li', { className: 'drawn' }, 'Not drawn ' + why));
     else if (group === 'claims' && !isUnder('claims-fill')) { if (overlay()) key.append(el('li', { className: 'drawn' }, 'Claims per township are left out where the geophysics picture lies')); }
-    else if (lines.length < GROUPS[group].length) key.append(el('li', { className: 'drawn' }, 'Outlines only ' + why + (group === 'claims' ? ', from zoom 10' : '')));
+    else if (lines.length < GROUPS[group].length) key.append(el('li', { className: 'drawn' }, el('span', {}, 'Outlines only ' + why + '.', group === 'claims' ? closer(10) : null)));
   }
   for (const panel of document.querySelectorAll('#layers .group, #panel [data-panel="geochemistry"]')) {
     if (panel.dataset.panel === 'geophysics') { panel.hidden = !isOffered('geophysics'); panel.querySelector('.on-count').textContent = overlay() ? 'on' : ''; continue; }
     const listed = boxes.filter((box) => panel.contains(box) && isListed(box.dataset.group));
-    const drawn = listed.filter(({ dataset: { group } }) => isOn(group) && (drawsLands(group) ? !state.onlyOpen && !(group === 'surface' && isOn('estate')) : (group === 'designations' && edgesAreas()) || GROUPS[group].some((id) => !isUnder(id))));
+    const drawn = listed.filter(({ dataset: { group } }) => isOn(group) && (drawsLands(group) ? !state.onlyOpen && !(group === 'surface' && takesGround()) : (group === 'designations' && edgesAreas()) || GROUPS[group].some((id) => !isUnder(id))));
     panel.hidden = listed.length === 0;
     panel.querySelector('.on-count').textContent = drawn.length + ' of ' + listed.length + ' on';
   }
@@ -488,12 +518,11 @@ const refusal = (c = commodity()) => (!isStaked(c) ? c.holding_note : c.followed
 // The commodities on show, the first one first.
 const chosen = () => [commodity(), ...state.also.map((code) => setup.commodities.find((c) => c.code === code)).filter((c) => c && isStaked(c) && c.code !== commodity().code)].slice(0, HUES.length);
 
-// The view picked: ranked ground, or the grid coloured for the commodity picked, by township and from zoom 11 by section.
+// The view picked: ranked ground, or the grid coloured for the commodity picked, by township and closer in by section.
 function applyScores() {
   if (!falling) return; // before the map is up: what is chosen by then is drawn when it is
   drawOverlay();
   const c = commodity();
-  const isSplit = state.colour === 'split';
   const isScored = scoredFor(state.colour);
   const isRanked = state.colour === 'ranked';
   const paint = (id, field, steps) => {
@@ -504,25 +533,15 @@ function applyScores() {
   paint('township-figure', 'g_' + c.code, FIGURE);
   // Of claims the mineral is not known: said beside the commodity where the view is about claims.
   $('any-mineral').hidden = outlining() || !(['staking', 'falling', 'past'].includes(state.colour) || (isRanked && state.rank === 'close'));
-  if (isSplit) {
-    for (const id of ['township-scores-fill', 'section-scores-fill']) paint(id, 's_' + (c.is_metal ? 'metal' : 'nonmetal'), SPLIT);
-    $('score-key').replaceChildren(...stepRows(SPLIT));
-    // Who manages the land or owns the minerals, where ticked, takes the place of the shares from the zoom it is drawn at.
-    const covered = isOn('surface') ? 7 : isOn('estate') ? 8 : null;
-    map.setLayerZoomRange('township-scores-fill', 0, covered ?? 11);
-    map.setLayerZoomRange('section-scores-fill', covered === null ? 11 : 24, 24);
-    const beware = [covered === null ? null : 'From zoom ' + covered + ' the ' + (covered === 7 ? 'surface managers' : 'mineral owners') + ' take the place of these shares.', c.metals_doubt ? 'Ground closed except to metals is counted in. ' + c.metals_doubt : null, c.holding_note].filter(Boolean);
-    $('score-note').textContent = !isScored ? 'Not scored yet: run a sync from Data health.' : ['Special rules apply; never counted as likely open. No colour outside ' + setup.mineralStates.join(', ') + ' means not mapped.', ...beware].join(' ');
-    $('about-colour').textContent = !isScored ? '' : 'Private land over federal minerals, under no closure or active claim for ' + c.name.toLowerCase() + '.';
-  }
+  for (const id of GROUPS.split) paint(id, 's_' + (c.is_metal ? 'metal' : 'nonmetal'), SPLIT);
+  map.setLayerZoomRange('township-scores-fill', 0, isOn('estate') ? 8 : 11);
+  map.setLayerZoomRange('section-scores-fill', isOn('estate') ? 24 : 11, 24);
   const isStaking = state.colour === 'staking';
-  if (!isSplit) $('about-colour').textContent = isRanked ? rankedAbout() : isStaking && state.year ? 'Claims are dated by the day they were located, as the state listings give it. Only claims still active are counted. Zoomed out, a dot stands for the claims of one colour in one township. BLM draws most claims as whole quarter sections.'
+  $('about-colour').textContent = isRanked ? rankedAbout() : isStaking && state.year ? 'Claims are dated by the day they were located, as the state listings give it. Only claims still active are counted. Zoomed out, a dot stands for the claims of one colour in one township. BLM draws most claims as whole quarter sections.'
     : isStaking ? 'Claims are dated by the day BLM entered them, typically two to three months after they were located; a month counts as 30 days. BLM loaded its older records in January 2021, so those can only be called older. Claims of one holder that touch are one group, worked out for the newest colour; the other dots are the claims of one colour in one township. BLM draws most claims as whole quarter sections, so a group can look larger than it is.'
     : state.colour === 'falling' && isScored ? 'BLM gives no closing day and no reason. The day used is that of its last change to the record, which arrives in large batches, so it is approximate. The ground compared is the quarter sections BLM maps a claim on, not its own outline. An overdue payment is by the state listings' + (setup.falling.listedOn ? ', copied ' + date(setup.falling.listedOn) : '') + '; they can be weeks behind a payment, so such a claim may lapse, not will.'
     : state.colour === 'past' && isScored ? 'Ground of claims that have closed since 1976, by the day the last of them did' + (state.pastHidden ? '' : ' among those whose holder BLM names') + '. Holders are as BLM had them in March 2025, or as a later listing names them. Claims are placed by quarter section, so a holding can look larger than it was.'
     : state.colour === 'lands' && isScored ? 'Likely open: BLM or Forest Service land, and what you opened on the Rules page, under no closure, less the ground its active claims use. The Forest Service publishes few of its withdrawals in California, so its land there can look more open than it is. BLM names no parks, refuges or forests on its land map, only its manager.' : '';
-  for (const id of ['township-scores-fill', 'section-scores-fill']) map.setLayoutProperty(id, 'visibility', isSplit && !outlining() ? 'visible' : 'none');
-  $('score-key').hidden = !isSplit || !isScored || outlining();
   const isLands = state.colour === 'lands';
   const isRocks = state.colour === 'rocks';
   const isPast = state.colour === 'past';
@@ -532,7 +551,7 @@ function applyScores() {
   // Moved only when it has to be: moving it takes the keyboard off its tick boxes.
   const physics = document.querySelector('#layers [data-panel="geophysics"]');
   if (inRocks()) { if ($('rocks-box').nextElementSibling !== chemistry) $('rocks-box').after(chemistry); } else if (physics.previousElementSibling !== chemistry) physics.before(chemistry);
-  $('score-note').hidden = !isSplit && !((isRanked || isStaking || isLands || isRocks || isPast || isFalling) && (!isScored || outlining()));
+  $('score-note').hidden = !((isRanked || isStaking || isLands || isRocks || isPast || isFalling) && (!isScored || outlining()));
   if (outlining()) $('score-note').textContent = scoredFor('ranked') && isStaked(c) ? 'While a candidate is outlined, the map shows only the evidence of ' + c.name.toLowerCase() + ', faintly, below the cells.' : 'The view is not coloured while a candidate is outlined.';
   else if (isRanked && !isScored) $('score-note').textContent = 'Not ranked yet: run a sync from Data health.';
   else if ((isStaking || isLands) && !isScored) $('score-note').textContent = 'Not worked out yet: run a sync from Data health.';
@@ -540,10 +559,7 @@ function applyScores() {
   else if (isFalling && !isScored) $('score-note').textContent = 'No closed claims are copied yet: run a sync from Data health.';
   else if (isPast && !isScored) $('score-note').textContent = 'Not copied yet. Run: npm run sync -- past-claims past-ground';
   $('ranked-box').hidden = !inRanked();
-  ranked.apply(outlining()
-    // The evidence stays in sight below the cells, whatever the view was, and also where there is little room.
-    ? { on: scoredFor('ranked'), commodities: [commodity()].filter(isStaked), rank: 'evidence', days: state.days, least: 1, carried: false, shut: false, faint: true }
-    : { on: inRanked(), commodities: chosen().filter(isStaked), ...state, least: state.least ?? setup.ranked.least });
+  applyRanked();
   drawRankedPanel();
   $('staking-box').hidden = !inStaking();
   placeShared();
@@ -578,7 +594,7 @@ function drawMore() {
   const holders = !$('some-tier-box').hidden && state.tier;
   const chosenOf = (id) => $(id).selectedOptions[0].textContent.toLowerCase();
   const now = {
-    ranked: [state.least !== null && state.least !== setup.ranked.least ? 'room for ' + count(state.least) + ' or more' : null, evidence && state.carried ? 'carried samples alone too' : null, evidence && state.shut ? 'ground that is not open too' : null, others.length > 0 ? 'also ' + others.map((c) => c.name.toLowerCase()).join(', ') : null],
+    ranked: [state.least !== null && state.least !== setup.ranked.least ? 'room for ' + count(state.least) + ' or more' : null, evidence && state.carried ? 'carried samples alone too' : null, evidence && showsShut() ? 'ground that is not open too' : null, others.length > 0 ? 'also ' + others.map((c) => c.name.toLowerCase()).join(', ') : null],
     staking: [state.who?.name, state.type ? 'only ' + chosenOf('some-type') : null, holders ? 'only ' + chosenOf('some-tier') : null, !state.older && !state.year ? 'no older claims' : null, !state.operations ? 'no Notices or Plans' : state.earlier ? 'older Notices and Plans too' : null],
     falling: [state.fallingFree && state.fallingList === 'closed' ? 'only with no active claim now' : null, state.type ? 'only ' + chosenOf('some-type') : null, holders ? 'only ' + chosenOf('some-tier') : null],
     past: [state.pastHidden ? 'holders BLM hides too' : null],
@@ -589,15 +605,15 @@ function drawMore() {
 // Dark stripes over the ground likely open: all of it in Geology and Recent staking, and of closed claims only the ground they lay on.
 const stripesOn = () => ticks('stripes').stripes ?? state.colour !== 'staking';
 const showsStripes = () => stripesOn() && isStaked(commodity());
-// In Open ground and lands: mineral ownership has the ground, so what is open is striped instead of filled.
-const isOverGround = () => isOn('estate') && !state.onlyOpen;
+// In Open ground and lands: mineral ownership or private land over federal minerals has the ground, so what is open is striped instead of filled.
+const isOverGround = () => takesGround() && !state.onlyOpen;
 function applyLands() {
   const c = commodity();
   applyRocks();
   $('lands-box').hidden = !inLands();
   $('only-open').checked = state.onlyOpen;
   if (!lands) return;
-  lands.apply({ on: inLands(), metal: c.is_metal, only: state.onlyOpen, managers: isOn('surface') && !isOn('estate'), areas: isOn('designations'), striped: isOverGround(), edges: edgesAreas() && isOn('designations'), stripesAlone: (inRocks() || inStaking()) && showsStripes() });
+  lands.apply({ on: inLands(), metal: c.is_metal, only: state.onlyOpen, managers: isOn('surface') && !takesGround(), shares: inSplit(), areas: isOn('designations'), striped: isOverGround(), edges: edgesAreas() && isOn('designations'), stripesAlone: (inRocks() || inStaking()) && showsStripes() });
   drawStripesKey();
   if (!inLands()) return;
   const isFar = map.getZoom() < lands.nearFrom;
@@ -610,22 +626,24 @@ function applyLands() {
   const [blm, usfs, ...others] = MANAGERS;
   const isStriped = isOverGround() && !isFar;
   const solid = isStriped ? [el('li', {}, swatch(hatched(COLOR.ink)), 'Dark stripes: likely open')] : [blm, usfs].map(([name, hex]) => el('li', {}, swatch(hex, { opacity: 0.85 }), name + ', likely open'));
-  const rows = isFar ? [...solid, el('li', {}, ...[0.15, 0.35, 0.6, 0.85].map((opacity) => swatch(blm[1], { opacity })), 'Share of the township: up to 25%, 50%, 75%, and more')]
-    : [...solid, el('li', {}, isStriped ? swatch(broken(COLOR.ink), { className: 'partly' }) : swatch(blm[1], { opacity: 0.5, className: 'partly' }), (isStriped ? 'Broken, with' : 'Lighter, with') + ' a dotted edge from zoom 10: partly claimed, check county records')];
-  if (!isStriped) for (const code of setup.lands.opened) {
+  const shares = [el('li', {}, (isFar ? 'Private' : 'Under the stripes: private') + ' land over federal minerals, as a share of the township or, closer in, the section'), ...stepRows(SPLIT)];
+  const rows = isFar && inSplit() ? shares : isFar ? [...solid, el('li', {}, ...[0.15, 0.35, 0.6, 0.85].map((opacity) => swatch(blm[1], { opacity })), 'Share of the township: up to 25%, 50%, 75%, and more')]
+    : [...solid, el('li', {}, isStriped ? swatch(broken(COLOR.ink), { className: 'partly' }) : swatch(blm[1], { opacity: 0.5, className: 'partly' }), (isStriped ? 'Broken, with' : 'Lighter, with') + ' a dotted edge close in: partly claimed, check county records')];
+  if (!isStriped && !(isFar && inSplit())) for (const code of setup.lands.opened) {
     const [name, hex] = MANAGERS.find(([, , codes]) => codes?.includes(code)) ?? MANAGERS.at(-1);
     rows.splice(2, 0, el('li', {}, swatch(hex, { opacity: 0.85 }), (AGENCIES[code] ?? name) + ', opened on the Rules page'));
   }
   if (!state.onlyOpen) {
-    if (!isFar && isOn('surface') && !isOn('estate')) rows.push(el('li', {}, swatch(blm[1], { opacity: paleOf(blm[2]) }), swatch(usfs[1], { opacity: paleOf(usfs[2]) }), 'Pale: the same two, closed, claimed or outside the section grid'),
+    if (!isFar && isOn('surface') && !takesGround()) rows.push(el('li', {}, swatch(blm[1], { opacity: paleOf(blm[2]) }), swatch(usfs[1], { opacity: paleOf(usfs[2]) }), 'Pale: the same two, closed, claimed or outside the section grid'),
       el('li', { className: 'managers' }, ...others.map(([name, hex, codes]) => el('span', {}, swatch(hex, { opacity: paleOf(codes) }), ' ' + name))));
     if (!isFar && isOn('estate')) rows.push(el('li', {}, 'Between the stripes: who owns the minerals. No colour outside ' + setup.mineralStates.join(', ') + ' means not mapped.'));
+    else if (!isFar && inSplit()) rows.push(...shares);
     if (isOn('designations')) for (const [status, text] of [['closed', 'Closed area, with its name'], ['study', 'Wilderness Study Area: open, stricter rules'], ['check', 'May be closed: check before staking'], ['open', 'Opened on the Rules page']]) {
       if (setup.lands.statuses.includes(status)) rows.push(el('li', {}, swatch(status === 'closed' ? hatched(EDGES.closed, -45) : '#ffffff', { border: EDGES[status] }), text));
     }
   }
   $('lands-key').replaceChildren(...rows);
-  $('lands-note').textContent = [isFar ? 'Zoom in for the ground itself' + (state.onlyOpen ? '.' : isOn('estate') ? ' and who owns the minerals.' : isOn('surface') ? ' and who manages the rest.' : '.') : 'Click the ground for its report.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
+  $('lands-note').textContent = [isFar ? 'Zoom in for the ' + (inSplit() ? 'open ' : '') + 'ground itself' + (state.onlyOpen || (inSplit() && !isOn('estate')) ? '.' : isOn('estate') ? ' and who owns the minerals.' : isOn('surface') ? ' and who manages the rest.' : '.') : 'Click the ground for its report.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
 }
 
 function applyRocks() {
@@ -640,7 +658,7 @@ function drawRockKey() {
   if (!rocks || !inRocks()) return;
   const zoom = map.getZoom();
   const isCovered = Boolean(overlay()) || inFigure();
-  $('rocks-note').textContent = [isCovered ? 'Over the ' + (overlay() ? 'geophysics' : 'township figures') + ' only contacts (from zoom ' + rocks.linesFrom + ') and symbols (from zoom ' + rocks.labelsFrom + ') are drawn.' : null, zoom < 9 ? 'Zoom in for the smaller bodies.' : null, 'From state maps: a line can be off by 500 m and more. Click for the rock and its formations.'].filter(Boolean).join(' ');
+  $('rocks-note').textContent = [isCovered ? 'Over the ' + (overlay() ? 'geophysics' : 'township figures') + ' only contacts and symbols are drawn' + (zoom < rocks.labelsFrom ? '; zoom in to see them.' : '.') : null, zoom < 9 ? 'Zoom in for the smaller bodies.' : null, 'From state maps: a line can be off by 500 m and more. Click for the rock and its formations.'].filter(Boolean).join(' ');
   $('rocks-key').replaceChildren(...rocks.inView().map((u) => {
     const swatch = isCovered ? null : el('span', { className: 'swatch' });
     if (swatch) swatch.style.background = onPaper(u.colour, rocks.opacity);
@@ -802,7 +820,7 @@ function drawStripesKey() {
   const from = inFalling() ? FALLING_STRIPES_FROM : inPast() ? PAST_STRIPES_FROM : lands.nearFrom;
   $('stripes-name').textContent = inRocks() || inStaking() ? 'Stripes over ground likely open' : 'Stripes where this ground is likely open';
   $('stripes-key').textContent = !isStaked(c) ? c.holding_note
-    : [map.getZoom() < from ? 'From zoom ' + from + '.' : 'Dark stripes: likely open to ' + c.name.toLowerCase() + '. Broken, with a dotted edge from zoom 10: partly claimed, check county records.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
+    : [map.getZoom() < from ? 'Zoom in to see the stripes.' : 'Dark stripes: likely open to ' + c.name.toLowerCase() + '. Broken, with a dotted edge close in: partly claimed, check county records.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
 }
 
 // The largest holders in view: the key to the names, and a way to them without a mouse.
@@ -869,6 +887,16 @@ const frame = ({ box, at }, near) => {
   if (near && map.getZoom() < REPORT_ZOOM) map.jumpTo({ center: at, zoom: REPORT_ZOOM });
 };
 
+// How many kinds of evidence there can be for a commodity: not every one is on every list.
+const mostKinds = (c) => setup.ranked.possible[c.code]?.rank || 3;
+// Why there are fewer than three, or ''.
+function fewerText(c) {
+  const most = setup.ranked.possible[c.code];
+  if (!most || most.rank === 0 || most.rank === 3) return '';
+  const lacking = [most.record ? null : 'mineral record', most.geochem ? null : 'geochemistry', most.deposit ? null : 'known deposit'].filter(Boolean).join(' or ');
+  return ' No ' + lacking + ' of ' + c.name.toLowerCase() + ' counts anywhere here, so ' + most.rank + (most.rank === 1 ? ' kind is' : ' kinds are') + ' the most it can have.';
+}
+
 // What counts as evidence now, in words, from the Rules page.
 function countedText() {
   const { samples, records, kinds, km } = setup.ranked.rules;
@@ -882,9 +910,63 @@ function rankedAbout() {
   if (!scoredFor('ranked')) return '';
   const c = commodity();
   const found = setup.ranked.found.find((g) => g.code === c.code);
-  return (state.rank === 'evidence' ? (found ? plural(found.sections, 'section has', 'sections have') + ' open ground with evidence of ' + c.name.toLowerCase() + '. ' : '') + countedText()
+  return (state.rank === 'evidence' ? (found ? plural(found.sections, 'section has', 'sections have') + ' open ground with evidence of ' + c.name.toLowerCase() + ', in a block with room for ' + count(setup.ranked.least) + ' claims or more. ' : '') + countedText() + fewerText(c)
     : 'Ranked by how near the ground is to claims BLM entered lately, whatever they are for: touching, then up to 1, 2.5 and 5 km. Many claims, new ones and larger companies make it darker. Evidence plays no part.') +
+    (isNearOnly() ? ' How near new claims lie is measured from the open ground of each section to the shapes BLM draws, mostly whole quarter sections. It hides ground and changes no rank; the room is still that of the whole block.' : '') +
     ' A block is open ground of one rank side by side in one township; the room counts full lode claims of 20.66 acres. A claim whose true outline is known closes exactly that. Elsewhere BLM only names the quarter section, so the acres of its claims are taken off.';
+}
+
+// Evidence only near claims entered lately: a choice that hides ground, and leaves rank and room as they are.
+const NEAR_WORDS = { 4: 'touching', 3: 'within 1 km of', 2: 'within 2.5 km of', 1: 'within 5 km of' };
+const leastRoom = () => state.least ?? setup.ranked.least;
+const isNearOnly = () => state.rank !== 'close' && state.near > 0;
+// How near closed ground lies is not worked out, so the two choices do not go together.
+const showsShut = () => state.shut && !isNearOnly();
+const nearRead = new Map(); // question -> what the app answered and when: { sections, carried, townships, at } or { error, at }; null while first read
+const nearAsked = new Set(); // the questions under way
+const KEPT = 120000; // ms, as long as a browser keeps a tile
+const nearQuestion = (c) => new URLSearchParams({ commodity: c.code, days: state.days, ring: state.near, least: leastRoom() }).toString();
+// The answer for each commodity on the map, asked for where it is not there yet. Null: the choice is off.
+function nearNow() {
+  if (!inRanked() || !isNearOnly()) return null;
+  const wanted = chosen().filter(isStaked);
+  for (const c of wanted) {
+    const question = nearQuestion(c);
+    const had = nearRead.get(question);
+    // One that failed is asked again with a later change, and an old one too: it stays on the map meanwhile.
+    if (nearAsked.has(question) || (had && Date.now() - had.at < (had.error ? 5000 : KEPT))) continue;
+    nearAsked.add(question);
+    if (!had || had.error) nearRead.set(question, null);
+    ask('/api/explorer/near?' + question).then((found) => nearRead.set(question, { ...found, at: Date.now() }), (err) => nearRead.set(question, { error: err.message, at: Date.now() })).then(() => {
+      nearAsked.delete(question);
+      // Only the map and its note: a number may just be typed in the panel.
+      if (inRanked() && isNearOnly() && chosen().filter(isStaked).some((x) => nearQuestion(x) === question)) { applyRanked(); drawRankedNote(); }
+    });
+  }
+  return { ring: state.near, days: state.days, townships: Object.fromEntries(wanted.map((c) => [c.code, nearRead.get(nearQuestion(c))?.townships])) };
+}
+function nearText() {
+  if (!isNearOnly()) return null;
+  const wanted = chosen().filter(isStaked);
+  if (wanted.length === 0) return null;
+  const answers = wanted.map((c) => nearRead.get(nearQuestion(c)));
+  const failed = answers.find((a) => a?.error);
+  if (failed) return 'The townships near new claims could not be read: ' + failed.error;
+  if (answers.some((a) => !a)) return 'Looking for the ground near new claims.';
+  return 'Only ground ' + NEAR_WORDS[state.near] + ' claims entered in the ' + (state.days === 365 ? '12 months' : state.days + ' days') + (setup.ranked.asOf ? ' to ' + date(setup.ranked.asOf) : '') + ': ' + wanted.map((c, i) => plural(answers[i].sections, 'section') + ' of ' + c.name.toLowerCase() + (state.carried && answers[i].carried > 0 ? ' and ' + count(answers[i].carried) + ' with carried samples alone' : '')).join(', ') + '. Evidence further away is hidden, not poor.';
+}
+
+function applyRanked() {
+  ranked.apply(outlining()
+    // The evidence stays in sight below the cells, whatever the view was, and also where there is little room.
+    ? { on: scoredFor('ranked'), commodities: [commodity()].filter(isStaked), rank: 'evidence', days: state.days, least: 1, carried: false, shut: false, faint: true }
+    : { on: inRanked(), commodities: chosen().filter(isStaked), ...state, least: leastRoom(), shut: showsShut(), near: nearNow() });
+}
+
+function drawRankedNote() {
+  const close = state.rank === 'close';
+  const first = commodity();
+  $('ranked-note').textContent = [nearText(), map.getZoom() < 10 ? (isNearOnly() ? 'Each township shows its best ground near new claims.' : 'Each township shows its best block.') + ' Click one to zoom in.' : 'Click the ground for its report.', first.metals_doubt && !close ? first.metals_doubt : null, first.holding_note && isStaked(first) && !close ? first.holding_note : null].filter(Boolean).join(' ');
 }
 
 function drawRankedPanel() {
@@ -893,10 +975,14 @@ function drawRankedPanel() {
   $('rank').value = state.rank;
   $('rank-days').value = String(state.days);
   $('least').value = state.least ?? setup.ranked.least;
-  $('days-box').hidden = !close;
+  $('near-box').hidden = close;
+  $('near').value = String(state.near);
+  $('days-box').hidden = !close && !isNearOnly();
   $('extras').hidden = close;
   $('carried').checked = state.carried;
-  $('shut').checked = state.shut;
+  $('shut').checked = showsShut();
+  $('shut').disabled = isNearOnly();
+  $('shut').closest('label').title = isNearOnly() ? 'Not together with Only near new claims' : '';
   $('also-count').textContent = others.length === 0 ? 'none' : others.map((c) => c.name.toLowerCase()).join(', ');
   const full = others.length >= HUES.length - 1;
   $('also-list').replaceChildren(...setup.commodities.filter((c) => c.code !== first.code && isStaked(c)).map((c) => {
@@ -908,13 +994,14 @@ function drawRankedPanel() {
   const swatch = (color, className = '') => { const x = el('span', { className: 'swatch ' + className }); if (color) x.style.background = color.startsWith('#') ? onPaper(color, 0.8) : color; return x; };
   const rows = !isStaked(first) && others.length === 0 && !close ? [el('li', {}, first.holding_note)]
     : close ? [['Touching', 3], ['Up to 1 km', 2], ['1 to 2.5 km', 1], ['2.5 to 5 km', 0]].map(([text, i]) => el('li', {}, swatch(ranked.near[i]), text)).concat(el('li', {}, swatch(null, 'recent'), 'Claim entered in the last ' + state.days + ' days'))
-      : chosen().filter(isStaked).map((c, i) => el('li', {}, ...[1, 2, 3].map((n) => swatch(HUES[i][n])), c.name + ': 1, 2 or 3 kinds of evidence'));
+      : chosen().filter(isStaked).map((c, i) => el('li', {}, ...[1, 2, 3].slice(0, mostKinds(c)).map((n) => swatch(HUES[i][n])), c.name + ': ' + kindsUpTo(mostKinds(c))));
   if (!close && chosen().filter(isStaked).length > 1) rows.push(el('li', {}, swatch(hatched(HUES[1][3], -45)), 'Stripes in the colour of a commodity: good for that one too'));
   if (!close && state.carried) rows.push(el('li', {}, swatch(HUES[0][0]), 'Palest: only samples that count as support'));
-  rows.push(el('li', {}, swatch(onPaper(close ? ranked.near[1] : HUES[0][2], !close && state.shut ? 0.85 : 0.45), 'partly'), 'Dotted edge: partly claimed, check county records'));
-  if (!close && state.shut) rows.push(el('li', {}, swatch('repeating-linear-gradient(45deg, #fff 0 2px, transparent 2px 6px), ' + onPaper(HUES[0][2], NOT_OPEN)), 'White lines through it: evidence, but closed, claimed or too little room'));
+  rows.push(el('li', {}, swatch(onPaper(close ? ranked.near[1] : HUES[0][2], !close && showsShut() ? 0.85 : 0.45), 'partly'), 'Dotted edge: partly claimed, check county records'));
+  if (isNearOnly() && chosen().some(isStaked)) rows.push(el('li', {}, swatch(null, 'recent'), 'Claim entered in the last ' + state.days + ' days'));
+  if (!close && showsShut()) rows.push(el('li', {}, swatch('repeating-linear-gradient(45deg, #fff 0 2px, transparent 2px 6px), ' + onPaper(HUES[0][2], NOT_OPEN)), 'White lines through it: evidence, but closed, claimed or too little room'));
   $('ranked-key').replaceChildren(...rows);
-  $('ranked-note').textContent = [map.getZoom() < 10 ? 'Each township shows its best block. Click one to zoom in.' : 'Click the ground for its report.', first.metals_doubt && !close ? first.metals_doubt : null, first.holding_note && isStaked(first) && !close ? first.holding_note : null].filter(Boolean).join(' ');
+  drawRankedNote();
 }
 
 function applyClaimColour() {
@@ -947,7 +1034,7 @@ function applyCommodity() {
   $('deposits-key').textContent = listed ? 'Holds ' + c.name.toLowerCase() + ', with a documented resource of it or of another mineral (USGS)'
     : 'The USGS list names no ' + c.name.toLowerCase() + ' deposit here: it is a list of critical minerals, so no mark does not mean no deposit';
   for (const li of document.querySelectorAll('.deposit-kinds')) li.hidden = !listed;
-  $('minerals-key').textContent = c.name + ' mines and occurrences, from zoom 8';
+  $('minerals-key').textContent = c.name + ' mines and occurrences';
   drawAssays(c);
   map.setFilter('reports', ['has', 'c_' + c.code]);
   $('outline-start').disabled = Boolean(refusal());
@@ -1032,12 +1119,13 @@ function drawZoomNote() {
   const notes = [];
   if (zoom < 10 && isOn('claims')) notes.push('Zoom in to see single claims.');
   const later = [isOn('surface') && !isUnder('surface-fill') ? 'surface managers' : null, isOn('withdrawals') && !isUnder('withdrawals-line') ? 'withdrawals' : null].filter(Boolean).join(' and ');
-  if (zoom < 7 && later) notes.push(later[0].toUpperCase() + later.slice(1) + ' appear from zoom 7.');
+  if (zoom < 7 && later) notes.push('Zoom in for ' + later + '.');
   if (inStaking()) notes.push(!state.year ? 'Click a red group for who staked it.' : null, zoom < 10 ? (state.year ? 'Click a dot' : 'Click another dot') + ' to zoom in to its township.' : null);
   if (inPast() && map.getZoom() < 9) notes.push('Zoom in for the quarter sections.');
   if (falling && inFalling() && zoom < falling.from(state.fallingList)) notes.push('Click a coloured township to zoom in.');
-  if (zoom < 11 && !outlining() && !inRanked() && !inLands() && !inRocks()) notes.push('Click the map at zoom 11 or closer for a report on a quarter section; further out it is on the section.');
+  if (zoom < 11 && !outlining() && !inRanked() && !inLands() && !inRocks()) notes.push('A click on the map opens the report on a section; closer in, on a quarter section.');
   $('zoom-note').textContent = notes.filter(Boolean).join(' ');
+  for (const x of document.querySelectorAll('#panel [data-from]')) x.hidden = zoom >= Number(x.dataset.from);
   // Its own key is in a folded group, and it is a warning: said here too, while it is drawn.
   $('check-key').hidden = zoom < CHECK_FROM || !isOn('plat-check');
   $('density-key').hidden = zoom >= 10 || isUnder('density-fill');
@@ -1147,16 +1235,23 @@ function rankedAnswer(place, c) {
   const room = roomy?.room ?? null;
   const of = { isMetal: c.is_metal, metalsDoubt: c.metals_doubt };
   const unmapped = naming(place).filter((w) => [mayCloseTo(w, of), platDoubt(w.plat_effect, of)].includes(true));
+  const ground = openGround({ free: free?.acres, partly: partly?.acres });
+  const here = ground.free === 0 && ground.partly === 0 ? 'No full claim fits on the open ground of this ' + groundOf(place)
+    : 'Room in this ' + groundOf(place) + ' for about ' + (ground.free > 0 ? plural(ground.free, 'claim') + (ground.partly > 0 ? ' on free ground and ' + count(ground.partly) + ' beside the claims there' : '') : plural(ground.partly, 'claim') + ' beside those there');
+  // What fits on the ground clicked comes first; its block goes on over the sections around it.
+  const holds = parts.length === 0 || kinds === null ? null : here + (room === null ? '. Its block has no room for a full claim either, so the map leaves it out'
+    : '. Its whole ' + (free && roomy.part === 'partly' ? 'partly claimed ' : '') + 'block has room for about ' + count(room) + (room < (state.least ?? setup.ranked.least) ? ', fewer than the map shows now' : ''));
   const why = [unmapped.length > 0 && parts.length > 0 ? plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names ' : 'name ') + namedText(place) + ' and may close it (' + unmapped.map((w) => w.case_name || w.case_number).join(', ') + '): check the Master Title Plat' : null,
     'Evidence within ' + place.ranked.km + ' km' + (place.quarter ? ' of the section' : '') + ': ' + evidenceText(e),
-    parts.length === 0 ? 'No open ground is left ' + (place.quarter ? 'in this quarter section' + (rest >= 1 ? '; the rest of the section has about ' + count(Math.round(rest)) + ' acres' : '') : 'here') : [free ? 'about ' + count(Math.round(free.acres)) + ' acres free of claims' : null, partly ? 'about ' + count(Math.round(partly.acres)) + ' acres left beside claims whose place in the quarter section is not known: check the county records' : null].filter(Boolean).join(', and ').replace(/^./, (a) => a.toUpperCase()),
-    room !== null ? (free && roomy.part === 'partly' ? 'Its partly claimed block' : 'Its block') + ' has room for about ' + plural(room, 'more claim') + (room < (state.least ?? setup.ranked.least) ? ', fewer than the map shows now' : '') : parts.length > 0 && kinds !== null ? 'Its block has no room for a full claim, so the map leaves it out' : null,
+    parts.length === 0 ? 'No open ground is left ' + (place.quarter ? 'in this quarter section' + (rest >= 1 ? '; the rest of the section has about ' + plural(Math.round(rest), 'acre') : '') : 'here') : [free ? 'about ' + plural(Math.round(free.acres), 'acre') + ' free of claims' : null, partly ? 'about ' + plural(Math.round(partly.acres), 'acre') + ' left beside claims whose place in the quarter section is not known: check the county records' : null].filter(Boolean).join(', and ').replace(/^./, (a) => a.toUpperCase()),
+    holds,
     c.metals_doubt && metal - other >= 1 ? 'Part of it is open only if ' + c.name.toLowerCase() + ' counts as a metal' : null,
     plat >= 5 ? plat + '% of the ' + groundOf(place) + ' may not be open to claims' : null,
     unshown >= 5 ? 'No federal minerals are shown under ' + unshown + '% of it' : null].filter(Boolean).join('. ') + '.';
   if (kinds === null) return { tone: 'no', text: 'no evidence that counts', why };
-  if (parts.length === 0) return { tone: 'no', text: (kinds === 0 ? 'only samples that count as support' : kinds + ' of 3 kinds of evidence') + ', but no open ground' + (place.quarter ? ' in this quarter' : ''), why };
-  return { tone: kinds === 0 || !free || room === null || plat >= 50 || unshown >= 50 || unmapped.length > 0 || (c.metals_doubt && metal - other >= metal / 2) ? 'maybe' : 'yes', text: (kinds === 0 ? 'only samples that count as support' : kinds + ' of 3 kinds of evidence') + (free ? '' : ', partly claimed') + (unmapped.length > 0 ? ', but it may be closed' : ''), why };
+  const found = kinds === 0 ? 'only samples that count as support' : kindsText(kinds, mostKinds(c));
+  if (parts.length === 0) return { tone: 'no', text: found + ', but no open ground' + (place.quarter ? ' in this quarter' : ''), why };
+  return { tone: kinds === 0 || ground.state !== 'free' || room === null || plat >= 50 || unshown >= 50 || unmapped.length > 0 || (c.metals_doubt && metal - other >= metal / 2) ? 'maybe' : 'yes', text: found + (ground.state === 'little' ? ', but too little open ground for a full claim' : ground.state === 'partly' ? ', partly claimed' : '') + (unmapped.length > 0 ? ', but it may be closed' : ''), why };
 }
 
 function answerBox(place) {
@@ -1181,7 +1276,7 @@ function scoreBlock(place) {
   return block('Likely open',
     parts.length === 0 ? el('p', {}, 'No ground here is likely open to ' + c.name.toLowerCase() + '.') : table(['Ground', { text: 'Acres', n: true }],
       parts.map((p) => row(p.part === 'free' ? 'Under no claim' : 'Partly claimed: what the acres of the claims leave', num(count(Math.round(p.acres)))))),
-    el('p', { className: 'note' }, percent(land.open) + ' of the ' + (place.quarter ? 'whole ' : '') + 'section is open land' + (why.length ? '; ' + why.join(', ') : '') + (land.private >= 0.05 ? '. ' + percent(land.private) + ' is private: possible, not recommended' : '') + '.' + (parts.some((p) => p.room !== null) ? ' The room in the answer is that of its block, the open ground of the same evidence side by side in the township, in full lode claims of 20.66 acres.' : '')));
+    el('p', { className: 'note' }, percent(land.open) + ' of the ' + (place.quarter ? 'whole ' : '') + 'section is open land' + (why.length ? '; ' + why.join(', ') : '') + (land.private >= 0.05 ? '. ' + percent(land.private) + ' is private: possible, not recommended' : '') + '.' + (parts.some((p) => p.room !== null) ? ' The block in the answer is the open ground of the same evidence side by side in the township. Room is counted in full lode claims of 20.66 acres.' : '')));
 }
 
 function mineralBlock(place) {
@@ -1637,7 +1732,6 @@ function closeReport() {
 
 // -------------------------------------------------------------------- find
 
-const COORDINATES = /^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/;
 let findTimer = null;
 let latestFind = 0;
 let listedFor = null; // the text the list answers
@@ -1645,93 +1739,159 @@ let listedFor = null; // the text the list answers
 function goTo(lon, lat) {
   map.jumpTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 13) });
   showPlace(lon, lat);
+  map.jumpTo({ center: [lon, lat] }); // in the middle of what the report leaves of the map
 }
 
-// A result picked from the list: a place or a claim.
-const openFound = (button) => (button.dataset.place ? openPlace(placesFound[Number(button.dataset.place)]) : openClaim(button.dataset.serial));
+// What the list holds now; and what a kind of place is called, with how near the map goes to it.
+let answered = { section: null, quarter: null, part: false, items: [] };
+let latestOpen = 0;
+const CALLED = { 'Populated Place': ['town or settlement', 12.5], Summit: ['peak', 12.5], Range: ['mountain range', 9.5], Stream: ['creek or river', 11], Gap: ['pass', 12.5], Valley: ['valley or canyon', 11], Basin: ['basin', 11], Area: ['area', 10], Plain: ['plain', 10], Flat: ['flat', 11.5] };
+const calledAs = (c) => CALLED[c] ?? [c.toLowerCase(), 12.5];
+const upTo = (n) => (n === 1 ? '1 more result.' : count(n) + ' more results.');
+const sayFound = (...parts) => $('find-note').replaceChildren(...parts);
+const HINT = ' Try a town, a mine, a company, a claim, T33N R53E sec 21, or 40.7, -116.1.';
 
-async function openClaim(serial) {
+// What the list says of a result, after its name.
+function aboutFound(x) {
+  if (x.kind === 'land') {
+    return [x.state, x.meridian && x.meridian + ' Meridian', answered.section !== null && !x.section ? 'the whole township' : answered.quarter && x.section && !x.quarter ? 'the whole section' : null];
+  }
+  if (x.kind === 'claim') return ['claim ' + x.serial_number, x.geo_state, x.is_open ? null : 'closed', x.on_map ? null : 'not on the map'];
+  if (x.kind === 'company' || x.kind === 'claimant') return [x.kind, x.ticker, x.also && 'also ' + x.also, plural(x.claims, 'active claim')];
+  const what = x.kind === 'mine' ? 'mine or prospect' : x.kind === 'district' ? 'mining district' : calledAs(x.class)[0];
+  return [what, x.also && 'also ' + x.also, x.county ? x.county + (x.state === x.county ? '' : ' County') + ', ' + x.state : x.state];
+}
+const nameFound = (x) => (x.kind === 'land' ? (x.quarter ? x.quarter + ' quarter of ' : '') + (x.section ? 'section ' + x.sectionLabel.replace(/^0+(?=.)/, '') + ', ' : '') + x.township : x.kind === 'claim' ? x.claim_name || '(no name)' : x.name);
+
+// The report on other ground does not stay beside the place found.
+const leaveReport = () => { if (!outlining() && !$('report').hidden) closeReport(); };
+
+// What was typed is answered: a search still waiting or a claim still being read must not take the map away again.
+function stopFinding() {
+  clearTimeout(findTimer);
+  latestFind += 1;
+  latestOpen += 1;
+}
+
+// A result picked. What it was is said, since Enter takes the first one.
+function openFound(x) {
+  stopFinding();
+  if ($('find').contains(document.activeElement)) $('find-text').focus(); // the button pressed goes away
   $('find-results').hidden = true;
+  const others = answered.items.length - 1;
+  // The list stays behind the box.
+  const more = others > 0 ? [' ', el('button', { type: 'button', className: 'plain link', id: 'find-more' }, upTo(others))] : [];
+  if (x.kind === 'claim') return openClaim(x, more);
+  if (x.kind === 'company' || x.kind === 'claimant') return openHolder(x, more);
+  if (x.kind === 'land') return openLand(x, more);
+  const about = nameFound(x) + ': ' + aboutFound(x).filter(Boolean).join(' · ') + '.';
+  if (x.kind === 'mine') {
+    sayFound(about, ' Its recorded position can be some hundred metres off.', ...more);
+    return goTo(x.lon, x.lat);
+  }
+  leaveReport();
+  sayFound(about, ...more);
+  map.jumpTo({ center: [x.lon, x.lat], zoom: x.kind === 'district' ? 11 : calledAs(x.class)[1] });
+}
+
+async function openClaim(c, more) {
+  const mine = latestOpen;
   try {
-    const claim = await ask('/api/explorer/claims/' + encodeURIComponent(serial));
-    if (claim.west === null) {
-      $('find-note').textContent = claim.serial_number + ' has no shape and names no section the app could find, so it cannot be shown on the map.';
-      return;
-    }
-    $('find-note').textContent = claim.placed
-      ? claim.serial_number + ' has no shape of its own. It is shown on the section named for it.'
-      : !claim.is_open ? claim.serial_number + ' is closed. This is where it was.' : '';
+    // One that BLM lists as closed brings its own outline; the app keeps no other record of it.
+    const claim = c.closed ? { ...c, west: c.west ?? null } : await ask('/api/explorer/claims/' + encodeURIComponent(c.serial_number));
+    const name = (c.claim_name ? c.claim_name + ', ' : '') + 'claim ' + c.serial_number;
+    if (mine !== latestOpen) return;
+    if (claim.west === null) { leaveReport(); sayFound(name + (claim.is_open ? '' : ', is closed and') + ' has no shape and names no section the app could find, so it cannot be shown on the map.', ...more); return; }
+    sayFound(name + (claim.placed ? ' has no shape of its own. It is shown on the section named for it.' : !claim.is_open ? ' is closed' + (c.closed ? ', since about ' + date(c.closed) : '') + '. This is where it was.' : '.'), ...more);
     map.fitBounds([[claim.west, claim.south], [claim.east, claim.north]], { padding: 80, maxZoom: 14, animate: false });
     showPlace((claim.west + claim.east) / 2, (claim.south + claim.north) / 2, null, null, 'section', true);
   } catch (err) {
-    $('find-note').textContent = err.message;
+    if (mine === latestOpen) sayFound(err.message);
   }
 }
 
-// A township or a section found by its name.
-function openPlace(p) {
-  $('find-results').hidden = true;
+// A township, a section or a quarter of one.
+function openLand(p, more) {
   map.fitBounds([[p.west, p.south], [p.east, p.north]], { padding: p.section ? 80 : 20, maxZoom: 14, animate: false });
-  if (p.section) { $('find-note').textContent = ''; showPlace(p.lon, p.lat, null, null, 'section', true); return; }
-  $('find-note').textContent = p.township + ', ' + p.state + '.' + (sectionAsked !== null ? ' Section ' + sectionAsked + ' is not on record there.' : '') + (outlining() ? '' : ' Click the map for a report on the ' + (partAt() === 'quarter' ? 'quarter section' : 'section') + ' there.');
+  if (p.section) {
+    sayFound(answered.quarter && !p.quarter ? 'This section is not divided into regular quarters, so all of it is shown.'
+      : answered.part ? 'The whole ' + (p.quarter ? 'quarter ' : '') + 'section is shown: the app does not draw the part you named by itself.' : '', ...more);
+    showPlace(p.lon, p.lat, null, null, p.quarter ? 'quarter' : 'section', true);
+    return;
+  }
+  leaveReport();
+  sayFound(p.township + ', ' + p.state + '.' + (answered.section !== null ? ' Section ' + answered.section + ' is not on record there.' : '') + (outlining() ? '' : ' Click the map for a report on the ' + (partAt() === 'quarter' ? 'quarter section' : 'section') + ' there.'), ...more);
 }
 
-let placesFound = [];
-let sectionAsked = null;
-function listPlaces({ section, places }, claims) {
-  placesFound = places;
-  sectionAsked = section;
-  const without = places.length > 0 && section !== null && places.every((p) => !p.section);
-  $('find-results').replaceChildren(...places.map((p, i) => el('li', {}, el('button', { type: 'button', className: 'plain', 'data-place': i },
-    el('strong', {}, p.township + (p.section ? ' sec. ' + p.sectionLabel.replace(/^0+(?=.)/, '') : '')), ' ' + p.state + (p.meridian ? ' · ' + p.meridian + ' Meridian' : '') + (section !== null && !p.section ? ' · the whole township' : '')))), ...claims);
-  $('find-results').hidden = places.length + claims.length === 0;
-  $('find-note').textContent = places.length === 0 ? 'No township of that name is on record.' : without ? 'No section ' + section + ' is on record there.' : places.length > 1 ? 'The nearest to the map comes first.' : '';
+// The claims of a company or a claimant: Recent staking, with only theirs.
+function openHolder(x, more) {
+  const profile = el('a', { href: '/companies.html?' + (x.companyId ? 'company=' + x.companyId : 'name=' + encodeURIComponent(x.name)) }, 'Profile');
+  if (x.shown === 0 || outlining()) {
+    if (!outlining()) leaveReport();
+    sayFound(x.name + (x.claims === 0 ? ' has no active claim that names it. ' : ' has ' + plural(x.claims, 'active claim') + '. ' + (x.shown === 0
+      ? 'None can be shown as its own: they are listed first under another holder, have no known place, or lie outside the states covered. ' : 'Finish the outline to see them on the map. ')), profile, ...more);
+    return;
+  }
+  leaveReport();
+  Object.assign(state, { who: whoOf(x), year: null, type: '', tier: '', colour: 'staking' });
+  // All of its claims, the old ones too, for this visit.
+  if (!state.older) { linked.older = { was: false, now: true }; state.older = true; }
+  $('some-note').textContent = '';
+  $('more-staking').open = true;
+  $('colour').value = 'staking';
+  $('colour').dispatchEvent(new Event('change'));
+  sayFound('Recent staking now shows only ' + x.name + ': ' + (x.shown < x.claims
+    ? count(x.shown) + ' of its ' + plural(x.claims, 'active claim') + '. The others are listed first under another holder, have no known place, or lie outside the states covered. '
+    : plural(x.claims, 'active claim') + '. '), profile, ...more);
+  map.fitBounds([[x.west, x.south], [x.east, x.north]], { padding: 40, maxZoom: 12, animate: false });
+}
+
+function listFound(answer) {
+  answered = answer;
+  const { township, section, quarter, items } = answer;
+  $('find-results').replaceChildren(...items.map((x, i) => el('li', {}, el('button', { type: 'button', className: 'plain', 'data-nr': i },
+    el('strong', {}, nameFound(x)), ' ' + aboutFound(x).filter(Boolean).join(' · ')))));
+  $('find-results').hidden = items.length === 0;
+  const land = items.filter((x) => x.kind === 'land');
+  sayFound(township ? (land.length === 0 ? 'No township of that name is on record.' : section !== null && land.every((p) => !p.section) ? 'No section ' + section + ' is on record there.'
+    : quarter && land.every((p) => !p.quarter) ? 'That section is not divided into regular quarters.' : land.length > 1 ? 'The nearest to the map comes first.' : '')
+    : items.length === 0 ? 'Nothing of that name or number was found.' + HINT
+      : el('span', { className: 'unseen' }, plural(items.length, 'result') + '. Enter opens the first.'));
 }
 
 async function find() {
+  latestOpen += 1;
   const text = $('find-text').value.trim();
   latestFind += 1;
   const mine = latestFind;
-  $('find-note').textContent = '';
-  const list = $('find-results');
-  if (text.length < 2 || COORDINATES.test(text)) { list.hidden = true; return; }
+  sayFound();
+  if (text === '' || readCoordinates(text)) { $('find-results').hidden = true; return; }
   try {
     const middle = map?.getCenter() ?? { lng: -115, lat: 40 };
-    const [places, found] = await Promise.all([ask('/api/explorer/places?q=' + encodeURIComponent(text) + '&lon=' + middle.lng.toFixed(3) + '&lat=' + middle.lat.toFixed(3)), ask('/api/explorer/claims?q=' + encodeURIComponent(text))]);
+    const answer = await ask('/api/explorer/find?q=' + encodeURIComponent(text) + '&lon=' + middle.lng.toFixed(3) + '&lat=' + middle.lat.toFixed(3));
     if (mine !== latestFind) return;
     listedFor = text;
-    const claims = found.map((c) => el('li', {}, el('button', { type: 'button', className: 'plain', 'data-serial': c.serial_number },
-      el('strong', {}, c.claim_name || '(no name)'), ' ' + c.serial_number + ' · ' + (c.geo_state || '') +
-      (c.is_open ? '' : ' · closed') + (c.on_map ? '' : ' · not on the map'))));
-    // A few claims are named like a township.
-    if (places) { listPlaces(places, claims); return; }
-    list.replaceChildren(...claims);
-    list.hidden = found.length === 0;
-    if (found.length === 0) $('find-note').textContent = 'No claim has that serial number or a name starting that way. A township reads like T33N R53E, a section like T33N R53E sec 21.';
+    listFound(answer);
   } catch (err) {
-    if (mine === latestFind) $('find-note').textContent = err.message;
+    if (mine === latestFind) { $('find-results').hidden = true; sayFound(err.message); }
   }
 }
 
 async function submitFind(event) {
   event.preventDefault();
   clearTimeout(findTimer);
-  const m = COORDINATES.exec($('find-text').value);
-  if (m) {
-    // Latitude first, as usually written; a first number beyond 90 can only be a longitude.
-    let [lat, lon] = [Number(m[1]), Number(m[2])];
-    if (Math.abs(lat) > 90) [lat, lon] = [lon, lat];
-    // In this part of the world a longitude written without its minus sign is west.
-    if (lon > 0) lon = -lon;
-    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) { $('find-note').textContent = 'Those are not coordinates.'; return; }
+  const text = $('find-text').value.trim();
+  const at = readCoordinates(text);
+  if (at) {
+    stopFinding();
     $('find-results').hidden = true;
-    goTo(lon, lat);
+    sayFound(at.wrong ? 'Those coordinates are not of a place in the West.' : '');
+    if (!at.wrong) goTo(at.lon, at.lat);
     return;
   }
   // What is typed now, not what the list was made for.
-  if ($('find-results').hidden || listedFor !== $('find-text').value.trim()) await find();
-  const first = $('find-results').querySelector('button');
-  if (first && !$('find-results').hidden && listedFor === $('find-text').value.trim()) openFound(first);
+  if ($('find-results').hidden || listedFor !== text) await find();
+  if (answered.items.length > 0 && !$('find-results').hidden && listedFor === $('find-text').value.trim()) openFound(answered.items[0]);
 }
 
 // ------------------------------------------------------------------- start
@@ -1771,7 +1931,7 @@ let reportLeft = null; // the report an outline was started from
 // The Commodities page links with ?commodity=cu&colour=ranked.
 function startOutline() {
   outline = createOutline({
-    map, el, ask, send, commodity, isRanked: () => setup.ranked.built, setCommodity: pickCommodity, refusal: () => refusal(), sectionShown, onSaved: drawCandidates,
+    map, el, ask, send, commodity, isRanked: () => setup.ranked.built, isNearOnly: () => state.colour === 'ranked' && isNearOnly(), setCommodity: pickCommodity, refusal: () => refusal(), mostKinds: () => mostKinds(commodity()), sectionShown, onSaved: drawCandidates,
     onMode: (on, sectionId) => {
       if (on) {
         // The section stays outlined on the map, and its report comes back afterwards.
@@ -1797,10 +1957,18 @@ function startOutline() {
   const q = new URLSearchParams(location.search);
   const wanted = q.get('outline');
   // The number that links here counts evidence.
-  if (q.get('colour') === 'ranked') { Object.assign(state, { colour: 'ranked', rank: 'evidence' }); $('colour').value = 'ranked'; applyScores(); drawZoomNote(); }
-  readLink(q);
+  // From an alert: only the ground near its claims, with the room it speaks of.
+  const near = [1, 2, 3, 4].includes(Number(q.get('near'))) ? Number(q.get('near')) : 0;
+  underLink(() => {
+    if (q.get('colour') === 'ranked') Object.assign(state, { colour: 'ranked', rank: 'evidence', near, ...(near && setup.staking.periods.includes(Number(q.get('days'))) ? { days: Number(q.get('days')) } : {}), ...(/^[1-9]\d{0,3}$/.test(q.get('least') ?? '') ? { least: Number(q.get('least')) } : {}) });
+    readLink(q);
+  });
+  if (q.get('colour') === 'ranked') { $('colour').value = 'ranked'; applyScores(); drawZoomNote(); }
   for (const view of ['staking', 'falling', 'lands', 'rocks', 'past']) if (q.get('colour') === view) { state.colour = view; $('colour').value = view; applyScores(); drawZoomNote(); }
   if (q.get('commodity')) pickCommodity(q.get('commodity'));
+  // ?place=lon,lat opens the report there.
+  const point = /^(-?\d{1,3}(?:\.\d+)?),(-?\d{1,2}(?:\.\d+)?)$/.exec(q.get('place') ?? '');
+  if (point) goTo(Number(point[1]), Number(point[2]));
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   if (wanted === 'new' && q.get('closed')) outline.startOnClosed(q.get('closed'));
   else if (wanted === 'new') outline.startHere();
@@ -1857,7 +2025,8 @@ async function start() {
   $('staking-span').replaceChildren(...setup.staking.spans.map((n) => el('option', { value: n }, n === 1 ? '1 year' : n + ' years')));
   const lastDays = (n) => 'The last ' + (n === 365 ? '12 months' : n + ' days');
   [lastDays(setup.falling.days), lastDays(setup.falling.altDays), 'All stored' + (setup.falling.closedFrom ? ', from ' + date(setup.falling.closedFrom) : '')].forEach((text, i) => { $('falling-when').options[i].textContent = text; });
-  $('estate-states').textContent = setup.mineralStates.length === 0 ? 'Not loaded yet.' : 'Mapped for ' + setup.mineralStates.join(', ') + ', from zoom 8. Elsewhere it is not known.';
+  const mapped = el('span', {}, setup.mineralStates.length === 0 ? 'Not loaded yet.' : 'Mapped for ' + setup.mineralStates.join(', ') + '. Elsewhere it is not known.', closer(8));
+  $('estate-states').replaceChildren(mapped);
   drawPanel();
   for (const panel of document.querySelectorAll('#panel .group')) {
     const { panel: name } = panel.dataset;
@@ -1896,7 +2065,7 @@ async function start() {
     tileProblems = 0;
   });
   map.on('load', () => {
-    ranked = createRanked(map);
+    ranked = createRanked(map, setup.ranked.asOf);
     map.addImage('plat-check', stripes(), { pixelRatio: 2 });
     map.addImage('deposit', diamond(rgbOf(COLOR.deposit)), { pixelRatio: 2 });
     map.addImage('deposit-placer', diamond(rgbOf(COLOR.placer)), { pixelRatio: 2 });
@@ -1972,7 +2141,7 @@ async function start() {
     remember();
     applyVisibility(group);
     applyLands();
-    if (['township-figure', 'surface', 'estate'].includes(group)) applyScores();
+    if (['township-figure', 'surface', 'estate', 'split'].includes(group)) applyScores();
     if (group === 'samples') drawSamples();
     drawPanel();
     drawZoomNote();
@@ -2003,6 +2172,7 @@ async function start() {
     if (lastPlace) drawReport(lastPlace);
   });
   rankedChange('rank', 'rank', (x) => x.value);
+  rankedChange('near', 'near', (x) => Number(x.value));
   rankedChange('rank-days', 'days', (x) => Number(x.value));
   rankedChange('least', 'least', (x) => (x.value === '' ? null : Math.min(100000, Math.max(1, Math.round(Number(x.value)) || 1))));
   rankedChange('carried', 'carried', (x) => x.checked);
@@ -2045,7 +2215,13 @@ async function start() {
   });
   $('find-results').addEventListener('click', (event) => {
     const button = event.target.closest('button');
-    if (button) openFound(button);
+    if (button) openFound(answered.items[Number(button.dataset.nr)]);
+  });
+  $('find-note').addEventListener('click', (event) => {
+    if (event.target.id !== 'find-more') return;
+    sayFound();
+    $('find-results').hidden = false;
+    $('find-results').querySelector('button').focus();
   });
 }
 

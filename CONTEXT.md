@@ -47,7 +47,7 @@ A table, reviewed by the geologist, that says which withdrawal types and statuse
 Who owns the minerals, which can differ from who manages the surface. Mapped for seven states; the others read "not mapped". It never changes availability.
 
 **Private land over federal minerals (split estate)**
-Private surface under which the United States kept the hardrock minerals. A category of its own: possible under special rules, can be picked for a candidate, never counted as likely open.
+Private surface under which the United States kept the hardrock minerals. A category of its own: possible under special rules, can be picked for a candidate, never counted as likely open. A tick in Open ground and lands.
 
 **Minerals not shown**
 Federal land where the map shows no federal minerals open to claims. Flagged; it stays open in the scores, because the maps have gaps.
@@ -71,7 +71,7 @@ A laboratory result of one sample from Earth MRI, New Mexico or Oregon. It count
 Township, section, quarter section (160 acres) and quarter-quarter section (40 acres). A click on the Explorer takes the quarter section, cut from the middle of each side of its section, and one button the whole section. Outlines are made of quarter-quarter sections.
 
 **Evidence**
-What lies within 2 km of a section, for one commodity, as yes or no and never by grade, since good ground can show little at the surface. Three kinds, each counted once: a mineral record, geochemistry (a real value in the upper half of its kind; not detected never counts) and a known deposit. The Rules page says which samples and records count.
+What lies within 2 km of a section, for one commodity, as yes or no and never by grade, since good ground can show little at the surface. Three kinds, each counted once: a mineral record, geochemistry (a real value in the upper half of its kind; not detected never counts) and a known deposit. The Rules page says which samples and records count. Where a commodity can never have all three, it is told out of those it can have: gold is not on the list of known deposits, so at most 2 of 2.
 
 **Support**
 A kind of sample that adds to ground which has other evidence, and lifts nothing on its own: by default stream sediment and heavy mineral concentrates, which water carried.
@@ -107,7 +107,7 @@ An outline the owner added on the Rules page. It decides the ground inside it, e
 A mineral the company follows: it is on the Explorer and ranked. Added and removed on the Commodities page, from the minerals named in the mineral records. Each is staked with a claim, leased, sold, or depends on the kind; only what can be staked is ranked.
 
 **Ranked ground**
-What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims.
+What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims. The evidence can be narrowed to ground near new claims: that hides the rest and changes no rank.
 
 **Recent staking**
 The view of the active claims coloured by age, red the newest and blue the oldest, with who staked the newest ones and the Notices and Plans of Operations. Dated by the day BLM entered the claim, in steps of 1, 3, 6 or 12 months, or by the day it was located, over 1, 3, 5 or 10 years.

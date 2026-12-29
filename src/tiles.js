@@ -6,6 +6,7 @@ const { countsFor, showsUncounted } = require('./scores');
 const { RANK } = require('./ranked');
 const { PLACES, NEAR_FROM, FAR_FROM } = require('./samples');
 const { GROUND, CLOSED, TODAY, STATES } = require('./falling-open');
+const { RING } = require('./sync/targets');
 
 const EXTENT = 4096;
 const BUFFER = 64;
@@ -20,6 +21,9 @@ const townshipName = (column) => `CASE WHEN ${column} ~ '^T' THEN regexp_replace
 const scoreColumns = (level, id) => `
   (SELECT jsonb_build_object('s_metal', round(e.split_metal)::int, 's_nonmetal', round(e.split_nonmetal)::int)
      FROM app.cell_minerals e WHERE e.grid_level = '${level}' AND e.cell_id = ${id}) AS minerals`;
+
+// How near a piece `o` of open ground lies to the claims entered in each period, 1 to 4 as in c30, whatever room there is so near: d30, d90 ...
+const NEARNESS = `(SELECT coalesce(jsonb_object_agg('d' || k.days, ${RING('k.metres')}), '{}') FROM app.section_close k WHERE k.section_id = o.section_id AND k.part = o.part)`;
 
 // Each layer: the zoom levels it is served at, and SQL giving its rows for one
 // tile. In the SQL, `box` is the tile's area in the stored coordinates, and
@@ -134,6 +138,19 @@ const LAYERS = {
     sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.section_id, s.plss_id, s.label, s.is_surveyed
                        FROM land.section s, tile WHERE s.geom && tile.box`,
   },
+  // Where the name of a township stands: once in its middle, and closer in, where the middle can be off the screen, at two, four and nine
+  // corners of its sections, clear of their numbers.
+  'township-names': {
+    minzoom: 10, detailFrom: 10,
+    sql: (shape, z) => `SELECT ${shape('p.at')} AS geom, ${townshipName('t.label')} AS label
+                          FROM land.township t CROSS JOIN tile CROSS JOIN LATERAL (
+                            SELECT ST_PointOnSurface(t.geom) AS inside, ST_XMin(t.geom) AS x, ST_YMin(t.geom) AS y, ST_XMax(t.geom) - ST_XMin(t.geom) AS w, ST_YMax(t.geom) - ST_YMin(t.geom) AS h) b
+                          CROSS JOIN LATERAL (${z < 12 ? 'SELECT b.inside AS at' : `
+                            SELECT unnest(coalesce(array_agg(q.at) FILTER (WHERE ST_Intersects(t.geom, q.at)), ARRAY[b.inside])) AS at
+                              FROM (SELECT ST_SetSRID(ST_MakePoint(b.x + b.w * i / 6.0, b.y + b.h * j / 6.0), 4326) AS at
+                                      ${z < 14 ? `FROM unnest('{2,4}'::int[]) i, unnest('{2,4}'::int[]) j WHERE ${z < 13 ? 'i = j' : 'true'}` : "FROM unnest('{1,3,5}'::int[]) i, unnest('{1,3,5}'::int[]) j"}) q`}) p
+                         WHERE t.geom && tile.box AND p.at && tile.box`,
+  },
   'township-scores': {
     minzoom: 3, maxzoom: 10, detailFrom: 11,
     sql: (shape) => `SELECT ${shape('t.geom')} AS geom, t.plss_id, ${scoreColumns('township', 't.plss_id')},
@@ -158,10 +175,10 @@ const LAYERS = {
   // The open ground itself, with the attributes of app.section_target. `holds`: open to metals only, to the rest only, or to both.
   'section-target': {
     minzoom: 10, detailFrom: 12,
-    sql: (shape) => `SELECT ${shape('o.geom')} AS geom, o.section_id, o.part, CASE WHEN o.geom_nm IS NULL AND o.acres_nm > 0 THEN 'both' ELSE 'metal' END AS holds, g.found
+    sql: (shape) => `SELECT ${shape('o.geom')} AS geom, o.section_id, o.part, CASE WHEN o.geom_nm IS NULL AND o.acres_nm > 0 THEN 'both' ELSE 'metal' END AS holds, g.found || ${NEARNESS} AS found
                        FROM app.section_open o JOIN app.section_target g USING (section_id, part), tile WHERE o.geom && tile.box
                      UNION ALL
-                     SELECT ${shape('o.geom_nm')}, o.section_id, o.part, 'other', g.found
+                     SELECT ${shape('o.geom_nm')}, o.section_id, o.part, 'other', g.found || ${NEARNESS}
                        FROM app.section_open o JOIN app.section_target g USING (section_id, part), tile WHERE o.geom_nm IS NOT NULL AND o.geom && tile.box`,
   },
   // Open ground and lands: per township zoomed out, then the ground itself with its manager.
@@ -336,9 +353,11 @@ function tileQuery(name, z) {
 }
 
 // Changes when a sync has finished or an edit has changed a score.
-// The day is part of it: a payment is overdue from the day after it was due.
+// The day is part of it: a payment is overdue from the day after it was due. So is the make of the tiles: raise it when what they
+// hold changes, or a browser goes on with its own copies of before.
+const MAKE = 3;
 const dataVersion = async (db) => (
-  await db.query("SELECT coalesce(max(id), 0) || '-' || (SELECT extract(epoch FROM changed_at) FROM app.score_state) || '-' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD') AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')")
+  await db.query(`SELECT coalesce(max(id), 0) || '-' || (SELECT extract(epoch FROM changed_at) FROM app.score_state) || '-' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD') || '-${MAKE}' AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')`)
 ).rows[0].v;
 
 // Builds tiles and keeps the latest ones in memory. `db` should allow as many

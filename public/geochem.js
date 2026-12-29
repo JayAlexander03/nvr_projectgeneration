@@ -76,7 +76,7 @@ export function drawKey({ el }, { box, media, roles, zoom, reason, isReady, outl
   const far = zoom < NEAR_FROM;
   box.querySelector('.sample-classes').replaceChildren(...(!isReady || reason ? [] : CLASSES.filter(([from]) => !far || from >= 90).map(([, hex, text]) => el('li', {}, canvas('soil', hex), text))));
   box.querySelector('.sample-note').textContent = !isReady ? 'Not worked out yet: run a sync from Data health.' : reason ? reason
-    : (media.length === 0 ? 'Tick at least one kind. ' : far ? 'From zoom ' + NEAR_FROM + ' every sample; here only the highest 10%, one dot for several. ' : outlining ? '' : 'Click a dot for what it is. ')
+    : (media.length === 0 ? 'Tick at least one kind. ' : far ? 'Only the highest 10% are shown, one dot for several: zoom in for every sample. ' : outlining ? '' : 'Click a dot for what it is. ')
       + 'Compared with samples of the same kind and method in all the states. No dot can mean no sample.';
 }
 

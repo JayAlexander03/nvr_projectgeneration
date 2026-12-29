@@ -4,6 +4,7 @@
 import { platDoubt, mayCloseTo } from '/plat.js';
 import { HUES } from '/ranked.js';
 import { COLOR, onPaper } from '/colours.js';
+import { kindsText, kindsUpTo } from '/answer.js';
 
 // What the map and the key show for each state of a cell. The last two cannot be picked. No orange or brown: the evidence
 // shows through from below in those, and a free cell has no tint, so that its colour stays true. The number is the opacity.
@@ -30,7 +31,7 @@ export const cellLayers = [
   { id: 'cells-line', type: 'line', source: 'cells', paint: { 'line-color': COLOR.ink, 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.3, 14, 1] } },
 ];
 
-export function createOutline({ map, el, ask, send, commodity, isRanked, setCommodity, refusal, sectionShown, onMode, onSaved }) {
+export function createOutline({ map, el, ask, send, commodity, isRanked, isNearOnly, mostKinds, setCommodity, refusal, sectionShown, onMode, onSaved }) {
   const $ = (id) => document.getElementById(id);
   const count = (n) => new Intl.NumberFormat('en-US').format(n);
   const plural = (n, one, many = one + 's') => count(n) + ' ' + (n === 1 ? one : many);
@@ -55,7 +56,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
   // Withdrawals BLM draws nowhere that name the section of the cell.
   const unmappedOn = (x) => x.unmapped.filter((w) => mayCloseTo(w, { isMetal: commodity().is_metal, metalsDoubt: commodity().metals_doubt }));
   // What is known near the section of a cell.
-  const evidenceNear = (c) => { const kinds = c.sectionRow?.evidence?.[commodity().code]; return !isRanked() ? '' : ' ' + (kinds > 0 ? kinds + ' of 3 kinds of evidence there.' : kinds === 0 ? 'Only samples that count as support there.' : 'No evidence that counts there.'); };
+  const evidenceNear = (c) => { const kinds = c.sectionRow?.evidence?.[commodity().code]; return !isRanked() ? '' : ' ' + (kinds > 0 ? kindsText(kinds, mostKinds()) + ' there.' : kinds === 0 ? 'Only samples that count as support there.' : 'No evidence that counts there.'); };
   const list = () => [...picked].map((id) => cells.get(id));
   const stuck = () => list().filter((c) => !PICKABLE.includes(stateOf(c)));
 
@@ -73,7 +74,15 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
     map.setFeatureState({ source: 'cells', id }, { picked: on });
   }
 
+  // As they come out on the map: each tint over its paper.
+  const tint = (color, opacity) => { const x = el('span', { className: 'swatch' }); x.style.background = onPaper(color, opacity); return x; };
+  function drawKey() {
+    const kinds = !isRanked() ? [] : [el('li', {}, ...[1, 2, 3].slice(0, mostKinds()).map((n) => tint(HUES[0][n], 0.48)), 'Faint, below the cells: ' + kindsUpTo(mostKinds()) + ', on ground likely open')];
+    $('outline-key').replaceChildren(...kinds, ...[[PICKED, 'Picked', 0.55], ...Object.values(STATES)].map(([color, text, opacity]) => el('li', {}, tint(color, opacity), text)));
+  }
+
   function drawPanel() {
+    drawKey();
     const c = commodity();
     const chosen = list();
     const acres = chosen.reduce((sum, x) => sum + x.acres, 0);
@@ -99,7 +108,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
       if (chosen.some((x) => x.study >= 0.01)) notes.push('Inside a Wilderness Study Area: open, with stricter surface rules.');
       if (chosen.some((x) => x.approximate)) notes.push('Includes approximate cells: BLM has no 40-acre cells there.');
       $('outline-sum').textContent = plural(chosen.length, 'cell') + ', ' + count(Math.round(acres)) + ' acres, ' + open + '% likely open.' +
-        ' Room for about ' + plural(room, 'claim') + '. ' + (!isRanked() ? 'Not ranked yet.' : kinds > 0 ? kinds + ' of 3 kinds of evidence at best.' : kinds === 0 ? 'Only samples that count as support.' : 'No evidence that counts nearby.') + (notes.length ? ' ' + notes.join(' ') : '');
+        ' Room for about ' + plural(room, 'claim') + '. ' + (!isRanked() ? 'Not ranked yet.' : kinds > 0 ? kindsText(kinds, mostKinds()) + ' at best.' : kinds === 0 ? 'Only samples that count as support.' : 'No evidence that counts nearby.') + (notes.length ? ' ' + notes.join(' ') : '');
     }
     const bad = stuck().length;
     $('outline-fix').hidden = bad === 0;
@@ -114,6 +123,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
     select.replaceChildren(...[...townships.values()].flatMap((t) => t.sections.map((s) => el('option', { value: s.id }, t.label + ', ' + (/^\d+$/.test(s.label || '') ? 'section ' + Number(s.label) : s.label || s.id)))));
     if ([...select.options].some((o) => o.value === before)) select.value = before;
     $('outline-add').disabled = $('outline-drop').disabled = busy || select.options.length === 0;
+    $('outline-block').disabled = busy || select.options.length === 0 || !isRanked() || Boolean(refused());
   }
 
   function setBusy(on) {
@@ -226,7 +236,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
       fit(here.map((c) => c.id), township);
       if (open.length + others === 0) { say('No cell of ' + name + ' can be picked: all are claimed or closed. Those of the sections around it can, where they are free.', true); return; }
       say((open.length === 0 ? 'No cell of ' + name + ' is free, so none is picked yet.' : plural(open.length, 'free cell') + ' of ' + name + ' picked.') +
-        (others > 0 ? ' ' + plural(others, 'other') + ' can be picked, with a warning.' : '') + ' Click a cell to take it out or to pick it.');
+        (others > 0 ? ' ' + plural(others, 'other') + ' can be picked, with a warning.' : '') + ' Click a cell to take it out or to pick it' + (isRanked() && here.some((c) => (c.sectionRow?.evidence?.[commodity().code] ?? null) !== null) ? ', or use Take the whole block below.' : '.'));
     });
     if (answer) $('outline-section').value = id;
   }
@@ -245,6 +255,44 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
         (free.length > 0 && answer.picked.length > free.length ? ' ' + plural(answer.picked.length - free.length, 'other') + ' there cannot be picked.' : '') +
         (answer.small ? ' The claim covers less than half of any cell; the one it covers most is shown.' : '') + ' Change the outline as you like, then save it.');
     });
+  }
+
+  // The block of evidence the section chosen lies in: its cells are added to those picked.
+  async function wholeBlock() {
+    if (busy || refused()) return;
+    const mine = turn;
+    const section = $('outline-section').value;
+    const code = commodity().code;
+    const row = [...cells.values()].find((c) => c.section === section);
+    if (!row) return;
+    const name = sectionName(row);
+    setBusy(true);
+    say('Looking for the block of ' + name + '.');
+    try {
+      const block = await ask('/api/explorer/block?' + new URLSearchParams({ section, commodity: code }));
+      if (mine !== turn) return;
+      if (commodity().code !== code) { say('The commodity was changed, so no block was taken.', true); return; }
+      if (block.part === null) { say('There is no block at ' + name + ': no open ground with evidence that counts and room for a full claim.', true); return; }
+      const isPartly = block.part === 'partly';
+      // A cell of open ground can still touch a claim: it counts as partly claimed then, and is told as such.
+      const wanted = new Set(block.cells);
+      const here = block.sections.map((id) => [...cells.values()].filter((c) => c.section === id && wanted.has(c.id) && ['free', 'partly', 'part_claimed'].includes(stateOf(c))));
+      const all = here.flat();
+      const added = all.filter((c) => !picked.has(c.id));
+      added.forEach((c) => pick(c.id, true));
+      const without = here.filter((list) => list.length === 0).length;
+      say((all.length === 0 ? 'No cell of the block of ' + name + ' is open enough to pick.' : plural(added.length, 'cell') + ' added: the whole ' + (isPartly ? 'partly claimed ' : '') + 'block of ' + name + ', ' + plural(all.length, 'cell') + ' in ' + plural(here.length - without, 'section') + '.') +
+        (without > 0 && all.length > 0 ? ' ' + plural(without, 'more section has', 'more sections have') + ' no cell with enough of it.' : '') +
+        (isNearOnly() && all.length > 0 ? ' It may take in ground further from new claims too.' : ''), all.length === 0);
+      if (all.length > 0) {
+        const box = map.getBounds();
+        if (all.some((c) => !box.contains(c.shape.coordinates[0][0][0]))) fit(all.map((c) => c.id));
+      }
+    } catch (err) {
+      if (mine === turn) say(err.message, true);
+    } finally {
+      if (mine === turn) setBusy(false);
+    }
   }
 
   function sayOutside(message) {
@@ -297,6 +345,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
     if (!hit) { load({ lon: event.lngLat.lng, lat: event.lngLat.lat }); return; }
     const c = cells.get(hit.properties.id);
     const name = c.label + ' of ' + sectionName(c);
+    $('outline-section').value = c.section; // the section buttons are about the ground last clicked
     if (picked.has(c.id)) { pick(c.id, false); say('Taken out: ' + name + '.'); } else {
       const state = stateOf(c);
       if (state === 'claimed') { say(name + ' cannot be picked: ' + (c.claims > 0 ? plural(c.claims, 'active claim leaves', 'active claims leave') + ' no room in it, or its true outline crosses it.' : 'an active claim covers it.'), true); return; }
@@ -364,15 +413,12 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, setComm
     }
   }
 
-  // As they come out on the map: each tint over its paper.
-  const tint = (color, opacity) => { const x = el('span', { className: 'swatch' }); x.style.background = onPaper(color, opacity); return x; };
-  const kinds = !isRanked() ? [] : [el('li', {}, ...[1, 2, 3].map((n) => tint(HUES[0][n], 0.48)), 'Faint, below the cells: 1, 2 or 3 kinds of evidence, on ground likely open')];
-  $('outline-key').replaceChildren(...kinds, ...[[PICKED, 'Picked', 0.55], ...Object.values(STATES)].map(([color, text, opacity]) => el('li', {}, tint(color, opacity), text)));
   $('outline-start').addEventListener('click', startHere);
   $('outline-form').addEventListener('submit', save);
   $('outline-load').addEventListener('click', loadMiddle);
   $('outline-add').addEventListener('click', () => wholeSection(true));
   $('outline-drop').addEventListener('click', () => wholeSection(false));
+  $('outline-block').addEventListener('click', wholeBlock);
   $('outline-fix').addEventListener('click', () => { const bad = stuck(); bad.forEach((c) => pick(c.id, false)); say(plural(bad.length, 'cell') + ' taken out.'); drawPanel(); });
   $('outline-clear').addEventListener('click', () => { [...picked].forEach((id) => pick(id, false)); say('All cells taken out.'); drawPanel(); });
   $('outline-cancel').addEventListener('click', () => {

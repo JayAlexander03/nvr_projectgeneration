@@ -11,6 +11,7 @@ const { recordSync, getSetting, today, LOCK_KEY } = require('./run');
 const { coveredStates } = require('./stage');
 const { SOURCES: MINE_LISTS } = require('./mines');
 const { applyPending } = require('../land-rules');
+const { CLAIMS_DAY } = require('../claims-day');
 
 const LEVELS = {
   township: { table: 'land.township', id: 'plss_id' },
@@ -318,7 +319,7 @@ async function rebuildStakingPart(db) {
               CASE o.tier WHEN 'large' THEN $2::float8 WHEN 'tracked' THEN $3 WHEN 'untracked' THEN $4 WHEN 'private' THEN $5 ELSE $6 END AS weight
          FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number)
         WHERE c.is_open AND c.claim_type IN ('lode', 'placer')
-          AND c.blm_created >= ((now() AT TIME ZONE 'UTC')::date - $1::int)::timestamp AT TIME ZONE 'UTC'
+          AND c.blm_created >= (${CLAIMS_DAY} - $1::int)::timestamp AT TIME ZONE 'UTC'
      ), placed AS (
        SELECT p.geom, r.weight, count(*) OVER (PARTITION BY p.serial_number) AS parts
          FROM recent r JOIN claims.claim_placement p USING (serial_number) WHERE r.geom IS NULL

@@ -4,7 +4,7 @@
 const { getSetting } = require('./sync/run');
 const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
 const { isBuilt } = require('./sync/targets');
-const { readRanked, readEvidenceRules, PERIODS } = require('./ranked');
+const { readRanked, readEvidenceRules, possibleEvidence, closeAsOf, rankedGround, PERIODS } = require('./ranked');
 const { readStakingSetup } = require('./staking');
 const { readPastSetup, pastOf } = require('./past');
 const { readFallingSetup, fallingAt } = require('./falling-open');
@@ -56,16 +56,12 @@ async function readSetup(db) {
         WHERE source_code = 'blm_claims_open' AND status IN ('ok', 'warning')`
     )
   ).rows[0].at;
-  // How much ranked ground there is per commodity: sections with evidence and open ground.
-  const ground = (
-    await db.query("SELECT substr(key, 3) AS code, count(DISTINCT section_id)::int AS sections FROM app.section_target, jsonb_each(found) WHERE key LIKE 'l\\_%' AND value::int > 0 GROUP BY 1")
-  ).rows;
   // The list is of critical minerals: gold, for one, is not on it.
   const inDeposits = (await db.query('SELECT coalesce(array_agg(DISTINCT mineral_code), ARRAY[]::text[]) AS codes FROM geo.deposit_mineral')).rows[0].codes;
   return {
     inDeposits,
     commodities: commodities.rows,
-    ranked: { built: await isBuilt(db), found: ground, periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), rules: await readEvidenceRules(db) },
+    ranked: { built: await isBuilt(db), asOf: await closeAsOf(db), found: await rankedGround(db), periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), rules: await readEvidenceRules(db), possible: await possibleEvidence(db) },
     staking: await readStakingSetup(db),
     past: await readPastSetup(db),
     falling: await readFallingSetup(db),
@@ -538,20 +534,45 @@ async function readClaim(db, serial) {
   return (await withHolders(db, [claim]))[0];
 }
 
-// Claims by serial number, or by the start of their name. Active claims first.
-async function findClaims(db, text) {
+const COVERED = "(SELECT regexp_split_to_array(trim(value), '\\s*,\\s*') FROM meta.setting WHERE key = 'states')::text[]";
+
+// How a serial number is stored, from the ways it is written: 'NV 101302901', 'nmc-0123456', '101302901', 'AKAA 14166'. None for other text.
+function serialsOf(text) {
+  const m = /^([A-Z]{2,5})?[\s-]*(\d{4,10})$/.exec(String(text ?? '').trim().toUpperCase());
+  if (!m) return [];
+  if (!m[1]) return m[2].length === 9 ? ['AZ', 'CA', 'CO', 'ID', 'MT', 'NM', 'NV', 'OR', 'UT', 'WA', 'WY'].map((s) => s + m[2]) : [];
+  const bare = m[2].replace(/^0+/, '');
+  return [...new Set([m[2], bare, bare.padStart(6, '0')].map((n) => m[1] + n))];
+}
+
+// Claims by serial number, or by the start of their name whatever its spaces and signs, also those BLM lists as closed; `state`: only
+// there. `rank`: -1 the number, 0 the whole name, 1 the start of it; 3 more outside the covered states. Active claims first, then those on the map.
+async function findClaims(db, text, state = null) {
   const q = String(text ?? '').trim();
   if (q.length < 2) return [];
+  const key = (await db.query('SELECT app.claim_key($1) AS key', [q])).rows[0].key;
+  // A name of one letter would be the start of thousands.
+  const isIt = (t) => `(${t}.serial_number = ANY ($1) OR replace(${t}.legacy_serial, ' ', '') = ANY ($1) OR app.claim_key(${t}.claim_name) LIKE $2) AND ($4::text IS NULL OR ${t}.geo_state = $4)`;
   const { rows } = await db.query(
-    `SELECT c.serial_number, c.claim_name, c.claim_type, c.geo_state, c.is_open,
-            c.geom IS NOT NULL OR EXISTS (SELECT 1 FROM claims.claim_placement p WHERE p.serial_number = c.serial_number) AS on_map
-       FROM claims.claim c
-      WHERE c.serial_number = upper($1) OR c.legacy_serial = upper($1) OR upper(c.claim_name) LIKE upper($2) ESCAPE '\\'
-      ORDER BY c.serial_number = upper($1) DESC, c.is_open DESC, c.claim_name, c.serial_number
-      LIMIT 20`,
-    [q, q.replace(/[\\%_]/g, '\\$&') + '%']
+    `WITH found AS (
+       SELECT c.serial_number, c.legacy_serial, c.claim_name, c.claim_type, c.geo_state, c.is_open, NULL::text AS closed, false AS is_listed_closed, c.geom
+         FROM claims.claim c WHERE ${isIt('c')}
+       UNION ALL
+       SELECT k.serial_number, k.legacy_serial, k.claim_name, k.claim_type, k.geo_state, false, k.closed_about::text, true, k.geom
+         FROM claims.closed_claim k WHERE ${isIt('k')} AND NOT EXISTS (SELECT 1 FROM claims.claim c WHERE c.serial_number = k.serial_number)
+     ), ranked AS (
+       SELECT *, CASE WHEN serial_number = ANY ($1) OR replace(legacy_serial, ' ', '') = ANY ($1) THEN -1
+                      ELSE (app.claim_key(claim_name) <> $3)::int + CASE WHEN geo_state = ANY (${COVERED}) THEN 0 ELSE 3 END END AS rank FROM found
+     ), best AS (
+       SELECT *, geom IS NOT NULL OR (NOT is_listed_closed AND EXISTS (SELECT 1 FROM claims.claim_placement p WHERE p.serial_number = ranked.serial_number)) AS on_map FROM ranked
+     )
+     SELECT serial_number, claim_name, claim_type, geo_state, is_open, closed, rank, on_map,
+            CASE WHEN is_listed_closed THEN ST_XMin(geom) END AS west, CASE WHEN is_listed_closed THEN ST_YMin(geom) END AS south,
+            CASE WHEN is_listed_closed THEN ST_XMax(geom) END AS east, CASE WHEN is_listed_closed THEN ST_YMax(geom) END AS north
+       FROM best ORDER BY rank, is_open DESC, on_map DESC, claim_name, serial_number LIMIT 20`,
+    [[q.toUpperCase(), ...serialsOf(q)], key.length < 2 ? null : key + '%', key, state]
   );
   return rows;
 }
 
-module.exports = { WITHDRAWAL_COLUMNS, WITHDRAWAL_RULE, TYPE_NAME, readSetup, readPlace, readClaim, findClaims };
+module.exports = { COVERED, WITHDRAWAL_COLUMNS, WITHDRAWAL_RULE, TYPE_NAME, readSetup, readPlace, readClaim, findClaims, serialsOf };

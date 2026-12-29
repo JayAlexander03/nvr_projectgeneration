@@ -147,7 +147,8 @@ function drawRanking() {
   const since = win === 'recent' ? d.totals.recentSince : d.totals.altSince;
   const unheld = win === 'recent' ? d.totals.unheldRecent : d.totals.unheldAlt;
   $('summary').textContent = claims(d.totals.open) + '. BLM entered ' + count(d.totals[win]) + ' of them in ' + span(days) +
-    ' (since ' + date(since) + '); ' + count(unheld) + ' of those have no holder known yet.';
+    ' before the last copy (since ' + date(since) + '); ' + count(unheld) + ' of those have no holder known yet.';
+  document.querySelector('#show option[value="review"]').textContent = 'Companies to check (' + count(d.stakers.filter((s) => s.reviewStatus === 'provisional').length) + ')';
   $('window-recent').textContent = span(d.days);
   $('window-alt').textContent = span(d.altDays);
   $('new-head').textContent = 'New claims, ' + (days === 365 ? '12 months' : days + ' days');
@@ -176,7 +177,6 @@ function drawRanking() {
     cell(view.sort === 'cap' && !s.marketCapUsd ? '' : String(rank.get(s.key)), 'n'),
     cell([
       el('a', { href: stakerUrl(s) }, s.name),
-      s.reviewStatus === 'provisional' ? el('span', { className: 'tag', title: 'Proposed by the research file and not yet checked by you' }, 'to check') : null,
       s.ruled ? el('span', { className: 'tag', title: 'You looked: it has no parent company' }, 'no parent') : null,
       s.ticker ? el('small', {}, s.ticker + (s.exchange ? ', ' + s.exchange : '')) : null,
       s.companyId && s.isPrivate && !s.ticker ? el('small', {}, 'Private') : null,

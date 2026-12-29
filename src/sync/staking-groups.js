@@ -9,6 +9,7 @@
 const { inTransaction } = require('../db');
 const { recordSync } = require('./run');
 const { stemSql } = require('./inferred-owners');
+const { CLAIMS_DAY } = require('../claims-day');
 
 const PERIODS = [30, 90, 180, 365]; // days, as on the map
 const TOUCHING = 50; // metres: within the error of a shared boundary
@@ -21,7 +22,7 @@ const isBuilt = async (db) => (await db.query('SELECT EXISTS (SELECT 1 FROM app.
 async function rebuildGroups(db, { claimantIds = null } = {}) {
   const asOf = claimantIds ? (await db.query("SELECT to_char(as_of, 'YYYY-MM-DD') AS day FROM app.staking_state")).rows[0].day : (
     await db.query(
-      `SELECT to_char(coalesce((SELECT max(finished_at) FROM meta.sync_run WHERE source_code = 'blm_claims_open' AND status IN ('ok', 'warning')), now()) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day`
+      `SELECT to_char(${CLAIMS_DAY}, 'YYYY-MM-DD') AS day`
     )
   ).rows[0].day;
   await db.query('DROP TABLE IF EXISTS pg_temp.staked');

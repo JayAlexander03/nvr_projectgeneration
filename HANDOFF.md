@@ -113,11 +113,11 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/server.js`, `src/app.js` | `npm start`: pages and data API on http://localhost:3210 |
 | `src/health.js` | What the Data health page shows |
 | `src/tiles.js` | Vector tiles for the map, one layer per address (`/tiles/<layer>/z/x/y.pbf`), built with `ST_AsMVT` and kept in memory until a later sync finishes. The layers and their zoom levels are listed at the top |
-| `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search |
+| `src/explorer.js` | What the Explorer asks for besides tiles: the report on the section clicked, a claim by serial number, claim search. The search box is `src/find.js`, with `src/find-place.js` for townships and `public/coordinates.js` |
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 370 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 420 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -1132,12 +1132,12 @@ The owner's own idea, refined together.
 
 The owner's wish: a view offers only the layers, lists and options that go with what it shows.
 
-- **The table is `OFFERS` in `public/views.js`.** In every view: active claims, candidates, townships and sections, background. Ranked ground: mineral records, deposits, samples, closures, plat check. Recent staking and Closed claims: records and deposits. Falling open: records, deposits, closures, plat check. Open ground and lands: managers, designations, withdrawals of both kinds, plat check, mineral ownership. Geology: faults, geochemistry, geophysics, records, deposits, reports, state survey layers. Private land over federal minerals: managers, mineral ownership. **Active claims and land managers offers every layer**, for a mix of one's own. The commodity stays in every view; in the views of claims it is there for the mineral records.
+- **The table is `OFFERS` in `public/views.js`.** In every view: active claims, candidates, townships and sections, background. Ranked ground: mineral records, deposits, samples, closures, plat check. Recent staking and Closed claims: records and deposits. Falling open: records, deposits, closures, plat check. Open ground and lands: managers, designations, withdrawals of both kinds, plat check, mineral ownership, private land over federal minerals. Geology: faults, geochemistry, geophysics, records, deposits, reports, state survey layers. **Active claims and land managers offers every layer**, for a mix of one's own. The commodity stays in every view; in the views of claims it is there for the mineral records.
 - **A new layer** goes into `GROUPS` (explorer.js), a tick box (explorer.html) and at least one view of `OFFERS`; `test/pages.test.js` checks it.
 - **Ticks are kept per view** (`state.ticks`), as are the stripes and the geophysics picture; candidates, grid and background are ticked for all views at once. What the browser kept from before is the start of each view.
 - **Stripes over ground likely open** can be ticked in Recent staking too, to see what is open beside new claims. Off at first: they cover much of Nevada.
 - **Areas set apart** in Ranked ground and Falling open are edges and names only, off at first: a fill would hide the ranks.
-- **Mineral ownership takes the ground** where ticked: in Open ground and lands the open ground is then striped and the managers are left out, also in the states where ownership is not mapped (the key says so); in Private land over federal minerals it takes the place of the shares from zoom 8 (the managers from zoom 7).
+- **Mineral ownership takes the ground** where ticked: in Open ground and lands the open ground is then striped and the managers are left out, also in the states where ownership is not mapped (the key says so); it takes the place of the shares of private land over federal minerals from zoom 8.
 - **While a candidate is outlined** the withdrawals and the plat check are listed in every view. Areas set apart are not drawn: the cells themselves show what is closed.
 
 ### A click takes the quarter section, 29 December 2026
@@ -1151,6 +1151,64 @@ The owner's wish: the data divides ground by quarter section, the click took the
 - **Of the quarter**: claims, surface, closures, plat checks, mineral ownership, rock, faults, claims falling open, open acres. Partly claimed ground is reckoned again from the claims of that quarter; the four quarters add up to the section. **Of the whole section still**: evidence and closeness, distances to records, deposits and samples, who held it before, the shares under "Likely open". The report says so. Federal land without mapped minerals is reckoned of the quarter, since it decides the answer.
 - **"Outline a candidate here"** begins with the open cells of the quarter.
 - **Over the line**: a shape counts on a quarter from 5% of the quarter, or of its own ground in the section where that is less, or where it is wider than 40 m or lies under the point clicked. 5% alone hid 5 acres of a wilderness. The report always says how many more claims the rest of the section has.
+
+### Safer answers, 29 December 2026
+
+Step 1 of the recommendations after the whole app was tried as a user would (29 December 2026).
+
+- **Green only where a full claim fits.** The answer in the report was green on any open ground whose block had room, also on a section 99.9% private with 0.7 acres open. It is now green only where at least 20.66 acres of the ground clicked are under no claim, and that is at least as much as claims leave over. Otherwise amber: "too little open ground for a full claim" or "partly claimed" (`openGround` in `public/answer.js`). Of the 99,247 gold sections with ranked free ground, 2,512 have less than a claim's worth open and 2,159 are mostly what claims leave.
+- **Room of the ground clicked first, then of its block.** The report gave only that of the block, which can run over many sections.
+- **"Claimed again" is now "Active claims on the same quarter section".** The test only compares shapes, and most claims are drawn as their whole quarter section: of such ground only about 24% was claimed after the closing. "Outline a candidate" is offered there too where likely open ground is left (`open` in `fallingAt`).
+- **Evidence is told out of what there can be.** No gold deposit is on the USGS list, so gold reads "2 of 2 possible kinds of evidence". How many there can be is read from the data and the settings of the Rules page (`possibleEvidence` in `src/ranked.js`), in the report, the keys, the outline and the candidates.
+- The colours of the map and the two rankings did not change. A section with too little open ground is still drawn where its block has room.
+
+### Evidence near new staking, and the whole block, 29 December 2026
+
+Step 2 of the same recommendations. The owner agreed to both, knowing that the filter brings evidence and recent claims onto one map.
+
+- **"Only near new claims"** (Ranked ground, ranked by evidence): touching, or up to 1, 2.5 or 5 km from claims entered in the last 30, 90, 180 days or 12 months. Off by default. It **only hides ground**: rank, colour and room (of the whole block) stay as they are, so the two rankings are still not mixed. The new claims are drawn with it. For gold, 90 days and 1 km leave 4,475 of the 97,896 sections drawn. It does not go together with "Also ground that is not open", whose closeness is not worked out, and it plays no part while a candidate is outlined.
+- **How**: zoomed in, the tiles of `section-target` carry `d30` to `d365` (the ring of `app.section_close`); zoomed out, `GET /api/explorer/near` names the townships and the page keeps the answer for two minutes. No migration and no new sync step. `MAKE` in `src/tiles.js` is part of the tile address: raise it when what tiles hold changes, or a browser keeps the old ones.
+- **The periods count back from the last copy of the claims** (`app.close_state`; see Wording, colours and folding), and the claims drawn with it do too (before, they counted from today, so the two drifted apart until the next sync).
+- **"Take the whole block"** in the outline adds the cells of the block the chosen section lies in: `GET /api/explorer/block`, the roomier of its two blocks as in the report. A cell belongs to it with a quarter or more of its ground on the block. Checked on 89 gold blocks: the cells had room for 4,567 claims where the free blocks say 4,547, and 922 where the partly claimed ones say 890. The list of sections follows the cell last clicked.
+- **A link from the Commodities page** turns the filter off, since its number counts all evidence.
+- Known, from before: one township (NV210470N0450E0) has sections but no outline of its own, so zoomed out it has no colour.
+
+### Alerts that help to choose, and closeness on the cards, 29 December 2026
+
+Step 3 of the same recommendations.
+
+- **What the ground is worth**, under each alert, worked out when the page is read, since it changes after the alert was raised (`GET /api/alerts/ground?ids=`, 40 at a time, about a second). Of new claims, and of a new Notice or Plan: how many sections have likely open ground within 1 km, and the best evidence there per commodity, only of blocks with room for `target_min_claims` (20), as the map draws them. It says where that is beside claims (partly claimed), and names the township where it is not beside most of the claims. Each commodity links to the report of that ground, with the evidence map narrowed to ground near those claims.
+- **Of closed claims**: each is named (five at most), with the acres likely open where BLM maps it, or what covers it (one of the first three lies on military land), and links to its own ground instead of the middle of the township. BLM's closed claims are mostly not in `claims.claim`, so the link goes by place (`?place=lon,lat`), not by serial number.
+- **No news twice**: a staking burst whose every claim is in the alerts of one tracked company is shown as part of that company's alert, counted once, and dismissed and brought back with it. 32 alerts became 30.
+- **`app.alert_claim`** (migration 066) holds the claims each alert was about, as it was raised. The first version worked them out again from the memory of the runs; the review showed how that goes wrong when a name is linked to a company later, a company is replaced or deleted, or BLM adds a claim of the same day.
+- **A link sets its settings for that visit only** (`underLink` in `public/explorer.js`): the period, the room and the like of the owner are kept, until they are changed on the map. Before, an alert's link left the period at 12 months. The commodity of a link is still remembered.
+- **Candidate cards** show the nearest claim of the last 12 months, beside the evidence and never mixed with it. The table says "of 2" where a commodity has only two possible kinds of evidence, as the cards do.
+
+### Search, 29 December 2026
+
+Step 4 of the same recommendations. One box, one request (`GET /api/explorer/find?q=&lon=&lat=`, `src/find.js`), one list with the best answer first; Enter opens the first and says what it was, with a button back to the rest.
+
+- **Names**: towns and other places, mining districts, mines, companies by name or ticker, claimants and claims. A name found whole comes before one that begins that way, and that before one with a word that does; of equals a town, company, district, mine, other place, claimant, claim, and then the nearest to the middle of the map. So "Goldfield" is the town in Nevada, no longer a claim in Alaska. "Goldfield, Nevada" keeps to the state.
+- **Place names** are the USGS's official ones (GNIS, public domain; owner, 29 December 2026): `geo.place_name`, 281,534 names, step `place-names`, read once, for the search box only. Counties, town limits, canals and levees are left out. GNIS gives no size of a town, so a hamlet can come before a company of the same name (Hecla in Arizona before Hecla Mining): the note after Enter has the button to the rest.
+- **Mines** are the records the app has; one that repeats another leads to that one, and says under which other name it was found.
+- **A company or claimant** opens Recent staking with only its claims, and a link to its profile. A company is also found by a claimant name linked to it (Kennecott Exploration is Rio Tinto) and by ticker, one letter too. The active claims are counted as on the Companies page; where fewer can be drawn as its own (another holder is listed first, no known place, outside the covered states), the note says how many.
+- **Ways of writing** that were refused before: `NV 101302901`, a bare or a legacy number, `40°42'N 116°06'W` and other coordinates (`public/coordinates.js`), "NE quarter of section 21, T33N R53E" as the report writes it, `NE¼`, `SW NE`, halves and lots, the written forms of the meridians, a county, and the range before the township. A quarter opens the report on that quarter; a half, a lot or a quarter of a quarter opens what lies around it and says so. Two bare numbers are coordinates only in the West: 7-14 is a claim.
+- **Closed claims** are found too, by name or number. Before, one BLM lists as closed was said not to exist. A claim name is compared without its spaces and signs: BWM 121 is BWM-121.
+- Names are compared by `app.search_key` (migrations 067 and 068): no capitals, accents or points, Mt. is Mount, St. is Saint, Mtns. is Mountains. The extension `pg_trgm` keeps it quick.
+
+### Wording, colours and folding, 29 December 2026
+
+The last step of the plan agreed after the evaluation of 28 December 2026.
+
+- **Private land over federal minerals is a tick, no longer a view** (owner, 29 December 2026): in Open ground and lands, and in the view of every layer. It works as mineral ownership does there: the open ground turns to stripes above it and the managers are left out; zoomed out its shares take the place of those of the open ground. It lies under closures and stripes. Not mapped in Nevada, Arizona, California and Idaho, and the key says which states are.
+- **New claims count back from the last copy of the claims everywhere** (`CLAIMS_DAY` in `src/claims-day.js`): Recent staking, closeness, Companies, the score of staking and the check of the copy. Before, closeness counted from the day of its run and Companies from today, so one company could show two counts. `app.close_state` (migration 069) holds the day of the stored closeness. Payments due and closed claims still go by today.
+- **One count of ranked ground** (`rankedGround` in `src/ranked.js`): the Commodities page and the Explorer count the sections the map draws, in a block with room for the least number of claims (gold 97,896; before 109,427, with blocks too small to be drawn).
+- **No zoom levels in the notes.** A layer that starts closer in says "Zoom in to see them" until it is drawn: an element with `data-from` in the panel, or `closer(zoom)` in `public/explorer.js`.
+- **Township names** come from the tile layer `township-names`: once in the middle of the township, closer in at two, four and nine section corners. Drawn from the shapes, every tile repeated them.
+- **Colours:** the ground of Falling open is stronger, so its green is not lost on a forest, and the dot of a Notice has a light ring in the dark theme.
+- **Folded or gone:** the sources and the recent syncs of Data health (the fold says how many failed or are overdue), and the "to check" tag in the list of companies, which all 209 had; the filter now gives their number. Needs attention says first what a failure means and then what the program said.
+- **Rules** lists the withdrawal types not yet checked under "For you to decide" (69; 27 more are closed for good by law).
+- **An independent review** found 11 faults; all are mended.
 
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 

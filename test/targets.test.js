@@ -7,6 +7,7 @@ const { connect, createPool, inTransaction } = require('../src/db');
 const { createApp } = require('../src/app');
 const { LAND_INPUTS } = require('../src/sync/scores');
 const targets = require('../src/sync/targets');
+const { possibleEvidence } = require('../src/ranked');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 let scratch;
@@ -178,6 +179,16 @@ test('closeness: touching first, by period, stronger with size; other kinds of c
   const some = await all();
   await inTransaction(db, () => targets.rebuildClose(db));
   assert.deepEqual(some, await all());
+
+  // The days count back from the copy of the claims, not from today.
+  const near30 = async () => (await rows('SELECT 1 FROM app.section_close WHERE days = 30')).length;
+  assert.ok(await near30() > 0);
+  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('blm_claims_open', 'ok', now() + interval '40 days')");
+  await inTransaction(db, () => targets.rebuildClose(db));
+  assert.equal(await near30(), 0);
+  assert.deepEqual(await rows("SELECT as_of = ((now() + interval '40 days') AT TIME ZONE 'UTC')::date AS yes FROM app.close_state"), [{ yes: true }]);
+  await db.query("DELETE FROM meta.sync_run WHERE finished_at > now() + interval '30 days'");
+  await inTransaction(db, () => targets.rebuildClose(db));
 });
 
 test('a section without open ground left still tells the claims entered near it', async () => {
@@ -227,6 +238,8 @@ test('the settings of what counts are saved, checked, and change the ranks at on
   const { data } = await send('GET');
   assert.deepEqual([data.samples, data.records.length, data.km], [{ rock: 'evidence', soil: 'evidence', sediment: 'support', concentrate: 'support' }, 6, 2]);
   const l = async (id) => (await target(id))?.l_au ?? null;
+  // No deposit of gold is listed, so two kinds are the most it can have; with sediment as support only a record can lift it.
+  assert.deepEqual((await possibleEvidence(db)).au, { rank: 2, record: true, deposit: false, geochem: true });
   assert.deepEqual([await l('S00'), await l('S50')], [0, 1]);
   const samples = { ...data.samples, sediment: 'evidence' };
   assert.equal((await send('PUT', { samples, records: ['producer'] })).status, 200);
@@ -234,4 +247,47 @@ test('the settings of what counts are saved, checked, and change the ranks at on
   for (const wrong of [{}, { samples }, { samples: { ...samples, rock: 'x' }, records: [] }, { samples, records: ['mine'] }, { samples: { rock: 'off', soil: 'off', sediment: 'support', concentrate: 'off' }, records: [] }]) assert.equal((await send('PUT', wrong)).status, 400);
   assert.equal((await send('PUT', { samples: data.samples, records: data.records })).status, 200);
   assert.deepEqual([await l('S00'), await l('S50')], [0, 1]);
+});
+
+test('evidence near new claims: ranks and room as without it, only the ground further away left out', async () => {
+  for (const [i, col] of [0, 1, 2, 3].entries()) await mine('m' + i, 'Gold', point(col, 0));
+  await mine('far', 'Gold', point(5, 1));
+  await claim('N', at(0, 1, 0, 0.8, 0.1, 0.1), { days: 20 }); // on S01, about 1.3 km north of S00
+  await claim('O', at(5, 0, 0, 0, 0.1, 0.1), { days: 120 });
+  await run();
+  const ask = async (what) => { const r = await fetch(base + '/api/explorer/near?' + new URLSearchParams({ commodity: 'au', days: 90, ring: 1, least: 1, ...what })); return { status: r.status, data: await r.json() }; };
+  // Reckoned a second way: from the distances themselves.
+  const expected = async (days, metres, least) => (await rows(
+    "SELECT s.plss_id AS t, count(DISTINCT section_id)::int AS n FROM app.section_target g JOIN land.section s USING (section_id) JOIN app.section_open o USING (section_id, part) WHERE (found->>'l_au')::int > 0 AND (found->>'r_au')::int >= $3 AND EXISTS (SELECT 1 FROM claims.claim c WHERE c.blm_created >= now() - ($1::int + 0.5) * interval '1 day' AND ST_DWithin(c.geom::geography, o.geom::geography, $2)) GROUP BY 1 ORDER BY 1", [days, metres, least]));
+  for (const [days, ring, metres] of [[90, 1, 5000], [90, 2, 2500], [90, 3, 1000], [180, 1, 5000], [180, 3, 1000], [30, 4, 50]]) {
+    const { data } = await ask({ days, ring });
+    const should = await expected(days, metres, 1);
+    assert.deepEqual([data.sections, data.townships.map(([id]) => id).sort()], [should.reduce((n, r) => n + r.n, 0), should.map((r) => r.t)], days + ' days, ring ' + ring);
+  }
+  assert.ok((await ask({ ring: 3 })).data.sections < (await ask({ ring: 1 })).data.sections);
+  assert.deepEqual((await ask({ least: 99999 })).data, { sections: 0, carried: 0, townships: [] }, 'no block has that much room');
+  for (const wrong of [{ commodity: 'xx' }, { commodity: "au' OR 1" }, { days: 91 }, { ring: 0 }, { ring: 5 }, { least: 0 }, { least: '' }]) assert.equal((await ask(wrong)).status, 400, JSON.stringify(wrong));
+});
+
+test('the block of a section runs over the sections of its rank side by side, and no others', async () => {
+  // Rank 1 on S00, S10 and S20; S30 has two kinds, so it is a block of its own; S50 lies in another township.
+  await db.query('DELETE FROM app.section_evidence');
+  await run();
+  for (const [id, facts] of [['S00', 1], ['S10', 1], ['S20', 64], ['S30', 65], ['S50', 1]]) await db.query("INSERT INTO app.section_evidence VALUES ($1, 'au', $2)", [id, facts]);
+  await inTransaction(db, () => targets.rebuildBlocks(db));
+  const block = async (section, commodity = 'au') => { const r = await fetch(base + '/api/explorer/block?' + new URLSearchParams({ section, commodity })); return { status: r.status, ...await r.json() }; };
+  const one = await block('S10');
+  assert.deepEqual([one.part, one.sections], ['free', ['S00', 'S10', 'S20']]);
+  near(one.room, (3 * 640) / 20.66, 4);
+  // Of the stored cells, those with a quarter or more on the block, whatever a claim touches.
+  assert.deepEqual(one.cells, []);
+  await db.query(`INSERT INTO land.quarter_quarter (qq_id, plss_id, section_id, label, is_approximate, acres, geom) VALUES ('in', 'T1', 'S10', 'NENE', false, 40, ${at(1, 0, 0, 0, 0.25, 0.25)}), ('off', 'T1', 'S30', 'NENE', false, 40, ${at(3, 0, 0, 0, 0.25, 0.25)}), ('edge', 'T1', 'S20', 'Part 1', true, 40, ${at(2, 0, 0, -0.9, 0.25, 1)})`);
+  assert.deepEqual((await block('S10')).cells, ['in']);
+  await db.query("DELETE FROM land.quarter_quarter WHERE qq_id IN ('in', 'off', 'edge')");
+  assert.deepEqual((await block('S00')).sections, one.sections, 'the same from any of its sections');
+  assert.deepEqual((await block('S30')).sections, ['S30']);
+  assert.deepEqual((await block('S50')).sections, ['S50']);
+  assert.deepEqual([(await block('S40')).part, (await block('S40')).sections], [null, []], 'no evidence, no block');
+  assert.deepEqual((await block('nowhere')).sections, []);
+  assert.equal((await block('S10', 'xx')).status, 400);
 });

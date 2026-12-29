@@ -94,7 +94,7 @@ function drawBackup(add) {
   $('backup').textContent = at
     ? 'Last backup ' + dateTime(at) + ', ' + count(Math.round(bytes / 1e6)) + ' MB, in ' + folder + '.'
     : 'No backup in ' + folder + (error ? ' (' + error + ').' : '.');
-  if (health.scheduledFailure) add('The sync that Windows started on ' + dateTime(health.scheduledFailure.at) + ' failed.', health.scheduledFailure.message);
+  if (health.scheduledFailure) add('The sync that Windows started on ' + dateTime(health.scheduledFailure.at) + ' failed.', 'The app goes on with the data it had. Windows tries again the next day, or use Run sync.', items, health.scheduledFailure.message);
   if (!at) add('There is no backup of the database.', 'Candidates, comments and companies cannot be synced again. Check that the drive is connected, then run: npm run backup');
   else if (Date.now() - new Date(at) > 3 * 24 * 3600 * 1000) add('The last backup is from ' + date(at) + '.', 'Check that the drive is connected, then run: npm run backup. The file backup.log in ' + folder + ' says what went wrong.');
 }
@@ -110,9 +110,10 @@ function drawChecks() {
 function drawAttention() {
   const items = [];
   const notes = [];
-  const add = (title, text, list = items) => list.push(el('li', {}, el('strong', {}, title), ' ' + text));
+  // What it means for the map comes first; what the source or the program said, last.
+  const add = (title, text, list = items, said = null) => list.push(el('li', {}, el('strong', {}, title), ' ' + text, said ? el('span', { className: 'said-by' }, 'What went wrong: ' + said) : null));
   drawBackup(add);
-  if (sync && sync.lastError && !sync.running) add('The last sync stopped.', sync.lastError);
+  if (sync && sync.lastError && !sync.running) add('The last sync stopped before its end.', 'The app goes on with the data it had. Run it again.', items, sync.lastError);
   for (const s of health.sources.filter((x) => x.built)) {
     if (!s.latest) {
       add(s.title + ': not loaded yet.', 'Nothing in the app takes it into account.');
@@ -120,9 +121,10 @@ function drawAttention() {
     }
     const { status, message } = s.latest;
     if (isBad(status)) {
-      add(s.title + ': ' + RESULTS[status].toLowerCase() + '.',
-        (message && message !== 'interrupted' ? message + ' ' : '') +
-        (s.lastGood ? 'The app is still using the data from ' + date(s.lastGood.finished_at) + '.' : 'There is no earlier data.'));
+      add(s.title + (status === 'failed' ? ': could not be updated.' : ': the update was cut off.'),
+
+        (s.lastGood ? 'The app goes on with the copy of ' + date(s.lastGood.finished_at) + '. The next sync tries again.' : 'There is no earlier copy, so nothing in the app takes it into account. The next sync tries again.'),
+        items, message && message !== 'interrupted' ? message : null);
     }
     // The warnings of the data in use, also when a later attempt failed.
     if (s.lastGood && s.lastGood.status === 'warning') {
@@ -182,6 +184,11 @@ function drawSources() {
       el('td', { className: 'when' }, good ? dateTime(good.finished_at) : ''),
       ...['rows_read', 'rows_new', 'rows_changed', 'rows_closed'].map((k) => el('td', { className: 'n' }, count(good && good[k]))));
   }));
+  const built = health.sources.filter((s) => s.built);
+  const wrong = built.filter((s) => s.latest && isBad(s.latest.status)).length;
+  const none = built.filter((s) => !s.latest).length;
+  const late = built.filter((s) => s.isDue && !s.often && s.lastGood && !isBad(s.latest.status) && s.latest.status !== 'running').length;
+  $('sources-sum').textContent = [count(built.filter((s) => s.lastGood).length) + ' copied', wrong > 0 ? wrong + ' could not be updated' : null, late > 0 ? late + ' overdue' : null, none > 0 ? none + ' not loaded yet' : null, wrong + late + none === 0 ? 'none failed or overdue' : null].filter(Boolean).join(', ');
   const planned = health.sources.filter((s) => !s.built);
   $('planned').hidden = planned.length === 0;
   $('planned').querySelector('summary').textContent = planned.length + ' more sources are listed but not copied yet';
@@ -189,6 +196,8 @@ function drawSources() {
 }
 
 function drawRuns() {
+  const wrong = health.runs.filter((r) => isBad(r.status)).length;
+  $('runs-sum').textContent = 'the last ' + health.runs.length + ', ' + (wrong === 0 ? 'none failed' : wrong + ' failed or cut off');
   fillTable('runs', health.runs.map((r) => el('tr', {},
     el('td', { className: 'when' }, dateTime(r.started_at)),
     el('td', {}, r.title),

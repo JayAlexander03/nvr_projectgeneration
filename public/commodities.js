@@ -208,7 +208,7 @@ function drawMarket() {
     hasMonthly ? el('span', {}, 'Monthly averages: ', el('a', { href: 'https://www.worldbank.org/en/research/commodity-markets', rel: 'noreferrer', target: '_blank' }, 'World Bank Commodity Price Data (The Pink Sheet)'), ', ',
       el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', rel: 'noreferrer', target: '_blank' }, 'CC BY 4.0'), readOn(m.monthly) + '; metals sold by the pound are converted from metric tons. A month is out in the first days of the next. ') : null,
     hasDaily ? 'Daily prices: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named' + readOn(m.daily) + '. It can date a price to its next working day. ' : null,
-    'The changes are worked out here. Ranked ground counts the sections with evidence and likely open ground; the link shows them on the map. A price ranks nothing.'].filter(Boolean));
+    'The changes are worked out here. Ranked ground counts the sections with evidence and likely open ground in a block with room for enough claims, as the map draws them; the link shows them. A price ranks nothing.'].filter(Boolean));
 }
 
 function drawPrices() {

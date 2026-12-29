@@ -215,6 +215,11 @@ test('a place lists its closed claims with the ground now and the last holder li
     ['K3', daysAgo(91), 'blm_modified', 'partly', null],
   ]);
   assert.deepEqual([all.claims[2].name, all.claims[2].type], ['k1 renamed', 'lode']);
+  // Active claims cover the ground of K2, but likely open ground is left beside them.
+  assert.ok(all.claims.every((c) => c.open === false), 'no open ground worked out');
+  await db.query(`INSERT INTO app.section_open SELECT 'S', 'partly', 'NV', 20, 20, 40, geom, NULL FROM claims.closed_claim WHERE serial_number = 'K2'`);
+  assert.equal((await at(box(-117, 39, 0.1))).claims.find((c) => c.serial === 'K2').open, true);
+  await db.query('DELETE FROM app.section_open');
   // A neighbour that shares only its edge (k2 begins where this box ends) is not on it; a point lies on what covers it.
   assert.deepEqual((await at(box(-116.99, 39.01))).claims.map((c) => c.serial), ['K1']);
   assert.deepEqual((await at({ type: 'Point', coordinates: [-116.985, 39.015] })).claims.map((c) => c.serial), ['K1']);

@@ -271,3 +271,86 @@ test('the page reads the alerts, and the owner dismisses them and brings them ba
   const kept = (await send('/api/alerts?show=all&kind=company_stakes')).data.alerts;
   assert.deepEqual(kept.map((a) => [a.companyId, a.detail.company]), [[null, 'Big Gold'], [null, 'Big Gold']]);
 });
+
+test('a burst of one tracked company is part of its alert, and the ground of an alert is told as it is now', async () => {
+  const C = 'NV210290N0480E0';
+  const square = (x, y, w, h = w) => `ST_Multi(ST_MakeEnvelope(${x}, ${y}, ${x + w}, ${y + h}, 4326))`;
+  await db.query(`INSERT INTO land.township (plss_id, state, label, geom) VALUES ('${C}', 'NV', '29N 48E', ${square(-117, 40, 0.1)})`);
+  const solo = (await db.query("INSERT INTO claims.company (name) VALUES ('Solo Gold') RETURNING id")).rows[0].id;
+  const holder = (await db.query("INSERT INTO claims.claimant (name_raw, name_norm, customer_id, is_masked, company_id, company_basis) VALUES ('SOLO', 'SOLO', 'solo', false, $1, 'owner') RETURNING id", [solo])).rows[0].id;
+  for (const s of ['S1', 'S2', 'S3', 'S4']) await claim(s, 1, C, holder);
+  await db.query(`UPDATE claims.claim SET geom = ${square(-116.99, 40.01, 0.01)} WHERE serial_number LIKE 'S_'`);
+  // Another of its claims lies far away: the ground between the two is not looked at, nor that beyond 1 km (0.009 of a degree of latitude).
+  await claim('S9', 1, B, holder);
+  await db.query(`UPDATE claims.claim SET geom = ${square(-116.95, 39.15, 0.002)} WHERE serial_number = 'S9'`);
+  await syncClaimOwners(db);
+  // Three closed claims: on open ground, on ground left beside claims, on military land.
+  for (const s of ['G1', 'G2', 'G3']) await closedClaim(s, 1, C, 0);
+  await db.query(`UPDATE claims.closed_claim k SET geom = v.g FROM (VALUES ('G1', ${square(-116.98, 40.01, 0.01)}), ('G2', ${square(-116.96, 40.05, 0.01)}), ('G3', ${square(-116.92, 40.08, 0.01)})) AS v (id, g) WHERE k.serial_number = v.id`);
+  await db.query(`INSERT INTO land.surface (agency_code, land_class, geom) VALUES ('DOD', 'excluded', ${square(-116.93, 40.07, 0.03)})`);
+  await db.query(`INSERT INTO land.section (section_id, plss_id, state, label, geom) VALUES ('N1', '${C}', 'NV', '1', ${square(-116.98, 40.01, 0.01)}), ('N2', '${C}', 'NV', '2', ${square(-116.96, 40.05, 0.01)}), ('N3', '${C}', 'NV', '3', ${square(-116.97, 39.6, 0.01)})`);
+  await db.query(`INSERT INTO app.section_open (section_id, part, state, acres, acres_nm, land_acres, geom) VALUES ('N1', 'free', 'NV', 230, 230, 230, ${square(-116.98, 40.01, 0.01)}),
+    ('N2', 'partly', 'NV', 23, 23, 230, ${square(-116.96, 40.05, 0.01)}), ('N3', 'free', 'NV', 230, 230, 230, ${square(-116.97, 39.6, 0.01)})`);
+  await db.query(`INSERT INTO app.section_target VALUES ('N1', 'free', '{"l_au": 1, "r_au": 25, "l_cu": 0, "r_cu": 25, "l_ag": 2, "r_ag": 19}'), ('N2', 'partly', '{"l_au": 2, "r_au": 25}'), ('N3', 'free', '{"l_au": 3, "r_au": 50, "l_ag": 3, "r_ag": 50}')`);
+  await syncAlerts(db);
+
+  const open = (await send('/api/alerts')).data;
+  assert.equal(open.open, 2, 'the company, with its burst, and the closed claims');
+  assert.deepEqual([open.matching, open.alerts.length], [2, 2]);
+  assert.equal((await send('/api/alerts/count')).data.open, 2);
+  const company = open.alerts.find((a) => a.kind === 'company_stakes');
+  const closed = open.alerts.find((a) => a.kind === 'ground_open');
+  assert.deepEqual([company.n, company.parts.map((p) => [p.kind, p.n, p.label, p.state])], [5, [['township_burst', 4, 'T29N R48E', 'NV']]]);
+  assert.deepEqual(closed.parts, []);
+  assert.deepEqual((await send('/api/alerts?kind=township_burst')).data.alerts.map((a) => a.id), [company.id], 'found under either kind');
+
+  // Nothing is said of the ground before it is ranked.
+  assert.deepEqual((await send('/api/alerts/ground?ids=' + company.id)).data, { ranked: false, possible: {}, ground: {} });
+  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('cell_targets', 'ok', now())");
+  const { data } = await send('/api/alerts/ground?ids=' + company.id + ',' + closed.id);
+  const [near, fell] = [data.ground[company.id], data.ground[closed.id]];
+  assert.equal(near.sections, 1);
+  assert.deepEqual(near.evidence.map((e) => [e.code, e.rank, e.partly, e.township]), [['au', 1, false, null]], 'samples that only support are not evidence, nor is ground far away or without room');
+  assert.ok(Math.abs(near.at.lon + 116.985) < 0.006 && Math.abs(near.at.lat - 40.015) < 0.006, 'where most of the claims lie');
+  assert.deepEqual([fell.open, fell.more, fell.claims.map((c) => [c.serial, Math.round(c.partly / c.acres * 10) / 10, c.free > 200, c.manager])],
+    [2, 0, [['G1', 0, true, null], ['G2', 0.1, false, null], ['G3', 0, false, 'DOD']]]);
+  assert.deepEqual(fell.evidence.map((e) => [e.code, e.rank, e.partly]), [['au', 2, true]]);
+  // One that has an active claim on it again is left out.
+  await db.query("UPDATE claims.closed_claim SET open_share = 1 WHERE serial_number = 'G1'");
+  assert.deepEqual((await send('/api/alerts/ground?ids=' + closed.id)).data.ground[closed.id].claims.map((c) => c.serial), ['G2', 'G3']);
+  for (const ids of ['', 'x', '1;2', Array.from({ length: 61 }, (_, i) => i + 1).join(',')]) assert.equal((await send('/api/alerts/ground?ids=' + ids)).status, 400);
+
+  // Better ground beside the one claim far away is named by its township.
+  await db.query(`UPDATE land.section SET plss_id = '${B}', geom = ${square(-116.95, 39.155, 0.01)} WHERE section_id = 'N3'`);
+  await db.query(`UPDATE app.section_open SET geom = ${square(-116.95, 39.155, 0.01)} WHERE section_id = 'N3'`);
+  const far = (await send('/api/alerts/ground?ids=' + company.id)).data.ground[company.id];
+  assert.deepEqual([far.sections, far.evidence.map((e) => [e.code, e.rank, e.township])], [2, [['au', 3, 'T27N R48E'], ['ag', 3, 'T27N R48E']]]);
+
+  // Dismissed and brought back together.
+  assert.deepEqual((await send('/api/alerts/' + company.id + '/dismiss', { method: 'POST' })).data, { open: 1 });
+  assert.equal((await rows("SELECT count(*)::int AS n FROM app.alert WHERE plss_id = $1 AND kind = 'township_burst' AND dismissed_at IS NOT NULL", [C]))[0].n, 1);
+  assert.deepEqual((await send('/api/alerts/' + company.id + '/restore', { method: 'POST' })).data, { open: 2 });
+  assert.deepEqual((await send('/api/alerts/dismiss', { method: 'POST', body: { ids: [company.id] } })).data, { dismissed: 1, open: 1 });
+  assert.deepEqual((await send('/api/alerts/' + company.id + '/restore', { method: 'POST' })).data, { open: 2 });
+  // Later claims of the same days change nothing of what an alert was about; nor does a company that is gone.
+  await claim('S5', 1, C, holder);
+  await claim('S6', 1, C, lone);
+  // A burst of a name linked to the company afterwards is no part of its alert: the company's alert was never about it.
+  const D = 'NV210300N0480E0';
+  await db.query(`INSERT INTO land.township (plss_id, state, label, geom) VALUES ('${D}', 'NV', '30N 48E', ${square(-117, 40.1, 0.1)})`);
+  const other = (await db.query("INSERT INTO claims.claimant (name_raw, name_norm, customer_id, is_masked) VALUES ('OTHER', 'OTHER', 'other', false) RETURNING id")).rows[0].id;
+  for (const s of ['O1', 'O2', 'O3', 'O4']) await claim('D' + s, 1, D, other, { heldFor: 200 });
+  await syncClaimOwners(db);
+  await syncAlerts(db);
+  await db.query("UPDATE claims.claimant SET company_id = $1, company_basis = 'owner' WHERE id = $2", [solo, other]);
+  await claim('S7', 1, B, holder);
+  await syncClaimOwners(db);
+  await syncAlerts(db);
+  const told = async () => (await send('/api/alerts')).data.alerts.map((a) => [a.kind, a.n, a.parts.map((p) => p.n)]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : b[1] - a[1]));
+  const want = [['company_stakes', 5, [4]], ['company_stakes', 1, []], ['company_stakes', 1, []], ['ground_open', 3, []], ['township_burst', 4, []]];
+  assert.deepEqual(await told(), want);
+  await db.query('UPDATE claims.claimant SET company_id = NULL, company_basis = NULL WHERE company_id = $1', [solo]);
+  await db.query('DELETE FROM claims.company WHERE id = $1', [solo]);
+  assert.deepEqual(await told(), want);
+  assert.equal((await send('/api/alerts/ground?ids=' + company.id)).data.ground[company.id].sections, 2);
+});

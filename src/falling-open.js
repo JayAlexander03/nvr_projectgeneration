@@ -13,8 +13,8 @@ const { readFilters } = require('./claim-filters');
 
 const TODAY = "(now() AT TIME ZONE 'UTC')::date";
 const STATES = "string_to_array((SELECT replace(value, ' ', '') FROM meta.setting WHERE key = 'states'), ',')";
-// Share of a closed claim's shape under active claims: below the first it counts
-// as free, from the second as claimed again.
+// Share of a closed claim's shape under the shapes of active claims: below the first it counts as free, from the second as
+// covered. BLM draws most claims as their whole quarter section, so covered does not mean that the ground was claimed again.
 const OPEN_BELOW = 0.1;
 const CLAIMED_FROM = 0.9;
 const GROUND = `CASE WHEN k.open_share IS NULL THEN 'unknown' WHEN k.open_share < ${OPEN_BELOW} THEN 'free'
@@ -23,10 +23,12 @@ const GROUND = `CASE WHEN k.open_share IS NULL THEN 'unknown' WHEN k.open_share 
 const CLOSED = `k.geo_state = ANY (${STATES}) AND NOT EXISTS (SELECT 1 FROM claims.claim c WHERE c.serial_number = k.serial_number AND c.is_open)`;
 const day = (column) => `to_char(${column}, 'YYYY-MM-DD')`;
 const LISTED = 25;
+const OPEN_FROM_ACRES = 0.5; // smaller pieces are where two maps do not line up
+const LEAST_OPEN = OPEN_FROM_ACRES * 4046.8564224; // square metres
 
 const refuse = (message) => Object.assign(new Error(message), { status: 400 });
 
-// Claims per township: closed ones as [plss_id, free, partly, claimed again], overdue ones as [plss_id, claims].
+// Claims per township: closed ones as [plss_id, free, partly, covered], overdue ones as [plss_id, claims].
 async function readFalling(db, query) {
   const list = query.list ?? 'closed';
   if (!['closed', 'overdue'].includes(list)) throw refuse('That is not a list the map offers.');
@@ -71,6 +73,7 @@ const LAST_HOLDER = `LEFT JOIN LATERAL (
 
 // The closed and the overdue claims on `here` (SQL of a section or a point, with its `args`), the latest closed and the longest overdue first.
 // A neighbour that only shares an edge is left out.
+// `open`: of a closed claim, whether likely open ground is left where it lay, also beside the claims there.
 // `counts`: SQL of another test of what lies on it.
 async function fallingAt(db, here, args, counts = (geom) => `ST_Area(ST_Intersection(${geom}, a.geom)::geography) >= 25`) {
   const masked = await getSetting(db, 'masked_claimant_label');
@@ -79,6 +82,7 @@ async function fallingAt(db, here, args, counts = (geom) => `ST_Area(ST_Intersec
   const closed = (
     await db.query(
       `SELECT k.serial_number AS serial, k.claim_name AS name, k.claim_type AS type, ${day('k.closed_about')} AS closed, k.closed_basis AS basis, ${GROUND} AS ground,
+              EXISTS (SELECT 1 FROM app.section_open o WHERE ST_Intersects(o.geom, k.geom) AND ST_Area(ST_Intersection(o.geom, k.geom)::geography) >= ${LEAST_OPEN}) AS open,
               CASE WHEN holder.is_masked THEN ${label} ELSE holder.name END AS holder, count(*) OVER ()::int AS total
          FROM ${here} a JOIN claims.closed_claim k ON ${on('k.geom')} ${LAST_HOLDER}
         WHERE ${CLOSED} ORDER BY k.closed_about DESC, k.serial_number DESC LIMIT ${LISTED}`,
@@ -110,4 +114,4 @@ async function readFallingSetup(db) {
   return { ...rows[0], days: Number(await getSetting(db, 'activity_window_days')), altDays: Number(await getSetting(db, 'activity_window_alt_days')) };
 }
 
-module.exports = { readFalling, fallingAt, readFallingSetup, GROUND, CLOSED, TODAY, STATES, OPEN_BELOW, CLAIMED_FROM };
+module.exports = { readFalling, fallingAt, readFallingSetup, GROUND, CLOSED, TODAY, STATES, OPEN_BELOW, CLAIMED_FROM, OPEN_FROM_ACRES };

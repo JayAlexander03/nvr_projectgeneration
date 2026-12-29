@@ -1,4 +1,6 @@
-// The Alerts page: what the last syncs raised, until the owner dismisses it.
+// The Alerts page: what the last syncs raised, until the owner dismisses it, and what the ground there is worth now.
+import { AGENCIES } from '/answer.js';
+
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -50,10 +52,13 @@ const CASE = { notice: 'Notice', plan: 'Plan of Operations' };
 const at = (p, zoom = 9) => (p && p.lon !== null && p.lon !== undefined ? '#' + zoom + '/' + p.lat + '/' + p.lon : '');
 const place = (p) => p.label + ', ' + p.state;
 const explorer = (p, text, commodity) => el('a', { href: '/explorer.html' + (commodity ? '?commodity=' + commodity : '') + at(p, 11.5) }, text);
-// An alert stays until it is dismissed, so its links ask for the longer period of the view they lead to.
+// An alert stays until it is dismissed, so its links ask for the longer period of the view they lead to. That holds for the visit only.
 const staking = (query, p, zoom) => '/explorer.html?colour=staking&days=365' + (query ? '&' + query : '') + at(p, zoom);
 const inferredNote = (inferred, n) => (!inferred ? ''
   : ' The holder is inferred from claims of the same name nearby' + (inferred < n ? ' for ' + count(inferred) + ' of them' : '') + '; no listing names it yet.');
+
+// The staking bursts that are the same claims as a company's alert.
+const partText = (a) => (a.parts.length === 0 ? '' : ' Part of this alert: the staking ' + (a.parts.length === 1 ? 'burst' : 'bursts') + ' in ' + a.parts.map((p) => place(p) + ' (' + plural(p.n, 'claim') + ')').join('; ') + '.');
 
 // What one alert says, and where it leads. The wording is the page's; the facts are as stored when it was raised.
 function describe(a) {
@@ -63,10 +68,10 @@ function describe(a) {
     const spread = d.townships === 0 ? '' : ', in ' + plural(d.townships, 'township') + ': ' + where + (d.townships > d.places.length ? ' and others' : '');
     const unplaced = !d.unplaced ? '' : ' ' + (d.unplaced === a.n ? (a.n === 1 ? 'Its' : 'Their') + ' township is not known yet.' : count(d.unplaced) + ' of them ' + (d.unplaced === 1 ? 'has' : 'have') + ' no township known yet.');
     return {
-      text: d.company + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) + spread + '.' + unplaced + inferredNote(d.inferred, a.n),
+      text: d.company + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) + spread + '.' + unplaced + inferredNote(d.inferred, a.n) + partText(a),
       links: [
         a.companyId ? el('a', { href: '/companies.html?company=' + a.companyId }, 'Company profile') : null,
-        a.companyId ? el('a', { href: staking('company=' + a.companyId, d.places[0]) }, 'Its new claims on the map') : null,
+        a.companyId ? el('a', { href: staking('company=' + a.companyId, d.places[0], 11.5), 'data-to': 'claims' }, 'Its new claims on the map') : null,
       ],
     };
   }
@@ -75,15 +80,15 @@ function describe(a) {
     return {
       text: place(d) + ': ' + plural(a.n, 'new claim') + ' entered by BLM ' + days(d.from, d.to) +
         (d.fresh < a.n ? ', ' + count(d.fresh) + ' of them since the last run' : '') + '.' + (who ? ' Lead holders: ' + who + '.' : ''),
-      links: [el('a', { href: staking('', d, 11.5) }, 'Recent staking there')],
+      links: [el('a', { href: staking('', d, 11.5), 'data-to': 'claims' }, 'Recent staking there')],
     };
   }
   if (a.kind === 'ground_open') {
     return {
       text: place(d) + ': ' + plural(a.n, 'claim') + ' closed by BLM ' + (d.from === d.to ? 'about ' + date(d.from) : 'between about ' + date(d.from) + ' and ' + date(d.to)) +
-        (d.acres ? ' (' + count(d.acres) + ' acres on record)' : '') + '. No active claim covers that ground now, or only an edge of it (under 10%). ' +
-        plural(d.openClaims, 'active claim') + ' in the township. Whether the land is open to claims was not checked: click it on the map.',
-      links: [el('a', { href: '/explorer.html?colour=falling&when=alt&free=1' + at(d, 11.5) }, 'The ground on the map')],
+        (d.acres ? ' (' + count(d.acres) + ' acres on record)' : '') + '. No active claim covered that ground, or only an edge of it (under 10%). ' + plural(d.openClaims, 'active claim') + ' in the township.',
+      // For as long as not every claim below has a link of its own.
+      links: [el('a', { href: '/explorer.html?colour=falling&when=all' + at(d, 11.5), 'data-to': 'township' }, 'The ground on the map')],
     };
   }
   if (a.kind === 'candidate_conflict') {
@@ -107,6 +112,80 @@ function describe(a) {
     links: !located ? [] : a.kind === 'operation_new' ? [el('a', { href: staking('operations=1', d, 11.5) }, 'The case on the map')]
       : [explorer(d, 'Where it was, on the Explorer')],
   };
+}
+
+// ------------------------------------------------- what the ground is worth now
+
+const PERIODS = [30, 90, 180, 365]; // those the map offers
+const daysSince = (iso) => Math.ceil((Date.now() - Date.parse(iso + 'T00:00:00Z')) / 86400000);
+const lower = (name) => name.charAt(0).toLowerCase() + name.slice(1);
+const acres = (n) => 'about ' + plural(Math.max(1, Math.round(n)), 'acre');
+
+// 'gold 2 of 2, silver 1 of 3 kinds', each a link to its best ground; `from`: the day of the oldest claims it must be near, if any.
+function evidenceLine(g, from, isSpread = false) {
+  const roomy = 'where a block has room for ' + plural(worth.least, 'claim') + ' or more: ';
+  if (g.evidence.length === 0) return ' Evidence there, ' + roomy + 'none that counts.';
+  const period = from ? PERIODS.find((n) => n >= daysSince(from)) : null;
+  return el('span', {}, ' Evidence there, at best, ' + roomy, ...g.evidence.flatMap((e, i) => [i > 0 ? ', ' : '',
+    el('a', { href: '/explorer.html?colour=ranked&commodity=' + e.code + '&least=' + worth.least + (period ? '&near=3&days=' + period : '') + '&place=' + e.lon + ',' + e.lat }, lower(e.name) + ' ' + e.rank + ' of ' + (worth.possible[e.code] ?? 3)),
+    (isSpread && e.township) || e.partly ? ' (' + [isSpread && e.township ? 'in ' + e.township : null, e.partly ? 'partly claimed' : null].filter(Boolean).join(', ') + ')' : '']), ' kinds.');
+}
+
+function claimLine(c) {
+  const why = [c.manager ? AGENCIES[c.manager] || c.manager : null, c.area || (c.area === '' ? 'a closed area' : null), !c.manager && c.area === null && c.withdrawn ? 'withdrawn land' : null].filter(Boolean).join(', ');
+  const open = c.free + c.partly;
+  return el('li', {}, el('a', { href: '/explorer.html?colour=falling&when=' + (daysSince(c.closed) > 80 ? 'all' : 'alt') + '&place=' + c.lon + ',' + c.lat }, c.name || 'Claim without a name'), ' ' + c.serial + ': ' +
+    (open === 0 ? 'its ground is not open' + (why ? ' (' + why + ')' : '') + '.'
+      : 'BLM maps it on ' + plural(Math.round(c.acres), 'acre') + ', ' + (c.free > 0 ? acres(c.free) + ' of them likely open' : 'none under no claim') +
+        (c.partly > 0 ? (c.free > 0 ? ' and ' : ', but ') + acres(c.partly) + ' left beside active claims: check the county records' : '') + '.'));
+}
+
+// The lines under an alert, once the app has worked them out.
+function groundOf(a) {
+  const g = worth.ground.get(a.id);
+  if (!g) return [];
+  if (!g.claims) {
+    const them = a.kind === 'operation_new' ? 'it' : a.n === 1 ? 'the claim' : 'them';
+    return [el('p', { className: 'ground' }, g.sections === 0 ? 'No likely open ground within 1 km of ' + them + '.' : 'Within 1 km of ' + them + ': likely open ground in ' + plural(g.sections, 'section') + '.',
+      g.sections === 0 ? null : evidenceLine(g, a.kind === 'operation_new' ? null : a.detail.from, a.detail.townships > 1))];
+  }
+  const missing = a.n - g.claims.length - g.more;
+  return [el('ul', { className: 'ground' }, ...g.claims.map(claimLine), g.more > 0 ? el('li', {}, 'And ' + plural(g.more, 'more claim') + '.') : null,
+    missing > 0 ? el('li', {}, plural(missing, 'claim') + ' no longer listed here: an active claim lies there now, or BLM shows it open again.') : null),
+  g.open > 0 ? el('p', { className: 'ground' }, evidenceLine(g, null)) : null].filter(Boolean);
+}
+
+const worth = { ground: new Map(), possible: {}, least: 1, problem: null }; // by alert, kept while the page is open; null where there is nothing to say
+const HAVE_GROUND = ['company_stakes', 'township_burst', 'ground_open', 'operation_new'];
+let reading = false;
+async function readWorth() {
+  if (reading) return;
+  reading = true;
+  try {
+    for (;;) {
+      const next = (latest?.alerts ?? []).filter((a) => HAVE_GROUND.includes(a.kind) && !worth.ground.has(a.id)).slice(0, 40).map((a) => a.id);
+      if (next.length === 0) break;
+      const answer = await ask('/api/alerts/ground?ids=' + next.join(','));
+      worth.possible = answer.possible;
+      worth.least = answer.least ?? 1;
+      for (const id of next) worth.ground.set(id, answer.ground[id] ?? null);
+      next.forEach(drawWorth);
+    }
+    worth.problem = null;
+  } catch (err) { worth.problem = 'What the ground is worth could not be read: ' + err.message; }
+  reading = false;
+  $('worth').textContent = worth.problem ?? '';
+}
+function drawWorth(id) {
+  const box = $('ground-' + id);
+  const a = latest?.alerts.find((x) => x.id === id);
+  if (!box || !a) return;
+  box.replaceChildren(...groundOf(a));
+  const listed = worth.ground.get(id)?.claims;
+  if (listed?.length > 0 && worth.ground.get(id).more === 0) box.parentNode.querySelector('.links')?.remove();
+  // To the claims themselves, not to the middle of their township.
+  const where = worth.ground.get(id)?.at;
+  if (where) for (const link of box.parentNode.querySelectorAll('a[data-to="claims"]')) link.href = link.getAttribute('href').split('#')[0] + at(where, 12);
 }
 
 let latest = null;
@@ -153,8 +232,10 @@ function draw() {
       return el('li', { className: a.dismissed ? 'dismissed' : null },
         el('div', {},
           el('span', { className: 'tag kind ' + a.kind }, KINDS[a.kind]),
+          a.parts.length > 0 ? el('span', { className: 'tag kind' }, KINDS[a.parts[0].kind]) : null,
           a.dismissed ? el('span', { className: 'tag' }, 'dismissed') : null,
           el('p', { id: 'alert-' + a.id }, text),
+          el('div', { id: 'ground-' + a.id }),
           kept.length > 0 ? el('p', { className: 'links' }, ...kept.flatMap((link, i) => (i === 0 ? [link] : [' · ', link]))) : null),
         el('button', { type: 'button', className: 'plain', 'data-alert': a.id, 'aria-describedby': 'alert-' + a.id, onclick: () => toggle(a) }, a.dismissed ? 'Bring back' : 'Dismiss'));
     })),
@@ -172,6 +253,8 @@ async function refresh() {
     if (mine !== asked) return;
     latest = answer;
     draw();
+    latest.alerts.forEach((a) => drawWorth(a.id));
+    readWorth();
     changed(answer.open);
   } catch (err) {
     if (mine !== asked) return;
