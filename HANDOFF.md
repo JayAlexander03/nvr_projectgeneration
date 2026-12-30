@@ -1037,7 +1037,7 @@ The last part of step 4, built after step 5. With it all five steps are built.
 
 Asked for by the owner once the five steps were built. The two pages are gone from the app; git history has them (up to commit `800bb72`).
 
-- **Falling open is a view of its own** (`public/falling.js`): "Closed lately" (90 days, 12 months or all stored, a bar per month) or "Payment overdue, may lapse". Closed ground is green where no active claim lies on it now, yellow where claims lie on part, grey where it is claimed again. Below zoom 9 (closed) or 10 (overdue) each township has one colour, from `GET /api/explorer/falling`; a click zooms in. From there closed claims are drawn as ground: BLM maps many claims on the same quarter sections, so the tile layer `falling-ground` holds each shape once. Stripes show what is likely open: no active claim is not the same as open.
+- **Falling open is a view of its own** (`public/falling.js`): "Closed lately" (90 days, 12 months or all stored, a bar per month) or "Payment overdue, may lapse". Closed ground is blue (green until 30 December 2026) where no active claim lies on it now, yellow where claims lie on part, grey where it is claimed again. Below zoom 9 (closed) or 10 (overdue) each township has one colour, from `GET /api/explorer/falling`; a click zooms in. From there closed claims are drawn as ground: BLM maps many claims on the same quarter sections, so the tile layer `falling-ground` holds each shape once. Stripes show what is likely open: no active claim is not the same as open.
 - **The report** has a part "Falling open", first in this view and folded in the others: closed and overdue claims of the section, with a button that outlines a candidate on the ground of a closed one.
 - **Recent staking gained** (changed the day after, see "Recent staking in steps") "Located in one year" (1980 to this year, a bar per year, claims still active only) and "Only some claims": one company or claimant, claim type, group of holders. In one year there are no group outlines: a dot per holder and township to zoom 10, then the claims. The filters are not remembered between sessions, so nothing stays hidden unseen. Falling open has the claim type, and the group of holders for overdue claims only.
 - **A claim counts under its lead holder** everywhere now. The Activity page also counted it for a second holder; on 28 December no claim of the last 12 months had a second company, but seven claimants without a company held 185 of them only beside a leader. Under a chosen company or claimant the panel says how many of its claims are shown under others, and whose.
@@ -1272,6 +1272,15 @@ The owner's choice, sixth of the list from the usability review: an old setting 
 - **It puts back the view on the map**: its settings, its layer ticks, its geophysics picture, and what every view shares (candidates, grid, background, the colour of the claims). The commodity, the view, the place on the map and the folding of the panel stay. A setting that two views share, such as the period of Ranked ground and Recent staking, is put back for both. There is no undo.
 - It also clears the owner's kept setting where a link from Alerts had set another for the visit; otherwise the old one would return with the next visit.
 - What is usual, and which view has which setting, is in `USUAL` and `SETTINGS` of `public/views.js`. **A new setting goes in both, and in `changes` or `foldedChanges` of `public/explorer.js`**, or the button will not know it.
+
+### The signs cleared up, 30 December 2026
+
+The owner's choice, fifth of the list from the usability review.
+
+- **Falling open has no green any more.** Ground without an active claim is a clear blue (`#0091b3`), as the forests of the background map are green. Purple and red are closures, and orange is evidence, so those were out. By measure it stands further from the forest and from the yellow than the green did, also for red-green colour blindness; it is nearer than the green was to the grey and to the dots of mineral records, which keep their white ring.
+- **One entry for "May not be open: check the Master Title Plat"** (`#check-key`), not two in Open ground and lands. Areas set apart that need the check now have the dashed gold edge of the gold stripes (layer `lands-check`), and the entry shows whichever of the two signs is on the map. The tag of a candidate and the note of an outline say "may not be open" too.
+- **The Geochemistry line of the report** reads "township figure 52 of 100, not evidence".
+- Left as they are: orange and blue mean other things in Ranked ground than in Recent staking, whose colours are the owner's choice.
 
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 

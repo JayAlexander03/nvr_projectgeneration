@@ -123,6 +123,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .swatch.tier-untracked { background: color-mix(in srgb, var(--map-untracked) 75%, var(--map-paper)); border-color: var(--map-untracked); }
 .swatch.tier-private { background: color-mix(in srgb, var(--map-individual) 75%, var(--map-paper)); border-color: var(--map-individual); }
 .swatch.tier-none { background: color-mix(in srgb, var(--map-site) 75%, var(--map-paper)); border-color: var(--map-site); }
+#check-edge { background: #fff; border: 2px dashed var(--map-check); }
 .swatch.plat-check { background: repeating-linear-gradient(45deg, var(--map-check-stripe) 0 1.5px, #fff 1.5px 6px); border: 2px dashed var(--map-check); }
 .swatch.open-withdrawal { background: #efeae0; border: 2px dotted var(--map-opened); }
 .swatch.claim-site { background: color-mix(in srgb, var(--map-site) 35%, var(--map-paper)); border-color: var(--map-site); }
@@ -189,6 +190,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #panel .group .key { columns: auto; }
 #panel .key[hidden] { display: none; }
 .on-count { float: right; font-weight: 400; font-size: 13.5px; color: var(--muted); }
+#report summary::after { content: ""; display: block; clear: both; } /* a long figure takes a line of its own */
 .key.undrawn > :not(.drawn) { display: none; }
 #panel #score-title, #panel #score-note, #panel #zoom-note { margin-top: 8px; }
 #outline { margin-top: 14px; }

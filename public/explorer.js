@@ -690,7 +690,7 @@ function applyLands() {
       el('li', { className: 'managers' }, ...others.map(([name, hex, codes]) => el('span', {}, swatch(hex, { opacity: paleOf(codes) }), ' ' + name))));
     if (!isFar && isOn('estate')) rows.push(el('li', {}, 'Between the stripes: who owns the minerals. ' + mineralText()));
     else if (!isFar && inSplit()) rows.push(...shares);
-    if (isOn('designations')) for (const [status, text] of [['closed', 'Closed area, with its name'], ['study', 'Wilderness Study Area: open, stricter rules'], ['check', 'May be closed: check before staking'], ['open', 'Opened on the Rules page']]) {
+    if (isOn('designations')) for (const [status, text] of [['closed', 'Closed area, with its name'], ['study', 'Wilderness Study Area: open, stricter rules'], ['open', 'Opened on the Rules page']]) {
       if (setup.lands.statuses.includes(status)) rows.push(el('li', {}, swatch(status === 'closed' ? hatched(EDGES.closed, -45) : '#ffffff', { border: EDGES[status] }), text));
     }
   }
@@ -1203,7 +1203,12 @@ function drawZoomNote() {
   $('zoom-note').textContent = notes.filter(Boolean).join(' ');
   for (const x of document.querySelectorAll('#panel [data-from]')) x.hidden = zoom >= Number(x.dataset.from);
   // Its own key is in a folded group, and it is a warning: said here too, while it is drawn.
-  $('check-key').hidden = zoom < CHECK_FROM || !isOn('plat-check');
+  // One entry for its two signs: stripes on the ground of a withdrawal, an edge and a name for an area set apart.
+  const hasStripes = zoom >= CHECK_FROM && isOn('plat-check');
+  const hasEdge = inLands() && !state.onlyOpen && isOn('designations') && setup.lands.statuses.includes('check');
+  $('check-stripes').hidden = !hasStripes;
+  $('check-edge').hidden = !hasEdge;
+  $('check-key').hidden = !hasStripes && !hasEdge;
   $('density-key').hidden = zoom >= 10 || isUnder('density-fill');
 }
 
@@ -1459,7 +1464,7 @@ function geochemBlock(place) {
   const what = measured(c);
   if (!isSampled(c)) return block('Geochemistry', el('p', { className: 'note' }, noFigure(c)));
   const figure = !place.section ? null : c.code === 'f' ? 'Fluorine was measured in too few samples for a figure of the township.'
-    : f && f.score !== null ? 'The township stands at ' + Math.round(f.score) + ' of 100 for ' + what + ', from ' + plural(f.sites, 'sediment and soil site') + (f.blanks > 0 ? ' and ' + count(f.blanks) + ' more where a crude method found nothing, counted as ordinary' : '') + '. Around 50 is ordinary.'
+    : f && f.score !== null ? 'Township figure, not evidence: the township stands at ' + Math.round(f.score) + ' of 100 for ' + what + ', from ' + plural(f.sites, 'sediment and soil site') + (f.blanks > 0 ? ' and ' + count(f.blanks) + ' more where a crude method found nothing, counted as ordinary' : '') + '. Around 50 is ordinary.'
     : 'Not enough samples in the township for a figure: ' + plural(f?.sites ?? 0, 'site') + ' with a usable value, ' + minSites + ' needed.';
   return sampleBlock({ el, tag, table, row, num, plural, block }, { near: found[c.code], km: setup.nearbyKm, evidenceKm: setup.ranked.rules.km, hereWord: hereWord(), what, roles: setup.ranked.rules.samples, figure, about: figure && hasFigure(c) ? 'The figure ranks nothing. ' + figureTest(c) : null });
 }
@@ -1656,7 +1661,7 @@ function drawReport(place) {
       place.minerals.some((m) => m.commodity === c.code) ? fold('minerals', count(nearby.points) + ' within ' + place.scores.nearbyKm + ' km', mineralBlock(place)) : null,
       fold('reports', total(place.reports), reportBlock(place)),
       fold('assays', count(place.assays[c.code]?.total ?? 0), assayBlock(place)),
-      state.colour === 'rocks' || place.dot ? null : fold('geochem', hasFigure(c) && township !== null ? Math.round(township) + ' of 100' : 'no figure', chemistry),
+      state.colour === 'rocks' || place.dot ? null : fold('geochem', hasFigure(c) && township !== null ? 'township figure ' + Math.round(township) + ' of 100, not evidence' : 'no township figure', chemistry),
       fold('potential', count(place.potential.length), potentialBlock(place)));
   }
   body.push(fold('survey', '', surveyBlock(place))); // also where there is no section: some big mines lie on such ground

@@ -11,7 +11,7 @@ export const MANAGERS = [
 ];
 const RED = COLOR.closed;
 const STUDY = '#a85000';
-const CHECK = '#7a5600';
+const CHECK = COLOR['check-stripe']; // the same sign as the gold stripes
 const OPENED = COLOR.opened;
 export const EDGES = { closed: RED, study: STUDY, check: CHECK, open: OPENED };
 const colour = ['match', ['get', 'agency_code'], ...MANAGERS.filter(([, , codes]) => codes).flatMap(([, hex, codes]) => [codes, hex]), MANAGERS.at(-1)[1]];
@@ -44,6 +44,8 @@ export const landGround = [
 export const landAreas = [
   { id: 'lands-closed', type: 'fill', ...from('named-areas'), filter: ['==', ['get', 'status'], 'closed'], layout: off, paint: { 'fill-antialias': false, 'fill-pattern': 'lands-closed' } },
   { id: 'lands-edges', type: 'line', ...from('named-areas'), layout: off, paint: { 'line-color': edge, 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.3, 5, 0.6, 9, 1.4, 13, 2.4] } },
+  // Dashed, as the edge of the gold stripes: the same sign.
+  { id: 'lands-check', type: 'line', ...from('named-areas'), filter: ['==', ['get', 'status'], 'check'], layout: off, paint: { 'line-color': COLOR.check, 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.6, 9, 1.8, 13, 2.6], 'line-dasharray': [4, 2] } },
 ];
 const NAMES = 'lands-names';
 
@@ -88,10 +90,10 @@ export function createLands(map) {
     show('lands-open', !striped);
     map.setLayoutProperty('lands-open-stripes', 'visibility', stripesAlone || (on && striped) ? 'visible' : 'none');
     show('lands-managers', !only && managers);
-    show('lands-closed', !only && areas);
+    for (const id of ['lands-closed', 'lands-check']) show(id, !only && areas);
     for (const id of ['lands-edges', NAMES]) {
       if (!map.getLayer(id)) continue;
-      map.setFilter(id, on ? null : ['in', ['get', 'status'], ['literal', ['closed', 'study']]]);
+      map.setFilter(id, on ? (id === NAMES ? null : ['!=', ['get', 'status'], 'check']) : ['in', ['get', 'status'], ['literal', ['closed', 'study']]]);
       map.setLayoutProperty(id, 'visibility', (on && !only && areas) || edges ? 'visible' : 'none');
     }
   }

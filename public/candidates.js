@@ -71,7 +71,7 @@ const closeText = (c) => (!c.close && !c.closeKnown ? 'no likely open ground' : 
 const conflicts = (c) => c.claimed + c.closed + c.newClaims;
 const conflictText = (c) => [c.claimed > 0 ? plural(c.claimed, 'cell') + ' now claimed' : null, c.newClaims > 0 ? plural(c.newClaims, 'cell') + ' with a new claim in the quarter section' : null, c.closed > 0 ? plural(c.closed, 'cell') + ' now closed' : null].filter(Boolean).join(', ');
 const tags = (c) => [
-  c.unmapped > 0 ? el('span', { className: 'tag alarm', title: 'A withdrawal BLM publishes no outline for names its ground: check the Master Title Plat' }, 'may be closed') : null,
+  c.unmapped > 0 ? el('span', { className: 'tag alarm', title: 'A withdrawal BLM publishes no outline for names its ground: check the Master Title Plat' }, 'may not be open') : null,
   conflicts(c) > 0 ? el('span', { className: 'tag alarm' }, conflictText(c)) : null,
   c.partClaimed ? el('span', { className: 'tag alarm', title: 'Claims lie somewhere in the quarter section of some cells: check the county records' }, 'partly claimed') : null,
   c.inStudyArea ? el('span', { className: 'tag' }, 'in a study area') : null,

@@ -5,7 +5,8 @@ import { OPEN_STRIPES, holdsFor, partlyPaint } from '/lands.js';
 
 // Not "claimed again": most claims are drawn as their whole quarter section, and most of these were there before.
 const SAME_QUARTER = 'Active claims on the same quarter section';
-const GROUND = { free: ['#1b7a35', 'No active claim on it now'], partly: ['#f0b429', 'Active claims on part of it'], claimed: ['#a9a9a9', SAME_QUARTER] };
+// Not green: the background map has its forests in green. Not purple or red either: those are closures.
+const GROUND = { free: ['#0091b3', 'No active claim on it now'], partly: ['#f0b429', 'Active claims on part of it'], claimed: ['#a9a9a9', SAME_QUARTER] };
 const OVERDUE = [['#e08214', 'Due in the last 12 months'], ['#7f2704', 'Due longer ago']];
 export const LISTS = ['closed', 'overdue'];
 export const WHENS = ['recent', 'alt', 'all'];
@@ -14,7 +15,7 @@ const CLOSED_FROM = 9; // from here the ground itself
 const OVERDUE_FROM = 10; // from here the claims themselves
 export const FALLING_STRIPES_FROM = 10;
 const OPEN = { source: 'falling-open', 'source-layer': 'falling-open', minzoom: FALLING_STRIPES_FROM };
-const OPACITY = 0.85; // on the green of a forest a paler green was lost
+const OPACITY = 0.85;
 const off = { visibility: 'none' };
 const dayOf = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000);
 

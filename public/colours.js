@@ -5,9 +5,10 @@
 //   dark stripes        likely open, and nothing else
 //   red ground          closed; red words are a warning (dots of samples and young faults keep the red of printed maps).
 //                       In Recent staking red is the newest claims, by the owner's choice: no closure is drawn there
-//   gold stripes        may be closed: check the Master Title Plat
+//   gold stripes, or a dashed gold edge   may not be open: check the Master Title Plat
 //   white lines through a colour   evidence, but the ground is not open
 //   red or orange to blue or purple   from the newest claims to the oldest
+//   clear blue ground   in Falling open: closed claims, and no active claim there now
 //   pale colour of a manager       who manages the land, not whether it is open; solid: likely open
 //   grey lines          townships and sections
 

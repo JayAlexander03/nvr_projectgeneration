@@ -112,7 +112,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, isNearO
       const room = Math.floor((acres * mean((x) => (c.is_metal ? x.availMetal : x.availNonMetal))) / 20.66);
       const notes = c.holding_note ? [c.holding_note] : [];
       const unmapped = [...new Set(chosen.flatMap((x) => unmappedOn(x).map((w) => w.name)))];
-      if (unmapped.length > 0) notes.push('May be closed: ' + plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names' : 'name') + ' ground picked here, not counted in the figures (' + unmapped.join(', ') + '). Check the Master Title Plat.');
+      if (unmapped.length > 0) notes.push('May not be open: ' + plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names' : 'name') + ' ground picked here, not counted in the figures (' + unmapped.join(', ') + '). Check the Master Title Plat.');
       const beside = chosen.filter((x) => stateOf(x) === 'part_claimed').length;
       if (beside > 0) notes.push(plural(beside, 'cell is', 'cells are') + ' partly claimed: BLM names only the quarter section of the claims, so check the county records before staking.');
       if (chosen.some((x) => x.private >= 0.01)) notes.push('Includes private land: possible, not recommended.');
