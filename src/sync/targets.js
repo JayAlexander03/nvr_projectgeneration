@@ -5,6 +5,7 @@
 //   closeness  how near the claims entered lately lie
 //   blocks     open ground of one rank side by side, within a township, and the room it has for new claims
 //
+// A piece of the grid far larger than a section is ranked by squares of about a mile: app.section_square, db/migrations/071_section_squares.sql.
 // The two rankings, by evidence and by closeness, are never mixed.
 'use strict';
 
@@ -92,7 +93,10 @@ const evidenceSql = (code) => `
     UNION SELECT ${DEPOSIT_BIT}, d.geom FROM geo.deposit d JOIN geo.deposit_mineral x ON x.deposit_id = d.id WHERE x.mineral_code = $1
     ${samplesSql(code) ? 'UNION ' + samplesSql(code) : ''}
   )
-  SELECT s.section_id, $1, bit_or(p.bit) FROM point p JOIN land.section s ON ${near('p.geom', 's.geom', '$2::float8')} WHERE p.geom IS NOT NULL GROUP BY 1`;
+  SELECT x.id, $1, bit_or(x.bit) FROM (
+    SELECT s.section_id AS id, p.bit FROM point p JOIN land.section s ON ${near('p.geom', 's.geom', '$2::float8')} WHERE p.geom IS NOT NULL
+    UNION ALL SELECT s.section_id, p.bit FROM point p JOIN app.section_square s ON ${near('p.geom', 's.geom', '$2::float8')} WHERE p.geom IS NOT NULL) x
+   WHERE x.id NOT IN (SELECT cut_from FROM app.section_square) GROUP BY 1`;
 
 // For the commodities given, or every one on show. The stage is not part of a transaction, so one rebuild at a time: the caller holds the sync lock.
 async function stageEvidence(db, codes = null) {
@@ -132,7 +136,9 @@ const isExact = (c) => `ST_Area(${c}.geom::geography) <= ${EXACT} * 4046.8564224
 const OPEN = `
   INSERT INTO app.section_open_stage
   WITH sec AS MATERIALIZED (
-    SELECT section_id, geom, ST_Area(geom) AS area, 4046.8564224 / (111195.0 ^ 2 * cos(radians(ST_Y(ST_Centroid(geom))))) AS acre FROM land.section WHERE section_id = ANY ($2) AND ST_Area(geom) > 0
+    SELECT section_id, geom, ST_Area(geom) AS area, 4046.8564224 / (111195.0 ^ 2 * cos(radians(ST_Y(ST_Centroid(geom))))) AS acre,
+           coalesce(cut_from, section_id) AS named, share
+      FROM app.ranked_section WHERE section_id = ANY ($2) AND ST_Area(geom) > 0
   ), box AS MATERIALIZED (SELECT ST_Expand(ST_Envelope(ST_Extent(geom)), 0.01) AS b FROM sec
   ), pieces AS MATERIALIZED (
     SELECT 'open' AS kind, f.geom FROM land.surface f, box WHERE f.land_class = 'open' AND f.geom && box.b
@@ -144,7 +150,7 @@ const OPEN = `
       FROM (SELECT s.section_id, p.kind, CASE WHEN ST_Covers(p.geom, s.geom) THEN s.geom ELSE ${both('p.geom', 's.geom')} END AS g
               FROM pieces p JOIN sec s ON ST_Intersects(s.geom, p.geom) OFFSET 0) x WHERE NOT ST_IsEmpty(g) GROUP BY 1
   ), base AS MATERIALIZED (
-    SELECT * FROM (SELECT s.section_id, s.geom, s.acre, ${minus('l.open_g', 'l.shut_g')} AS g, l.nonmetal_g FROM land l JOIN sec s USING (section_id) WHERE l.open_g IS NOT NULL) x WHERE NOT ST_IsEmpty(g)
+    SELECT * FROM (SELECT s.section_id, s.named, s.share, s.geom, s.acre, ${minus('l.open_g', 'l.shut_g')} AS g, l.nonmetal_g FROM land l JOIN sec s USING (section_id) WHERE l.open_g IS NOT NULL) x WHERE NOT ST_IsEmpty(g)
   ), claim AS MATERIALIZED (
     -- Many claims share the shape of a quarter section.
     SELECT geom, bool_or(exact) AS exact, sum(takes) AS takes, ST_Area(geom) AS area
@@ -152,9 +158,9 @@ const OPEN = `
   ), cut AS MATERIALIZED (
     SELECT b.section_id, c.exact, c.takes / nullif(c.area, 0) AS per_area, ${both('c.geom', 'b.geom')} AS g FROM claim c JOIN base b ON ST_Intersects(c.geom, b.geom)
     UNION ALL
-    -- A claim without a shape lies somewhere in the sections named for it: the quarter given for it is not sure.
-    SELECT b.section_id, false, sum(claims.acres_taken(c.claim_type, c.acres) / n.parts) / nullif(max(ST_Area(b.geom)), 0), b.geom
-      FROM base b JOIN claims.claim_placement p USING (section_id) JOIN claims.claim c ON c.serial_number = p.serial_number AND c.is_open AND c.geom IS NULL
+    -- A claim without a shape lies somewhere in the sections named for it: the quarter given for it is not sure. Each square of a section takes its share.
+    SELECT b.section_id, false, max(b.share) * sum(claims.acres_taken(c.claim_type, c.acres) / n.parts) / nullif(max(ST_Area(b.geom)), 0), b.geom
+      FROM base b JOIN claims.claim_placement p ON p.section_id = b.named JOIN claims.claim c ON c.serial_number = p.serial_number AND c.is_open AND c.geom IS NULL
       JOIN LATERAL (SELECT count(*) AS parts FROM claims.claim_placement o WHERE o.serial_number = p.serial_number) n ON true GROUP BY b.section_id, b.geom
   ), taken AS MATERIALIZED (
     SELECT section_id, ${joined('g', 'exact')} AS exact_g, ${joined('g', 'NOT exact')} AS named_g FROM cut WHERE NOT ST_IsEmpty(g) GROUP BY 1
@@ -190,7 +196,7 @@ const LINK = `
   INSERT INTO app.section_link_stage
   SELECT x.part, x.a, x.b, $1 FROM (
     SELECT p.part, p.section_id AS a, q.section_id AS b, p.geom AS g, q.geom AS h
-      FROM app.section_open_stage p JOIN land.section s ON s.section_id = p.section_id JOIN land.section t ON t.plss_id = s.plss_id AND t.section_id > s.section_id
+      FROM app.section_open_stage p JOIN app.ranked_section s ON s.section_id = p.section_id JOIN app.ranked_section t ON t.plss_id = s.plss_id AND t.section_id > s.section_id
       JOIN app.section_open_stage q ON q.section_id = t.section_id AND q.part = p.part AND q.state = $1
      WHERE p.state = $1 AND ST_Expand(p.geom, 0.0002) && q.geom) x
    WHERE greatest(least(ST_XMax(g), ST_XMax(h)) - greatest(ST_XMin(g), ST_XMin(h)), least(ST_YMax(g), ST_YMax(h)) - greatest(ST_YMin(g), ST_YMin(h))) > 0.0005
@@ -200,7 +206,7 @@ async function stageOpen(db, states = null, onDone = async () => {}) {
   const wanted = (await db.query("SELECT state FROM land.section WHERE $1::text[] IS NULL OR state = ANY ($1) GROUP BY state ORDER BY state = 'NV' DESC, count(*) DESC", [states])).rows.map((r) => r.state);
   await db.query('TRUNCATE app.section_open_stage, app.section_link_stage');
   const areas = (await db.query(
-    `SELECT state, array_agg(section_id) AS ids FROM land.section WHERE state = ANY ($1) GROUP BY state, floor(ST_XMin(geom)), floor(2 * ST_YMin(geom)) ORDER BY state = 'NV' DESC, count(*) DESC`, [wanted])).rows;
+    `SELECT state, array_agg(section_id) AS ids FROM app.ranked_section WHERE state = ANY ($1) AND section_id NOT IN (SELECT cut_from FROM app.section_square) GROUP BY state, floor(ST_XMin(geom)), floor(2 * ST_YMin(geom)) ORDER BY state = 'NV' DESC, count(*) DESC`, [wanted])).rows;
   let done = 0;
   await together(db, areas.map((a) => [[OPEN, [a.state, a.ids]]]), async () => { done += 1; await onDone(done, areas.length); });
   await db.query('ANALYZE app.section_open_stage');
@@ -209,7 +215,7 @@ async function stageOpen(db, states = null, onDone = async () => {}) {
 }
 
 async function storeOpen(db, states) {
-  await db.query('DELETE FROM app.section_open WHERE state = ANY ($1) OR section_id NOT IN (SELECT section_id FROM land.section)', [states]);
+  await db.query('DELETE FROM app.section_open WHERE state = ANY ($1) OR section_id NOT IN (SELECT section_id FROM app.ranked_section)', [states]);
   await db.query('DELETE FROM app.section_link WHERE state = ANY ($1)', [states]);
   await db.query('INSERT INTO app.section_open SELECT * FROM app.section_open_stage');
   await db.query('INSERT INTO app.section_link SELECT * FROM app.section_link_stage ON CONFLICT DO NOTHING');
@@ -319,7 +325,7 @@ function joinBlocks(size, links, rank, acres) {
 
 // The blocks of both rankings, from what is stored. Call it in a transaction.
 async function rebuildBlocks(db) {
-  const pieces = (await db.query('SELECT o.section_id, o.part, o.acres, o.acres_nm, s.plss_id FROM app.section_open o JOIN land.section s USING (section_id)')).rows;
+  const pieces = (await db.query('SELECT o.section_id, o.part, o.acres, o.acres_nm, s.plss_id FROM app.section_open o JOIN app.ranked_section s USING (section_id)')).rows;
   const at = new Map(pieces.map((p, i) => [p.part + p.section_id, i]));
   const links = [];
   for (const { part, a, b } of (await db.query('SELECT part, a, b FROM app.section_link')).rows) {
@@ -345,7 +351,7 @@ async function rebuildBlocks(db) {
   for (const { code, is_metal: isMetal } of commodities) {
     const acres = isMetal ? metal : other;
     const rank = new Int8Array(pieces.length).fill(-1);
-    for (const e of (await db.query('SELECT e.section_id, e.facts, s.plss_id FROM app.section_evidence e JOIN land.section s USING (section_id) WHERE commodity_code = $1', [code])).rows) {
+    for (const e of (await db.query('SELECT e.section_id, e.facts, s.plss_id FROM app.section_evidence e JOIN app.ranked_section s USING (section_id) WHERE commodity_code = $1', [code])).rows) {
       const judged = judge(e.facts, rules);
       if (!judged) continue;
       // Of the whole township, open or not, for the view that shows closed ground too.
@@ -408,6 +414,7 @@ const isBuilt = async (db) => (await db.query("SELECT EXISTS (SELECT 1 FROM meta
 
 const syncTargets = (db, arcgis, { onProgress = () => {} } = {}) => recordSync(db, 'cell_targets', async (source, runId, { finish, progress }) => {
   await scores.requireInputs(db, [...new Set([...INPUTS, ...scores.LAND_INPUTS])]);
+  await db.query('SELECT app.cut_sections()');
   const codes = await stageEvidence(db);
   const states = await stageOpen(db, null, async (done, total) => { onProgress(done, total); await progress(done, total); });
   const warnings = await scores.staleInputs(db, [...INPUTS, 'usgs_geochem', 'usgs_deposits', ...scores.LAND_INPUTS]);
@@ -427,7 +434,7 @@ const syncTargets = (db, arcgis, { onProgress = () => {} } = {}) => recordSync(d
     return merged;
   });
   await db.query('TRUNCATE ' + ['section_evidence_stage', 'section_open_stage', 'section_link_stage', ...lands.STAGES].map((t) => 'app.' + t).join(', ')).catch(() => {});
-  for (const t of ['section_evidence', 'section_open', 'section_link', 'section_close', 'section_target', 'township_target', ...lands.TABLES]) await db.query('VACUUM (ANALYZE) app.' + t).catch(() => {});
+  for (const t of ['section_square', 'section_evidence', 'section_open', 'section_link', 'section_close', 'section_target', 'township_target', ...lands.TABLES]) await db.query('VACUUM (ANALYZE) app.' + t).catch(() => {});
   return result;
 });
 

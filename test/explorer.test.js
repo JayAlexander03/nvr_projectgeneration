@@ -278,7 +278,7 @@ test('reports on the quarter section clicked, where the section has regular quar
 test('reports mineral ownership and geochemistry beside the scores', async () => {
   const read = async () => (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
   let place = await read();
-  assert.deepEqual(place.estate, { mapped: false, classes: [], under: null });
+  assert.deepEqual(place.estate, { mapped: false, byPatents: false, classes: [], under: null });
   assert.deepEqual([place.geochem.figures, place.geochem.samples.au], [[], undefined]);
 
   await pool.query("UPDATE land.section SET state = 'UT'");
@@ -316,7 +316,7 @@ test('reports mineral ownership and geochemistry beside the scores', async () =>
   for (const z of [5, 9, 11, 14]) assert.ok((await tile('area-names', z)).includes('Quiet\nACEC'), 'zoom ' + z);
   assert.deepEqual([ranked.built, ranked.found, ranked.periods, ranked.least], [true, [], [30, 90, 180, 365], 20], 'room for 12 claims is less than the 20 the map asks for');
   await pool.query("UPDATE meta.setting SET value = '12' WHERE key = 'target_min_claims'");
-  assert.deepEqual((await readSetup(pool)).ranked.found, [{ code: 'f', sections: 1 }]);
+  assert.deepEqual((await readSetup(pool)).ranked.found, [{ code: 'f', sections: 1, ranks: { 1: 0, 2: 1, 3: 0 } }]);
   await pool.query("UPDATE meta.setting SET value = '20' WHERE key = 'target_min_claims'");
   place = await read();
   assert.deepEqual(place.ranked.evidence.f, { rank: 2, record: true, deposit: false, geochem: true, samples: ['rock'], records: ['producer'] });

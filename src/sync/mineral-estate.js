@@ -1,10 +1,12 @@
 // Who owns the minerals, where a BLM state office publishes it: CO, NM, UT, WY, MT, OR and WA.
-// No usable layer was found for AZ, CA, ID and NV, which must read "not mapped", never "none".
+// For NV, AZ, CA and ID it is worked out from land patents (./mineral-patents.js). Those only prove where the
+// minerals are federal: everywhere else in these states must read "not mapped", never "none".
 'use strict';
 
 const { inTransaction } = require('../db');
 const { recordSync } = require('./run');
 const { stageLayer, stopIfShrunk, stopIfShapesLost, sqlList } = require('./stage');
+const { CASES, patentsOf, keepReserved } = require('./mineral-patents');
 
 const MAX_CORNERS = 256;      // pieces no larger than those of land.surface
 const MERGE_DEGREES = 0.1;    // neighbours of one code are joined within squares of this size
@@ -69,8 +71,13 @@ const SOURCES = {
     known: [...MT_HARDROCK, ...MT_OTHER],
   },
   minerals_or_wa: { states: ['OR', 'WA'], fields: ['SUBSURFACE_RIGHTS'], code: text('SUBSURFACE_RIGHTS'), pageSize: 2000 },
+  ...Object.fromEntries(['NV', 'AZ', 'CA', 'ID'].map((state) => ['minerals_' + state.toLowerCase(), {
+    states: [state], byPatents: true, shapes: CASES, where: patentsOf(state), fields: ['LEG_CSE_NR', 'CSE_TYPE_NR', 'QLTY'], code: text('CODE'), pageSize: 500,
+  }])),
 };
-const MAPPED_STATES = Object.values(SOURCES).flatMap((s) => s.states).sort();
+const statesOf = (sources) => sources.flatMap((s) => s.states).sort();
+const MAPPED_STATES = statesOf(Object.values(SOURCES).filter((s) => !s.byPatents));
+const PATENT_STATES = statesOf(Object.values(SOURCES).filter((s) => s.byPatents));
 
 const n = (x) => x.toLocaleString('en-US');
 
@@ -260,7 +267,8 @@ function syncMineralEstate(code) {
   const source = SOURCES[code];
   if (!source) throw new Error('no mineral ownership source called ' + code);
   const where = source.where || '1=1';
-  return (db, arcgis, { onProgress = () => {} } = {}) => recordSync(db, code, async ({ url }, runId, { finish, progress }) => {
+  return (db, arcgis, { onProgress = () => {} } = {}) => recordSync(db, code, async ({ url: address }, runId, { finish, progress }) => {
+    const url = source.shapes || address;
     // Asked before reading: a change made meanwhile is then seen by the next sync.
     const layer = await arcgis.describe(url);
     const edited = editedAt(layer);
@@ -278,6 +286,7 @@ function syncMineralEstate(code) {
       onRead: async (count) => { done += count; await progress(done, expected); onProgress(done, expected); },
     });
     await stopIfShapesLost(db, code, noShape);
+    const { about = '', patents = null, sales = null } = source.byPatents ? await keepReserved(db, arcgis, { state: source.states[0], records: address, code }) : {};
     const away = await placeParts(db, source);
 
     const result = await inTransaction(db, async () => {
@@ -285,16 +294,17 @@ function syncMineralEstate(code) {
       await db.query('DELETE FROM land.mineral_estate WHERE source_code = $1', [code]);
       const pieces = await storeParts(db, code);
       await db.query(
-        `INSERT INTO land.mineral_load (source_code, loaded_at, layer_edited_at, rows_read, rows_no_shape)
-         VALUES ($1, now(), $2, $3, $4)
+        `INSERT INTO land.mineral_load (source_code, loaded_at, layer_edited_at, rows_read, rows_no_shape, patents, sales)
+         VALUES ($1, now(), $2, $3, $4, $5, $6)
          ON CONFLICT (source_code) DO UPDATE SET loaded_at = EXCLUDED.loaded_at, layer_edited_at = EXCLUDED.layer_edited_at,
-           rows_read = EXCLUDED.rows_read, rows_no_shape = EXCLUDED.rows_no_shape`,
-        [code, edited, read, noShape]
+           rows_read = EXCLUDED.rows_read, rows_no_shape = EXCLUDED.rows_no_shape,
+           patents = EXCLUDED.patents, sales = EXCLUDED.sales`,
+        [code, edited, read, noShape, patents, sales]
       );
       const warnings = await codeWarnings(db, code, newInList);
       const merged = {
         read, noShape, warnings,
-        message: 'Joined and cut into ' + n(pieces.rowCount) + ' pieces.' +
+        message: 'Joined and cut into ' + n(pieces.rowCount) + ' pieces.' + about +
           (away > 0 ? ' Outside ' + source.states.join(' and ') + ', left out: ' + n(away) + ' areas.' : '') + skipped(noShape),
       };
       await finish(merged);
@@ -306,4 +316,4 @@ function syncMineralEstate(code) {
   });
 }
 
-module.exports = { SOURCES, MAPPED_STATES, syncMineralEstate, holesInPlace };
+module.exports = { SOURCES, MAPPED_STATES, PATENT_STATES, syncMineralEstate, holesInPlace };

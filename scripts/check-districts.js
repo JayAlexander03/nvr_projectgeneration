@@ -12,7 +12,7 @@ const { RANK } = require('../src/ranked');
 const PASS = 2;
 // The best section within a mile: a point can fall on a seam, or beside the ground it names.
 const Q = `
-  SELECT max(${RANK('e.facts')}) AS kinds, bit_or(e.facts) AS facts FROM land.section s JOIN app.section_evidence e ON e.section_id = s.section_id AND e.commodity_code = $1
+  SELECT max(${RANK('e.facts')}) AS kinds, bit_or(e.facts) AS facts FROM app.ranked_section s JOIN app.section_evidence e ON e.section_id = s.section_id AND e.commodity_code = $1
    WHERE s.geom && ST_Expand(ST_SetSRID(ST_MakePoint($2::float8, $3::float8), 4326), 0.02) AND ST_DWithin(s.geom::geography, ST_SetSRID(ST_MakePoint($2::float8, $3::float8), 4326)::geography, 1609)`;
 
 async function main() {

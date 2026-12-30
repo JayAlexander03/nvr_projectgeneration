@@ -62,7 +62,7 @@ async function landJobs(db, states) {
 
 // Call it in a transaction, once app.section_open is stored.
 async function storeLands(db, states) {
-  await db.query('DELETE FROM app.open_manager WHERE state = ANY ($1) OR section_id NOT IN (SELECT section_id FROM land.section)', [states]);
+  await db.query('DELETE FROM app.open_manager WHERE state = ANY ($1) OR section_id NOT IN (SELECT section_id FROM app.ranked_section)', [states]);
   await db.query('INSERT INTO app.open_manager SELECT * FROM app.open_manager_stage');
   await db.query('DELETE FROM app.named_area');
   await db.query('INSERT INTO app.named_area (kind, status, name, label, acres, at, geom) SELECT * FROM app.named_area_stage');
@@ -71,7 +71,7 @@ async function storeLands(db, states) {
     `INSERT INTO app.township_open
      WITH held AS (
        SELECT s.plss_id, m.agency_code, sum(o.acres * m.share) AS acres, sum(o.acres_nm * m.share) AS acres_nm
-         FROM app.section_open o JOIN app.open_manager m USING (section_id, part) JOIN land.section s USING (section_id) WHERE s.plss_id IS NOT NULL GROUP BY 1, 2)
+         FROM app.section_open o JOIN app.open_manager m USING (section_id, part) JOIN app.ranked_section s USING (section_id) WHERE s.plss_id IS NOT NULL GROUP BY 1, 2)
      SELECT plss_id, (array_agg(h.agency_code ORDER BY h.acres DESC, h.agency_code))[1], least(100, 100 * sum(h.acres) / t.acres), least(100, 100 * sum(h.acres_nm) / t.acres)
        FROM held h JOIN (SELECT plss_id, ST_Area(geom::geography) / 4046.8564224 AS acres FROM land.township) t USING (plss_id) WHERE t.acres > 0 GROUP BY plss_id, t.acres`
   );

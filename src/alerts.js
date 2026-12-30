@@ -108,7 +108,7 @@ const EVIDENCE = `WITH ground AS (SELECT id, section_id, part, max(claims) AS cl
          round(ST_X(p)::numeric, 5)::float8 AS lon, round(ST_Y(p)::numeric, 5)::float8 AS lat
     FROM (SELECT g.id, g.claims, k.code, k.name, (t.found->>('l_' || k.code))::int AS rank, (t.found->>('r_' || k.code))::int AS room, t.section_id, t.part
             FROM ground g JOIN app.section_target t USING (section_id, part) JOIN app.commodity_shown k ON t.found ? ('l_' || k.code)) x
-    JOIN app.section_open o USING (section_id, part) JOIN land.section s USING (section_id) LEFT JOIN land.township w ON w.plss_id = s.plss_id
+    JOIN app.section_open o USING (section_id, part) JOIN app.ranked_section s USING (section_id) LEFT JOIN land.township w ON w.plss_id = s.plss_id
     CROSS JOIN LATERAL ST_PointOnSurface(o.geom) p
    WHERE x.rank > 0 AND x.room >= $5 ORDER BY x.id, x.code, x.rank DESC, x.claims DESC, x.part, x.room DESC, x.section_id`;
 

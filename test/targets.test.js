@@ -265,7 +265,10 @@ test('evidence near new claims: ranks and room as without it, only the ground fu
     assert.deepEqual([data.sections, data.townships.map(([id]) => id).sort()], [should.reduce((n, r) => n + r.n, 0), should.map((r) => r.t)], days + ' days, ring ' + ring);
   }
   assert.ok((await ask({ ring: 3 })).data.sections < (await ask({ ring: 1 })).data.sections);
-  assert.deepEqual((await ask({ least: 99999 })).data, { sections: 0, carried: 0, townships: [] }, 'no block has that much room');
+  // The numbers per rank, for only the strongest evidence, add up to the sections.
+  const { ranks, sections } = (await ask({ ring: 1 })).data;
+  assert.equal(ranks[1] + ranks[2] + ranks[3], sections);
+  assert.deepEqual((await ask({ least: 99999 })).data, { sections: 0, carried: 0, ranks: { 1: 0, 2: 0, 3: 0 }, townships: [] }, 'no block has that much room');
   for (const wrong of [{ commodity: 'xx' }, { commodity: "au' OR 1" }, { days: 91 }, { ring: 0 }, { ring: 5 }, { least: 0 }, { least: '' }]) assert.equal((await ask(wrong)).status, 400, JSON.stringify(wrong));
 });
 
@@ -290,4 +293,91 @@ test('the block of a section runs over the sections of its rank side by side, an
   assert.deepEqual([(await block('S40')).part, (await block('S40')).sections], [null, []], 'no evidence, no block');
   assert.deepEqual((await block('nowhere')).sections, []);
   assert.equal((await block('S10', 'xx')).status, 400);
+});
+
+const bestOf = async (what) => { const r = await fetch(base + '/api/explorer/best?' + new URLSearchParams({ commodity: 'au', box: '-118,38,-116,40', least: 1, days: 90, ring: 0, low: 1, ...what })); return { status: r.status, ...await r.json() }; };
+
+test('the best blocks in view: evidence first, then ground under no claim, then room; each block once', async () => {
+  await claim('N', at(0, 1, 0, 0.8, 0.1, 0.1), { days: 20 }); // on S01, so part of it is only what the claim leaves
+  await run();
+  await db.query('DELETE FROM app.section_evidence');
+  // S30 and S50 have two kinds. S00, S10 and S20 are one block of three; S01 stands beside S00. S41 has carried samples alone.
+  for (const [id, facts] of [['S00', 1], ['S10', 1], ['S20', 64], ['S30', 65], ['S50', 65], ['S41', 256]]) await db.query("INSERT INTO app.section_evidence VALUES ($1, 'au', $2)", [id, facts]);
+  await inTransaction(db, () => targets.rebuildBlocks(db));
+  const { blocks, more } = await bestOf();
+  assert.equal(more, false);
+  assert.deepEqual(blocks.map((b) => [b.rank, b.sections]), [[2, 1], [2, 1], [1, 3]], 'two alike in different townships stay two');
+  assert.deepEqual(blocks.slice(0, 2).map((b) => b.section).sort(), ['S30', 'S50']);
+  const three = blocks[2];
+  assert.deepEqual([three.section, three.part], ['S00', 'free'], 'opened at its section nearest to the new claim');
+  assert.equal(three.room, (await target('S00')).r_au);
+  near(three.metres, Number((await rows("SELECT min(metres) AS m FROM app.section_close WHERE days = 90 AND part = 'free' AND section_id IN ('S00', 'S10', 'S20')"))[0].m), 0.1);
+  assert.match(three.name, /^T1N R1E.*, NV$/);
+  assert.equal((await rows("SELECT ST_Intersects(geom, ST_SetSRID(ST_MakePoint($1, $2), 4326)) AS on FROM app.section_open WHERE section_id = 'S00' AND part = 'free'", [three.lon, three.lat]))[0].on, true, 'the point lies on its open ground');
+  assert.deepEqual((await bestOf({ low: 0 })).blocks.map((b) => b.rank), [2, 2, 1, 0]);
+  assert.deepEqual((await bestOf({ low: 2 })).blocks.map((b) => b.rank), [2, 2]);
+  assert.deepEqual((await bestOf({ least: three.room })).blocks.map((b) => b.section), ['S00'], 'too little room');
+  assert.deepEqual((await bestOf({ ring: 2 })).blocks.map((b) => b.section), ['S00'], 'only near the new claim');
+  // Only S20 in view: the block is told whole, and opened there.
+  const [w, s] = [-117 + 2.4 * W, 39 + 0.4 * H];
+  assert.deepEqual((await bestOf({ box: [w, s, w + 0.001, s + 0.001].join(',') })).blocks.map((b) => [b.section, b.sections, b.room]), [['S20', 3, three.room]]);
+  assert.deepEqual((await bestOf({ box: '-100,30,-99,31' })).blocks, []);
+  for (const wrong of [{ commodity: 'xx' }, { commodity: "au' OR 1" }, { days: 91 }, { ring: 5 }, { least: 0 }, { low: 4 }, { low: '' }, { box: '' }, { box: '1,2,3' }, { box: '-116,38,-118,40' }]) assert.equal((await bestOf(wrong)).status, 400, JSON.stringify(wrong));
+});
+
+test('a commodity added later has its list of best blocks at once, a leased one has none', async () => {
+  const send = (path, method, data) => fetch(base + path, { method, headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: data && JSON.stringify(data) });
+  await mine('g', 'Gold', point(0, 0));
+  await mine('t', 'Tungsten', point(3, 0));
+  await mine('p', 'Potassium', point(3, 0));
+  await run();
+  assert.equal((await bestOf({ commodity: 'w' })).status, 400, 'not followed yet');
+  try {
+    for (const code of ['w', 'k']) assert.equal((await send('/api/commodities', 'POST', { code })).status, 201);
+    const { blocks } = await bestOf({ commodity: 'w' });
+    const on = (await rows("SELECT section_id AS id FROM app.section_target WHERE found ? 'l_w'")).map((r) => r.id);
+    assert.ok(blocks.length > 0 && blocks.every((b) => on.includes(b.section) && b.rank === 1));
+    assert.equal(blocks.reduce((n, b) => n + b.sections, 0), on.length, 'every section with evidence is in one block');
+    assert.equal((await bestOf({ commodity: 'k' })).status, 400, 'potash is leased, not staked');
+  } finally {
+    for (const code of ['w', 'k']) await send('/api/commodities/' + code, 'DELETE');
+  }
+});
+
+test('a piece without section lines is ranked by squares: evidence counts only near it, and claims keep to the piece', async () => {
+  // Four miles by two, as BLM draws an unsurveyed township: label 00.
+  await db.query(`INSERT INTO land.township VALUES ('T9', 'NV', '9N 9E', ${at(10, 0, 0, 0, 4, 2)})`);
+  await db.query(`INSERT INTO land.section (section_id, plss_id, state, label, is_surveyed, geom) VALUES ('BIG', 'T9', 'NV', '00', false, ${at(10, 0, 0, 0, 4, 2)}), ('LONG', 'T9', 'NV', '06', true, ${at(20, 0, 0, 0, 3, 1)})`);
+  await db.query(`INSERT INTO land.surface (agency_code, admin_state, land_class, geom) VALUES ('BLM', 'NV', 'open', ${at(10, 0, 0, 0, 4, 2)})`);
+  await mine('g', 'Gold', point(10, 1)); // in the north-western square
+  await db.query("INSERT INTO land.quarter_quarter (qq_id, plss_id, section_id, label, is_approximate, acres, geom) VALUES ('west', 'T9', 'BIG', 'Part 1', true, 40, " + at(10, 1, 0.3, 0.3, 0.25, 0.25) + "), ('east', 'T9', 'BIG', 'Part 2', true, 40, " + at(13, 0, 0.3, 0.3, 0.25, 0.25) + ')');
+  await claim('U', null);
+  await db.query(`INSERT INTO claims.claim_placement (serial_number, section_id, quarters, basis, reading, geom) VALUES ('U', 'BIG', '{}', 'listed_section', 'as_written', ${at(10, 0, 0, 0, 4, 2)})`);
+  await run();
+  const squares = await rows("SELECT section_id AS id, label, share FROM app.section_square WHERE cut_from = 'BIG' ORDER BY length(section_id), section_id");
+  assert.deepEqual(squares.map((q) => q.label), [1, 2, 3, 4, 5, 6, 7, 8].map((n) => 'square ' + n));
+  near(squares.reduce((n, q) => n + q.share, 0), 1, 1e-6);
+  assert.deepEqual((await rows("SELECT label FROM app.section_square WHERE cut_from = 'LONG' ORDER BY label")).map((r) => r.label), ['sec. 6 square 1', 'sec. 6 square 2', 'sec. 6 square 3']);
+  assert.equal((await rows("SELECT count(*)::int AS n FROM app.section_square WHERE cut_from LIKE 'S%'"))[0].n, 0, 'a common section stays whole');
+  // The record lies in square 1, so 2 km reach squares 2, 5 and 6, and not the far end.
+  assert.deepEqual((await rows("SELECT section_id AS id FROM app.section_evidence WHERE commodity_code = 'au' ORDER BY 1")).map((r) => r.id), ['BIG#1', 'BIG#2', 'BIG#5', 'BIG#6']);
+  // The claim lies somewhere in the piece: all of it is partly claimed, and it is taken off once.
+  const open = await rows("SELECT section_id AS id, part, acres::float8 AS acres, land_acres::float8 AS land FROM app.section_open WHERE section_id LIKE 'BIG%'");
+  assert.deepEqual([open.length, new Set(open.map((o) => o.part)).size, open.some((o) => o.id === 'BIG')], [8, 1, false]);
+  near(open.reduce((n, o) => n + o.land - o.acres, 0), 20.66, 0.5);
+  assert.equal((await rows("SELECT section_id AS id FROM land.section WHERE section_id LIKE 'BIG%'")).length, 1, 'the grid of BLM is untouched');
+
+  const place = async (col, row) => { const [{ x, y }] = await rows(`SELECT ST_X(p) AS x, ST_Y(p) AS y FROM (SELECT ${point(col, row)} AS p) z`); return (await fetch(base + '/api/explorer/place?' + new URLSearchParams({ lon: x, lat: y }))).json(); };
+  const [here, far] = [await place(10, 1), await place(13, 0)];
+  assert.deepEqual([here.section.label, here.section.cut_from, here.ranked.evidence.au?.rank, here.minerals.length > 0, here.placedClaims.length], ['square 1', 'BIG', 1, true, 1]);
+  assert.deepEqual([far.section.label, far.ranked.evidence.au, far.placedClaims.length], ['square 8', undefined, 1]);
+  near(here.section.acres, 640, 15);
+  const { blocks } = await bestOf();
+  const found = blocks.filter((b) => b.section.startsWith('BIG'));
+  assert.deepEqual([found.length, found[0].sections], [1, 4]);
+  assert.match(found[0].name, /^T9N R9E square \d, NV$/);
+  const block = await (await fetch(base + '/api/explorer/block?' + new URLSearchParams({ section: 'BIG#2', commodity: 'au' }))).json();
+  assert.deepEqual([block.sections, block.cells], [['BIG#1', 'BIG#2', 'BIG#5', 'BIG#6'], ['west']]);
+  assert.deepEqual((await rows("SELECT app.ranked_id(section_id, geom) AS id FROM land.quarter_quarter WHERE section_id = 'BIG' ORDER BY qq_id")).map((r) => r.id), ['BIG#8', 'BIG#1']);
+  await db.query("DELETE FROM land.quarter_quarter WHERE section_id = 'BIG'");
 });

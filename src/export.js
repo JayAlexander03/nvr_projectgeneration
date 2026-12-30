@@ -60,10 +60,10 @@ async function readForExport(db, id) {
   c.hasPrivate = c.cells.some((x) => x.facts.private >= 0.01);
   c.inStudyArea = c.cells.some((x) => x.facts.study >= 0.01);
   c.metalsOnly = c.cells.some((x) => inDoubt(x.facts, c));
-  // Not mapped, unless every cell lies in a state with a map of the minerals: then yes or no.
-  const minerals = (yes) => (c.cells.some(yes) ? 'yes' : c.cells.some((x) => x.facts.split === null) ? 'not mapped' : 'no');
-  c.split = minerals((x) => x.facts.split >= 0.01);
-  c.unshown = minerals((x) => x.facts.unshown >= UNSHOWN_FROM);
+  // Not mapped, unless it is known for every cell: then yes or no.
+  const minerals = (key, from) => (c.cells.some((x) => x.facts[key] >= from) ? 'yes' : c.cells.some((x) => x.facts[key] === null || x.facts.unknown + x.facts.unclear >= 0.01) ? 'not mapped' : 'no');
+  c.split = minerals('split', 0.01);
+  c.unshown = minerals('unshown', UNSHOWN_FROM);
   const unmapped = unmappedFor(await unmappedOn(db, [...new Set(c.cells.map((x) => x.section))]), c);
   c.unmapped = unmapped.closing.map((w) => w.case_number);
   c.platCheck = unmapped.doubtful.length > 0 || c.cells.some((x) => platCheck(x.facts, c));

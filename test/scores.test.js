@@ -178,6 +178,20 @@ test('private land over federal minerals is its own figure and never likely open
   assert.equal((await land('section', S2)).avail_metal, before.find((x) => x.cell_id === S2).avail_metal, 'availability does not change');
 });
 
+test('where only land patents tell, a cell has a figure only where one kept the minerals', async () => {
+  await db.query("UPDATE land.township SET state = 'CA'");
+  await db.query("UPDATE land.section SET state = 'CA'");
+  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('minerals_ca', 'ok', now())");
+  await db.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_ca', 'CA', 'HOMESTEAD', 'hardrock', ${box(-117, 39, 0.01, 0.01)})`);
+  // California's surface map leaves private land out: it is stored as undetermined.
+  await db.query("UPDATE land.surface SET land_class = 'excluded', agency_code = 'UND', admin_state = 'NV' WHERE land_class = 'private'");
+  const r = await syncCellMinerals(db);
+  assert.match(r.message, /In CA only what land patents prove is known/);
+  const cells = await rows("SELECT cell_id, split_share, unshown_share FROM app.cell_minerals WHERE grid_level = 'section'");
+  assert.deepEqual(cells.map((c) => [c.cell_id, c.unshown_share]), [[S1, null]], 'no row for the section without a patent');
+  near(cells[0].split_share, 50);
+});
+
 test('a state whose minerals are not mapped has no figure, not a zero', async () => {
   await mapMinerals();
   await db.query("UPDATE land.section SET state = 'NV'");

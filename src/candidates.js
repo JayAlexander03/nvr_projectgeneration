@@ -133,7 +133,7 @@ const COLUMNS = `
      SELECT jsonb_build_object('plss', q.plss_id, 'township', coalesce(${townshipName('t.label')}, q.plss_id), 'state', left(q.plss_id, 2),
               'sections', coalesce(jsonb_agg(DISTINCT coalesce(s.label, right(s.section_id, 3))) FILTER (WHERE s.section_id IS NOT NULL), '[]')) AS p
        FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id)
-       LEFT JOIN land.township t ON t.plss_id = q.plss_id LEFT JOIN land.section s ON s.section_id = q.section_id
+       LEFT JOIN land.township t ON t.plss_id = q.plss_id LEFT JOIN app.ranked_section s ON s.section_id = app.ranked_id(q.section_id, q.geom)
       WHERE x.candidate_id = d.id GROUP BY q.plss_id, t.label) AS places) AS places`;
 
 async function list(db) {
@@ -195,7 +195,7 @@ async function read(db, id) {
       `SELECT x.qq_id AS id, q.section_id AS section, s.label AS "sectionLabel", ${townshipName('t.label')} AS township, q.label, q.acres::float8 AS acres,
               q.is_approximate AS approximate, x.claims_saved AS "claimsSaved", x.conflict, x.conflict_since AS "conflictSince", ST_AsGeoJSON(q.geom, 6)::jsonb AS shape
          FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id)
-         LEFT JOIN land.section s ON s.section_id = q.section_id LEFT JOIN land.township t ON t.plss_id = q.plss_id
+         LEFT JOIN app.ranked_section s ON s.section_id = app.ranked_id(q.section_id, q.geom) LEFT JOIN land.township t ON t.plss_id = q.plss_id
         WHERE x.candidate_id = $1 ORDER BY t.label, s.label, q.label, x.qq_id`,
       [id]
     )
@@ -204,8 +204,10 @@ async function read(db, id) {
   const facts = await readFacts(db, cells.map((c) => c.id));
   const judgedCells = cells.map((c) => ({ ...c, facts: facts.get(c.id) }));
   const land = Object.fromEntries(['open', 'private', 'designation', 'withdrawn', 'nonmetal', 'study', 'split', 'unshown', 'metals_only'].map((key) => [key, mean(judgedCells, (c) => c.facts[key])]));
-  // The share in states without a map of the minerals. There `split` and `unshown` are not known, which is not zero.
-  land.mineralsUnmapped = mean(judgedCells, (c) => (c.facts.split === null ? 1 : 0));
+  // The share nothing speaks for: no map of the minerals, nor a land patent. There `split` and `unshown` are not known, which is not zero.
+  land.mineralsUnmapped = mean(judgedCells, (c) => c.facts.unknown);
+  land.mineralsUnclear = mean(judgedCells, (c) => c.facts.unclear);
+  land.mineralsByPatents = judgedCells.some((c) => c.facts.by_patents);
 
   const GROUND = '(SELECT geom, ST_Area(geom) AS area FROM app.candidate WHERE id = $1) g';
   const share = (geom) => `ST_Area(ST_Intersection(${geom}, g.geom, ${GRID})) / nullif(g.area, 0)`;
@@ -241,9 +243,9 @@ async function read(db, id) {
     await db.query(
       `SELECT y.section_id AS id, s.label, ${townshipName('t.label')} AS township, y.acres, e.facts, (SELECT min(k.metres)::float8 FROM app.section_close k WHERE k.section_id = y.section_id AND k.days = 365) AS metres,
               EXISTS (SELECT 1 FROM app.section_open o WHERE o.section_id = y.section_id) AS "closeKnown"
-         FROM (SELECT q.section_id, sum(q.acres)::float8 AS acres FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE x.candidate_id = $1 GROUP BY 1) y
+         FROM (SELECT app.ranked_id(q.section_id, q.geom) AS section_id, sum(q.acres)::float8 AS acres FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE x.candidate_id = $1 GROUP BY 1) y
          LEFT JOIN app.section_evidence e ON e.section_id = y.section_id AND e.commodity_code = $2
-         JOIN land.section s ON s.section_id = y.section_id LEFT JOIN land.township t ON t.plss_id = s.plss_id ORDER BY t.label, s.label, y.section_id`, [id, found.commodity]),
+         JOIN app.ranked_section s ON s.section_id = y.section_id LEFT JOIN land.township t ON t.plss_id = s.plss_id ORDER BY t.label, s.label, y.section_id`, [id, found.commodity]),
     await db.query('SELECT id, body, created_at AS at FROM app.candidate_comment WHERE candidate_id = $1 ORDER BY created_at DESC, id DESC', [id]),
   ];
   const rules = await reading(db);

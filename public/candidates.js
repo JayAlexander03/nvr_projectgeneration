@@ -57,7 +57,9 @@ let asked = 0;
 let busy = false;
 
 const sectionText = (label) => (/^\d+$/.test(label) ? String(Number(label)) : label);
-const where = (c) => c.places.map((p) => p.township + (p.sections.length > 0 ? ' sec. ' + p.sections.map(sectionText).join(', ') : ', no sections')).join('; ');
+// A square of a piece without section lines, 'square 4', is no section.
+const bare = (text) => text.replace(/sec\. (?=square|sec\.)/g, '').replace(/, sec\. /g, ', ');
+const where = (c) => bare(c.places.map((p) => p.township + (p.sections.length > 0 ? ' sec. ' + p.sections.map(sectionText).join(', ') : ', no sections')).join('; '));
 const states = (c) => [...new Set(c.places.map((p) => p.state))];
 const kinds = (e, most) => (e.rank === null ? 'no evidence that counts' : e.rank === 0 ? 'only samples that count as support' : kindsText(e.rank, most));
 const KIND_NAMES = [['record', 'mineral record'], ['geochem', 'geochemistry'], ['deposit', 'known deposit']];
@@ -221,7 +223,7 @@ function drawHead(c) {
 function drawFacts(c) {
   const body = [];
   const wrong = c.cellList.filter((x) => ['claimed', 'closed'].includes(x.now));
-  const title = (x) => x.label + ' of ' + (x.township ? x.township + ' ' : '') + (x.sectionLabel ? 'sec. ' + sectionText(x.sectionLabel) : '');
+  const title = (x) => bare(x.label + ' of ' + (x.township ? x.township + ' ' : '') + (x.sectionLabel ? 'sec. ' + sectionText(x.sectionLabel) : ''));
   if (wrong.length > 0) {
     body.push(el('div', {}, el('p', { className: 'bad' }, wrong.length + ' of its ' + plural(c.cellList.length, 'cell') + (wrong.length === 1 ? ' is' : ' are') + ' now claimed or closed:'),
       el('ul', {}, ...wrong.slice(0, 20).map((x) => el('li', {}, title(x) + ': ' + x.now + (x.conflictSince ? ', first seen ' + date(x.conflictSince) : '')))),
@@ -246,21 +248,24 @@ function drawFacts(c) {
   ]), saved.length > 0 ? note('When the outline was saved on ' + date(c.outlined) + ', ' + saved.join(' and ') + '.') : null);
   if (c.sections.length > 0) {
     body.push(table(['Section', { text: 'Acres', n: true }, 'Evidence', 'Recent claims'],
-      c.sections.map((s) => row((s.township ? s.township + ' ' : '') + 'sec. ' + sectionText(s.label || s.id.slice(-3)), num(count(Math.round(s.acres))), agree(s.evidence) || 'none that counts', s.metres === null && !s.closeKnown ? 'no likely open ground' : near(s.metres)))));
+      c.sections.map((s) => row(bare((s.township ? s.township + ' ' : '') + 'sec. ' + sectionText(s.label || s.id.slice(-3))), num(count(Math.round(s.acres))), agree(s.evidence) || 'none that counts', s.metres === null && !s.closeKnown ? 'no likely open ground' : near(s.metres)))));
   }
 
   if (c.holdingNote) body.push(note(c.holdingNote));
   body.push(el('h3', {}, 'Land status'), c.surface.length === 0 ? note('No surface manager is on record.')
-    : table(['Surface manager', 'Counts as', { text: 'Share', n: true }], c.surface.map((s) => row(AGENCIES[s.agency] || s.agency, LAND[s.class], num(percent(s.share))))));
+    : table(['Surface manager', 'Counts as', { text: 'Share', n: true }], c.surface.map((s) => row(AGENCIES[s.agency] || s.agency, s.agency === 'UND' && c.land.mineralsByPatents && c.land.private >= 0.001 ? 'Private where a land patent says so: possible, not recommended' : LAND[s.class], num(percent(s.share))))));
   body.push(c.designations.length === 0 ? note('No designation covers it.')
     : table(['Designation', 'Effect', { text: 'Share', n: true }], c.designations.map((d) => row((d.name || '(no name)') + ' (' + KINDS[d.kind] + ')', d.closes ? 'Closed' : d.kind === 'wilderness_study_area' ? 'Open, with stricter surface rules' : d.plat_note ? 'Open: check the Master Title Plat' : 'Open', num(percent(d.share))))));
   const unmapped = c.land.mineralsUnmapped;
-  body.push(unmapped > 0.999 ? note('Mineral ownership is not mapped here: BLM publishes no usable map for this state.')
-    : c.land.split >= 0.001 || c.land.unshown >= 0.001 || unmapped > 0 ? table(['Mineral ownership', 'What it means', { text: 'Share', n: true }], [
+  const unclear = c.land.mineralsUnclear;
+  body.push(unmapped > 0.999 ? note('Who owns the minerals is not known here: BLM publishes no usable map for this state, and no land patent that kept them is on record.')
+    : c.land.split >= 0.001 || c.land.unshown >= 0.001 || unmapped >= 0.001 || unclear >= 0.001 ? table(['Mineral ownership', 'What it means', { text: 'Share', n: true }], [
       c.land.split >= 0.001 ? row('Private land over federal minerals', 'Possible under special rules; not counted as likely open. On old stock-raising homesteads a notice to BLM and to the surface owner comes first.', num(percent(c.land.split))) : null,
       c.land.unshown >= 0.001 ? row('Federal land, no claimable federal minerals shown', 'This does not change the scores. The map has gaps: check the Master Title Plat.', num(percent(c.land.unshown))) : null,
-      unmapped > 0 ? row('Not mapped', 'BLM publishes no usable map for the state this part lies in.', num(percent(unmapped))) : null,
+      unclear >= 0.001 ? row('Not certain', 'A land patent kept the minerals for the United States, but BLM has a sale of minerals on record here, or the reservation or the outline of the patent is not clear. Read the patent and the Master Title Plat.', num(percent(unclear))) : null,
+      unmapped >= 0.001 ? row('Not known', 'BLM publishes no usable map for the state this part lies in, and no land patent that kept the minerals is on record.', num(percent(unmapped))) : null,
     ].filter(Boolean))
+    : c.land.mineralsByPatents ? note('Mineral ownership: land patents kept the minerals under all of it for the United States.')
     : note('Mineral ownership: the map shows federal hardrock minerals under all of its federal land, and no federal hardrock minerals under private land. It can still show other kinds or undetermined ones there: click the ground in the Explorer.'));
   const effect = (w) => (w.effect === 'closes' ? 'Closed' : w.effect === 'closes_nonmetallic' ? (c.metalsDoubt ? 'Counted as open, not certain, to ' : c.isMetal ? 'Open to ' : 'Closed to ') + c.commodityName.toLowerCase() + ' (closed except to metals)' : 'Not decided: counts as closed');
   body.push(c.withdrawals.length === 0 ? note('No mapped withdrawal closes any of it.' + (c.unmapped.length > 0 ? ' One without an outline may: see the warning at the top.' : ''))
@@ -372,7 +377,7 @@ async function show(id, { stay = false } = {}) {
   drawComments(c);
   drawMap(c);
   $('detail-foot').textContent = (c.cellList.some((x) => x.approximate) ? 'Some of its cells are approximate: BLM has no 40-acre cells there. ' : '') + (c.asOf ? 'Claims copied from BLM on ' + date(c.asOf) + '. ' : '') +
-    'Likely, never confirmed: mineral ownership is mapped for seven of the eleven states and has gaps, the Forest Service publishes few of its withdrawals in California, and claims or withdrawals without a shape may be missing. BLM maps most claims to the quarter section. Check the Master Title Plat before staking.';
+    'Likely, never confirmed: mineral ownership is mapped for seven of the eleven states, with gaps, and known only from land patents in the other four, the Forest Service publishes few of its withdrawals in California, and claims or withdrawals without a shape may be missing. BLM maps most claims to the quarter section. Check the Master Title Plat before staking.';
   if (!stay) $('detail-title').focus();
 }
 

@@ -44,7 +44,7 @@ Land the government bought, was given or had transferred to it, as opposed to or
 A table, reviewed by the geologist, that says which withdrawal types and statuses close land to location.
 
 **Mineral estate**
-Who owns the minerals, which can differ from who manages the surface. Mapped for seven states; the others read "not mapped". It never changes availability.
+Who owns the minerals, which can differ from who manages the surface. Mapped for seven states; in Nevada, Arizona, California and Idaho known only where a land patent kept the minerals, and elsewhere there "not known", never "none". It never changes availability.
 
 **Private land over federal minerals (split estate)**
 Private surface under which the United States kept the hardrock minerals. A category of its own: possible under special rules, can be picked for a candidate, never counted as likely open. A tick in Open ground and lands.
@@ -107,7 +107,16 @@ An outline the owner added on the Rules page. It decides the ground inside it, e
 A mineral the company follows: it is on the Explorer and ranked. Added and removed on the Commodities page, from the minerals named in the mineral records. Each is staked with a claim, leased, sold, or depends on the kind; only what can be staked is ranked.
 
 **Ranked ground**
-What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims. The evidence can be narrowed to ground near new claims: that hides the rest and changes no rank.
+What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims. The evidence can be narrowed to ground near new claims, or to the strongest evidence: that hides the rest and changes no rank.
+
+**Square**
+A part, about a mile wide, of a piece of the BLM grid that has no section lines and is far larger than a section. The app cuts these pieces for ranking only: a square is no legal section, and is called "square 4", never "section 4".
+
+**Best blocks in view**
+The list beside Ranked ground by evidence: up to 20 blocks of the commodity picked, by kinds of evidence, then ground under no claim before partly claimed, then room for claims. The distance to new claims is told, not ranked.
+
+**Strongest evidence**
+As many kinds of evidence as a commodity can have: 2 for gold, 3 for the others at launch. Still no grade.
 
 **Recent staking**
 The view of the active claims coloured by age, red the newest and blue the oldest, with who staked the newest ones and the Notices and Plans of Operations. Dated by the day BLM entered the claim, in steps of 1, 3, 6 or 12 months, or by the day it was located, over 1, 3, 5 or 10 years.

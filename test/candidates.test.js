@@ -183,6 +183,30 @@ test('each cell is free, partly closed, private, closed or claimed', async () =>
   assert.equal((await open()).data.townships[0].cells.find((c) => c.id === cellId('NENW')).metal, 'closed');
 });
 
+test('where only land patents tell, minerals are known on their ground alone, also on private land California leaves off its map', async () => {
+  const cellsNow = async () => Object.fromEntries((await open()).data.townships[0].cells.filter((c) => c.section === S1).map((c) => [c.label, c]));
+  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('minerals_nv', 'ok', now()), ('minerals_ca', 'ok', now())");
+  // The north-west cell is private; the one east of it is federal.
+  await db.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_nv', 'NV', 'HOMESTEAD', 'hardrock', ${box(-117, 39, 2 * w, H)})`);
+  let cells = await cellsNow();
+  assert.deepEqual([cells.NWNW.metal, cells.NWNW.split > 0.99, cells.NWNW.unshown], ['split', true, null]);
+  assert.deepEqual([cells.NWNE.split, cells.NWNE.unshown], [null, null], 'not known, never none');
+  // A patent beside it that reaches over by a hair says nothing of the cell; one that is not certain is told apart.
+  await db.query(`INSERT INTO land.mineral_estate (source_code, state, code, class, geom) VALUES ('minerals_nv', 'NV', 'SOLD', 'undetermined', ${box(-117 + 3 * w, 39, w, H)}), ('minerals_nv', 'NV', 'HOMESTEAD', 'hardrock', ${box(-117 + 3 * w - 0.000006, 39, 0.000006, H)})`);
+  assert.equal((await cellsNow()).NWNE.split, null);
+  const { id } = (await save(['NWNW', 'NWNE'], { name: 'By patent' })).data;
+  const { land } = (await send('/api/candidates/' + id)).data;
+  assert.deepEqual([land.mineralsByPatents, Math.round(100 * land.split), Math.round(100 * land.mineralsUnmapped), Math.round(100 * land.mineralsUnclear)], [true, 50, 50, 0]);
+  const told = await fetch(base + '/api/candidates/' + id + '/export.geojson').then((r) => r.json());
+  assert.deepEqual([told.features[0].properties.private_over_federal_minerals, told.features[0].properties.federal_land_minerals_not_shown], ['yes', 'not mapped']);
+  await db.query("UPDATE land.township SET state = 'CA'");
+  await db.query("UPDATE land.surface SET land_class = 'excluded', agency_code = 'UND', admin_state = 'NV' WHERE land_class = 'private'");
+  cells = await cellsNow();
+  assert.deepEqual([cells.NWNW.metal, cells.NWNW.split > 0.99, cells.NWNW.availMetal], ['split', true, 0]);
+  await db.query('DELETE FROM land.mineral_estate');
+  assert.equal((await cellsNow()).NWNW.metal, 'closed', 'without a patent nothing says it is private');
+});
+
 test('private land over federal minerals is a category of its own, and missing minerals are flagged', async () => {
   const cellsNow = async () => (await open()).data.townships[0].cells;
   const nwnw = (cells) => cells.find((c) => c.id === cellId('NWNW'));

@@ -72,7 +72,7 @@ async function quarterAt(db, section, lon, lat) {
   if (!name) return null;
   const { rows: [found] } = await db.query(
     `SELECT encode(ST_AsEWKB(g), 'hex') AS geom, ${area('g')} / 4046.8564224 AS acres, ST_AsGeoJSON(g, 6)::jsonb AS outline
-       FROM (SELECT ST_Multi(ST_CollectionExtract(ST_Intersection(s.geom, ST_SetSRID(ST_GeomFromGeoJSON($2), 4326)), 3)) AS g FROM land.section s WHERE s.section_id = $1) x`,
+       FROM (SELECT ST_Multi(ST_CollectionExtract(ST_Intersection(s.geom, ST_SetSRID(ST_GeomFromGeoJSON($2), 4326)), 3)) AS g FROM app.ranked_section s WHERE s.section_id = $1) x`,
     [section.section_id, JSON.stringify(cut[name])]
   );
   return { name, ...found };
@@ -83,13 +83,13 @@ async function quarterAt(db, section, lon, lat) {
 async function openOn(db, sectionId, geom) {
   const wide = (g) => `(SELECT coalesce(sum(${area('d.geom')}), 0) FROM ST_Dump(${polygons(`ST_Intersection(${g}, a.geom)`)}) d WHERE ${isWide('d.geom')})`;
   const { rows } = await db.query(
-    `WITH a AS MATERIALIZED (SELECT '${geom}'::geometry AS geom, s.geom AS sec FROM land.section s WHERE s.section_id = $1),
+    `WITH a AS MATERIALIZED (SELECT '${geom}'::geometry AS geom, s.geom AS sec, coalesce(s.cut_from, s.section_id) AS named, s.share FROM app.ranked_section s WHERE s.section_id = $1),
      claim AS MATERIALIZED (
        SELECT ST_CollectionExtract(ST_Intersection(c.geom, a.geom), 3) AS g, ${isExact('c')} AS exact, claims.acres_taken(c.claim_type, c.acres) * ${on('c.geom', 'a.geom')} / nullif(${area('c.geom')}, 0) AS takes
          FROM a JOIN claims.claim c ON c.is_open AND ST_Intersects(c.geom, a.geom)
        UNION ALL
-       SELECT a.geom, false, claims.acres_taken(c.claim_type, c.acres) / (SELECT count(*) FROM claims.claim_placement o WHERE o.serial_number = p.serial_number) * ${area('a.geom')} / ${area('a.sec')}
-         FROM a JOIN claims.claim_placement p ON p.section_id = $1 JOIN claims.claim c ON c.serial_number = p.serial_number AND c.is_open AND c.geom IS NULL),
+       SELECT a.geom, false, claims.acres_taken(c.claim_type, c.acres) / (SELECT count(*) FROM claims.claim_placement o WHERE o.serial_number = p.serial_number) * a.share * ${area('a.geom')} / ${area('a.sec')}
+         FROM a JOIN claims.claim_placement p ON p.section_id = a.named JOIN claims.claim c ON c.serial_number = p.serial_number AND c.is_open AND c.geom IS NULL),
      used AS (
        SELECT sum(takes) FILTER (WHERE NOT exact) AS takes, ST_Union(g) FILTER (WHERE NOT exact) AS named, ST_Union(g) FILTER (WHERE exact) AS exact FROM claim WHERE NOT ST_IsEmpty(g)),
      spare AS (SELECT greatest(0, 1 - takes / nullif(${area('CASE WHEN exact IS NULL THEN named ELSE ST_Difference(named, exact) END')} / 4046.8564224, 0)) AS share FROM used)

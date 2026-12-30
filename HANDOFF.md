@@ -117,7 +117,7 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/backup.js`, `scripts/backup.js`, `scripts/restore.js`, `scripts/schedule-backup.ps1` | The daily backup, its schedule in Windows, and the restore into a new database |
 | `src/sync-process.js`, `src/weekly-start.js` | Runs a sync as a separate process; starts it with the app when due |
 | `public/` | Pages, plain HTML, CSS and JavaScript. `explorer.js` is a module: it imports MapLibre from `/vendor/maplibre-gl`, which the server reads from `node_modules` |
-| `test/` | `npm test`, 420 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
+| `test/` | `npm test`, 425 tests; all but the ArcGIS client tests make their own scratch database in the container (`test/helpers/scratch-database.js`) and never touch `nvr` |
 | `scripts/migrate.js` | Applies migrations once each, tracked in `meta.migration` |
 | `docker-compose.yml` | PostGIS 16-3.4 container `nvr-db`, host port 5433, no password |
 | `docs/setup.md` | Windows setup guide |
@@ -696,7 +696,7 @@ All four parts are loaded into the real database (migrations 026 to 030), review
 - **Effect on availability**: metals 217.60 to 216.56 million acres, non-metals 217.13 to 214.57. No section went up.
 - **Mine records** (steps `mines-usmin` and one per state): 1,420 records of rare earths and fluorite from ten sources in `geo.mrds`, 852 of them repeats of a mine already recorded. Gold, silver and copper stay on MRDS. Sections with a record nearby: rare earths 20,556, fluorite 29,293 (30,559 before, as fluorine in phosphate rock no longer counts). Idaho's own placers, phosphate fluorine and Wyoming's trace code are shown as "not counted".
 - **When two records are one mine** (`markMineRepeats`): the same name within 500 m; the same commodity in two sources within 500 m, unless the state lists the mine itself beside it; the same full name and commodity in two sources within 1,500 m (`mines_same_name_m`). Changed on 26 December 2026, when the lists were widened: two telling names that differ are two mines beyond 100 m, except for rare earths and fluorite, which few places hold; a record of the same name goes before one that shares more commodities; Oregon's workings without a name ("prospect", "adit") join the nearest mine of its own list too, and so do records with one old MRDS number; a repeat of a repeat stays within 1,000 m. The MRDS service does not have the old numbers that Oregon and Montana give, so they cannot be matched to MRDS.
-- **Mineral ownership** (steps `minerals-*`, `cell-minerals`): seven states. 27.3 million acres are private land over federal minerals; 6.28 million acres of federal land show none that can be claimed. Neither changes a score. AZ, CA, ID and NV read "not mapped", never "none". How the codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md). A few border sections are flagged wrongly.
+- **Mineral ownership** (steps `minerals-*`, `cell-minerals`): seven states. 27.3 million acres are private land over federal minerals; 6.28 million acres of federal land show none that can be claimed. Neither changes a score. AZ, CA, ID and NV were added from land patents on 29 December 2026. How the codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md). A few border sections are flagged wrongly.
 - **Geochemistry** (steps `geochem`, `township-geochem`): 776,926 USGS samples. Each value is ranked within its medium and method; a township's figure is the average of at least 5 sediment or soil sites, else "not enough samples". Townships with a figure: copper 11,316, rare earths 12,869, silver 11,180, gold 8,972. It is beside the score, never in it.
 - **Crude methods.** Much gold and silver was measured by methods that find only rich samples. A find is ranked above all samples in which its method found nothing at or below that value. Those blanks enter the township average at their middle place (`blank_sites`), but do not count towards the 5 sites.
 - **How far to trust it.** Compared with townships that hold a mineral record of the commodity, where 0.5 is chance: rare earths 0.66, copper 0.59, silver 0.57, gold 0.55. It is weak evidence, weakest for gold. Figures can also step where one survey ends and another begins.
@@ -744,7 +744,7 @@ The proposal, in steps, stopping after each for the owner to look:
 - Found: gold 27,064 sections in 3,037 townships, silver 20,309 in 2,459, copper 18,265 in 2,330, fluorite 2,349 in 322, rare earths 1,968 in 240. More than the figures above because rounding comes first.
 - Paler: ground open only if the commodity counts as a metal (16 sections for fluorite, 5 for rare earths).
 - Mineral ownership does not decide, but the report then says "Yes, not certain" where half or more of the section shows no federal minerals (242 sections for gold).
-- Limits: the evidence is known mines and prospects, so unexplored ground stays blank. Some unsurveyed townships, mostly in California, are one piece in the grid and are judged and counted as one section (18 for gold).
+- Limits: the evidence is known mines and prospects, so unexplored ground stays blank. Some unsurveyed townships, mostly in California, are one piece in the grid; since 30 December 2026 they are ranked by squares (see below).
 - The counts are rebuilt by each sync of either score, by edits on the Commodities page and when `is_metal` or `metals_doubt` changes. After changing one of the two settings by hand, run `SELECT app.rebuild_township_ground();`.
 - Own tile layers `township-ground` and `section-ground` hold only the good ground: the opening map takes about 0.2 seconds a tile, against 1.5 with `township-scores`.
 - Reviewed independently; the confirmed findings are fixed (033 and the wording).
@@ -1200,7 +1200,7 @@ Step 4 of the same recommendations. One box, one request (`GET /api/explorer/fin
 
 The last step of the plan agreed after the evaluation of 28 December 2026.
 
-- **Private land over federal minerals is a tick, no longer a view** (owner, 29 December 2026): in Open ground and lands, and in the view of every layer. It works as mineral ownership does there: the open ground turns to stripes above it and the managers are left out; zoomed out its shares take the place of those of the open ground. It lies under closures and stripes. Not mapped in Nevada, Arizona, California and Idaho, and the key says which states are.
+- **Private land over federal minerals is a tick, no longer a view** (owner, 29 December 2026): in Open ground and lands, and in the view of every layer. It works as mineral ownership does there: the open ground turns to stripes above it and the managers are left out; zoomed out its shares take the place of those of the open ground. It lies under closures and stripes. In Nevada, Arizona, California and Idaho it is worked out from land patents (next section).
 - **New claims count back from the last copy of the claims everywhere** (`CLAIMS_DAY` in `src/claims-day.js`): Recent staking, closeness, Companies, the score of staking and the check of the copy. Before, closeness counted from the day of its run and Companies from today, so one company could show two counts. `app.close_state` (migration 069) holds the day of the stored closeness. Payments due and closed claims still go by today.
 - **One count of ranked ground** (`rankedGround` in `src/ranked.js`): the Commodities page and the Explorer count the sections the map draws, in a block with room for the least number of claims (gold 97,896; before 109,427, with blocks too small to be drawn).
 - **No zoom levels in the notes.** A layer that starts closer in says "Zoom in to see them" until it is drawn: an element with `data-from` in the panel, or `closer(zoom)` in `public/explorer.js`.
@@ -1209,6 +1209,52 @@ The last step of the plan agreed after the evaluation of 28 December 2026.
 - **Folded or gone:** the sources and the recent syncs of Data health (the fold says how many failed or are overdue), and the "to check" tag in the list of companies, which all 209 had; the filter now gives their number. Needs attention says first what a failure means and then what the program said.
 - **Rules** lists the withdrawal types not yet checked under "For you to decide" (69; 27 more are closed for good by law).
 - **An independent review** found 11 faults; all are mended.
+
+### Federal minerals in Nevada, Arizona, California and Idaho, 29 December 2026
+
+No state-wide layer of mineral ownership is public for these four, so the app works it out from land patents (owner: "Add them"). Steps `minerals-nv`, `minerals-az`, `minerals-ca`, `minerals-id`, migration 070, `src/sync/mineral-patents.js`; under a minute together, read again after 30 days.
+
+- **What was kept:** BLM's status records, one row per patent and section, field `US_RIGHTS`. Nevada from the Nevada Division of Minerals, the others from a third party's copy ("as is", BLM to be cited; the addresses are in `meta.source`). If a copy disappears, the sync fails and the stored rows stay.
+- **The shape:** BLM's map of land cases (`Land_Tenure_Case`), joined on the serial number without spaces. `MOD()` in a query is refused there.
+- **What is taken:** patents only, all minerals kept, stock-raising homesteads (251104, claimable by 43 USC 299) and private Taylor Act exchanges (222001, 43 CFR 3811.2-9). Other deeds can mean minerals the government bought, which are leased. Small tracts, Recreation and Public Purposes and FLPMA sales and exchanges stay closed unless a land-use plan reopens them (43 CFR 3809.2(a)). The rules were read in summary: **a landman should confirm them**.
+- **Undetermined**, so never counted as federal: ground where BLM has a sale of minerals on record (SOLD), a reservation called complex (COMPLEX), and outlines BLM placed only roughly (ROUGH, 7 to 14 at the start of `QLTY`).
+- **Checked on every such patent of CO, MT, NM, UT and WY** against BLM's own layers: of 57,768 homesteads 98.2% lie on federal hardrock minerals for nine tenths or more, of 733 exchanges 92.8%. Of the roughly placed ones only 28% did, hence ROUGH. It finds about 90% of the private land over federal minerals the app knows in CO, NM, UT and WY. Both probably go back to the same BLM records: agreement, not proof of title.
+- **What it gives:** 4.47 million acres of private land over federal minerals (AZ 1.40, CA 1.52, ID 1.16, NV 0.39), so 31.8 million in the 11 states. The seven mapped states did not change.
+- **Guards:** the sync stops when the patents or the sales of minerals fall by more than the setting allows (`land.mineral_load.patents`, `.sales`): without the sales, sold ground would read as federal again.
+- **An independent review** found 10 faults, all mended; the worst: a neighbour's patent reaching over by a hair made a cell read "none" instead of "not known".
+- **It only proves where the minerals are federal.** Elsewhere in these states a section has no row in `app.cell_minerals`, `unshown_share` is null, and the app says "not known", never "none". `PATENT_STATES` in `src/sync/mineral-estate.js` names the states.
+- **California's private land** is on no surface map (UND, counted as closed). Over such a patent it now counts as private, so its cells can be picked for a candidate as elsewhere; the rest stays closed.
+
+### Only the strongest evidence, 29 December 2026
+
+The owner's choice from the usability review of the same day.
+
+- **A tick under More settings of Ranked ground**, off at first, kept in the browser. It leaves only ground with the most kinds a commodity can have (`possible`): gold 32,707 sections of 97,896, copper 1,619, silver 1,542, rare earths 137, fluorite 56. It only hides: rank, colour and room stay.
+- It goes with "Only near new claims", the room and "Also ground that is not open"; not with "Also ground with carried samples alone", which it switches off while ticked.
+- The note gives the number of sections, but not where the room was changed without "Only near new claims": those counts are of the usual room. `ranks` in `rankedGround` and `/api/explorer/near` holds the sections per number of kinds.
+- A link to Ranked ground from Alerts or Commodities turns it off for that visit, since what it points at can have fewer kinds.
+
+### The best blocks in view, 30 December 2026
+
+The owner's go ("Build the list"), from the same review. It replaces, for Ranked ground by evidence, the decision of 27 December that ranked ground is shown by colour only, with no list.
+
+- **A list in the panel of Ranked ground, below More settings**, of up to 20 blocks in view for the commodity picked (`public/best.js`, `readBest` in `src/ranked.js`, `/api/explorer/best`). Order: most kinds of evidence, then ground under no claim before partly claimed, then room. The distance to claims entered in the period chosen stands beside each and orders nothing, so the two rankings stay apart. Not shown under Closeness.
+- It follows the room, "Only near new claims", "Only the strongest evidence" and carried samples. A block is told whole although part of it is out of view, and opens at a section in view: the nearest to new claims that has room for a claim, then the one with most open ground.
+- A click brings the map to the block and opens the report. The list stays as it was until the map is moved by hand; "Back to the map of this list" returns.
+- **Any commodity that is ranked has it**, also one added later: nothing names a commodity. Tested with tungsten added and potash, which is leased and has none.
+- Two blocks of a township alike in rank, part and room are told apart by `app.section_link`. 200 listed blocks of the five commodities agreed with `readBlock` in sections and room, except where that shows the other, roomier part of the section.
+- `townshipName` moved to `src/township-name.js`: `src/ranked.js` needs it and `src/tiles.js` loads that file.
+
+### Pieces without section lines are ranked by squares, 30 December 2026
+
+The owner's choice ("Cut them up") when the list of best blocks put a piece of 20,479 acres in California first.
+
+- **Why.** BLM's grid has 1,363 pieces of more than 1,500 acres, most of them in California and many offshore; the largest unsurveyed ones are a whole township (`FRSTDIVTYP` UP, "Unsurveyed Protracted"). BLM's live service has nothing finer. Evidence within 2 km of one end counted for all of it.
+- **What.** `app.cut_sections()` cuts them into squares of about a mile (`app.section_square`, migration 071); step `targets` calls it first. `app.ranked_section` is the sections and the squares; `app.ranked_id(section, shape)` finds the square of a cell. Evidence, open ground, closeness and blocks are kept by square under `section_id` ('...UP000#4').
+- **What stays.** `land.section` is as BLM has it. Claims without a shape, 40-acre cells, candidates, minerals and the scores of land keep to the whole piece. A claim placed on such a piece takes its share of every square.
+- **In the app.** A click reports on the square and says that it is the app's own, not a legal section; the outline, the list of blocks and the candidate cards name it "square 4".
+- A new query that reads the ranking by section must join `app.ranked_section`, not `land.section`: a join to the latter silently leaves the squares out.
+- Do not copy the database with `CREATE DATABASE ... TEMPLATE nvr STRATEGY FILE_COPY`: it crashed the server on 30 December 2026 (it recovered, nothing lost). `npm run restore` makes a copy safely.
 
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 

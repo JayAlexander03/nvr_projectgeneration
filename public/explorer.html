@@ -99,6 +99,7 @@
         <label for="least">Room for at least this many claims</label>
         <input id="least" type="number" min="1" step="1">
         <div id="extras">
+          <label class="layer"><input type="checkbox" id="top"> Only the strongest evidence</label>
           <label class="layer"><input type="checkbox" id="carried"> Also ground with carried samples alone</label>
           <label class="layer"><input type="checkbox" id="shut"> Also ground that is not open</label>
           <details class="group" id="also" data-panel="also">
@@ -108,6 +109,12 @@
           <p class="note"><a href="/rules.html#evidence">What counts as evidence</a> is set on the Rules page.</p>
         </div>
       </details>
+      <div id="best-box" hidden>
+        <h2 class="small" id="best-title">Best blocks in view</h2>
+        <p class="note">The number is the room for claims.</p>
+        <ol id="best" aria-labelledby="best-title"></ol>
+        <p id="best-note" class="note" role="status"></p>
+      </div>
     </div>
     <div id="staking-box" hidden>
       <label for="staking-by">Claims by the day they were</label>

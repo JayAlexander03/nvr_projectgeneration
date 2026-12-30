@@ -445,7 +445,7 @@ async function measureChange(db) {
   const scored = "EXISTS (SELECT 1 FROM app.cell_land l WHERE l.grid_level = 'section' AND l.cell_id = s.section_id)";
   const all = async (rate) => (await db.query(`SELECT s.section_id AS id FROM land.section s WHERE ${pick('s.section_id')} < $1 AND ${touches} AND ${scored}`, [rate])).rows.map((r) => r.id);
   const good = async (rate) => (await db.query(
-    `SELECT s.section_id AS id FROM land.section s WHERE s.section_id IN (SELECT e.section_id FROM app.section_evidence e JOIN app.commodity_shown k ON k.code = e.commodity_code AND k.holding IN ('claim', 'depends') WHERE ${RANK('e.facts')} >= 1)
+    `SELECT s.section_id AS id FROM land.section s WHERE s.section_id IN (SELECT coalesce(q.cut_from, e.section_id) FROM app.section_evidence e JOIN app.commodity_shown k ON k.code = e.commodity_code AND k.holding IN ('claim', 'depends') LEFT JOIN app.section_square q ON q.section_id = e.section_id WHERE ${RANK('e.facts')} >= 1)
         AND ${pick('s.section_id')} < $1 AND ${touches} AND ${scored}`, [rate])).rows.map((r) => r.id);
   // How many are touched, from one in a hundred, tells how many of them can be looked at.
   const choose = async (ask, most) => {
@@ -470,7 +470,8 @@ async function measureChange(db) {
     `SELECT c.code, c.name, count(*) FILTER (WHERE now >= $2 AND NOT was >= $2)::int AS gained, count(*) FILTER (WHERE was >= $2 AND NOT now >= $2)::int AS lost
        FROM (SELECT c.code, c.name, c.priority, round((CASE WHEN c.is_metal THEN a.metal ELSE a.nonmetal END)::numeric) AS now, round((CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END)::numeric) AS was
                FROM app.commodity c JOIN app.mineral n ON n.code = c.code AND n.holding IN ('claim', 'depends')
-               JOIN app.section_evidence m ON m.commodity_code = c.code AND m.section_id = ANY ($1) AND ${RANK('m.facts')} >= 1
+               JOIN (SELECT section_id, commodity_code FROM app.section_evidence WHERE section_id = ANY ($1) AND ${RANK('facts')} >= 1
+                     UNION SELECT q.cut_from, e.commodity_code FROM app.section_square q JOIN app.section_evidence e USING (section_id) WHERE q.cut_from = ANY ($1) AND ${RANK('e.facts')} >= 1) m ON m.commodity_code = c.code
                JOIN pg_temp.rule_after a ON a.id = m.section_id JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = m.section_id) c
       GROUP BY c.code, c.name, c.priority ORDER BY c.priority`, [ground.ids, minOpen]);
   const up = (n, by) => Math.round(Number(n) * by);

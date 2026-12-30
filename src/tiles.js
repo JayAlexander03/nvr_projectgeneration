@@ -4,17 +4,13 @@
 const { countsFor, showsUncounted } = require('./scores');
 
 const { RANK } = require('./ranked');
+const { townshipName } = require('./township-name');
 const { PLACES, NEAR_FROM, FAR_FROM } = require('./samples');
 const { GROUND, CLOSED, TODAY, STATES } = require('./falling-open');
 const { RING } = require('./sync/targets');
 
 const EXTENT = 4096;
 const BUFFER = 64;
-
-// BLM labels a township '35N 50E'; shown as 'T35N R50E'.
-// Oregon and Washington already carry the letters, with leading zeros: 'T03N R21E'.
-const townshipName = (column) => `CASE WHEN ${column} ~ '^T' THEN regexp_replace(${column}, '(T|R)0+(?=[0-9])', '\\1', 'g')
-                                      ELSE 'T' || replace(${column}, ' ', ' R') END`;
 
 // The scores of a cell as tile attributes: s_metal and s_nonmetal for private land over federal minerals
 // (missing where minerals are not mapped).
@@ -243,7 +239,7 @@ const LAYERS = {
   'section-evidence': {
     minzoom: 10, detailFrom: 11,
     sql: (shape) => `SELECT ${shape('s.geom')} AS geom, s.section_id, x.found
-                       FROM land.section s CROSS JOIN tile CROSS JOIN LATERAL (
+                       FROM app.ranked_section s CROSS JOIN tile CROSS JOIN LATERAL (
                          SELECT jsonb_object_agg('a_' || y.code, y.rank) AS found FROM (
                            SELECT e.commodity_code AS code, ${RANK('e.facts')} AS rank FROM app.section_evidence e WHERE e.section_id = s.section_id) y WHERE y.rank IS NOT NULL) x
                       WHERE s.geom && tile.box AND x.found IS NOT NULL`,

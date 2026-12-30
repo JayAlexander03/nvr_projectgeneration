@@ -47,7 +47,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, isNearO
   let turn = 0; // an answer that comes after the mode was left is dropped
 
   const stateOf = (c) => (commodity().is_metal ? c.metal : c.nonMetal);
-  const sectionName = (c) => { const s = c.sectionRow; if (!s) return 'the township, which has no sections'; return /^\d+$/.test(s.label || '') ? 'section ' + Number(s.label) : 'section ' + (s.label || c.section.slice(-3)); };
+  const sectionName = (c) => { const s = c.sectionRow; if (!s) return 'the township, which has no sections'; return /^\d+$/.test(s.label || '') ? 'section ' + Number(s.label) : /square \d+$/.test(s.label || '') ? s.label : 'section ' + (s.label || c.section.slice(-3)); };
   const say = (text, bad = false) => { $('outline-say').textContent = text; $('outline-say').className = 'said' + (bad ? ' bad' : ''); };
   // Why the commodity on show cannot be outlined, or ''. A saved candidate may keep its own.
   const refused = () => (editing?.commodity === commodity().code ? '' : refusal());

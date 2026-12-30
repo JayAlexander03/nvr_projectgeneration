@@ -14,7 +14,7 @@ const { createCompanies } = require('./companies/companies');
 const { readFalling } = require('./falling-open');
 const { createArcgisClient } = require('./arcgis');
 const { createCells } = require('./cells');
-const { readEvidenceRules, saveEvidenceRules, readNear, readBlock } = require('./ranked');
+const { readEvidenceRules, saveEvidenceRules, readNear, readBest, readBlock } = require('./ranked');
 const { readGroups, readGroup, readOperation, readTownships, readLocated, readClaimPlace, readParty } = require('./staking');
 const { readLargest } = require('./past');
 const { createCandidates } = require('./candidates');
@@ -124,9 +124,13 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     res.set('cache-control', 'no-store').json(await readFalling(db, req.query));
   });
 
-  // The evidence near claims entered lately, by township, and the block of evidence a section lies in: see src/ranked.js.
+  // The evidence near claims entered lately, by township, the best blocks in view, and the block of evidence a section lies in: see src/ranked.js.
   app.get('/api/explorer/near', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readNear(db, req.query));
+  });
+
+  app.get('/api/explorer/best', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readBest(db, req.query));
   });
 
   app.get('/api/explorer/block', async (req, res) => {

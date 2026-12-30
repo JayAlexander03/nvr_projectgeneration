@@ -50,8 +50,10 @@ export function createRanked(map, asOf) {
 
   // The rank of a commodity where the block has room enough, or -1. `near`: only on ground so near claims entered lately, { ring, days,
   // townships }, where `townships` holds per commodity [plss_id, best rank] of those with such ground, or nothing while it is read.
-  function rankOf(level, c, { least, carried, near }) {
-    const lowest = carried ? 0 : 1;
+  // `top`: only the strongest evidence, as { commodity: the most kinds it can have }, or null.
+  const lowestOf = (c, { carried, top }) => top?.[c.code] ?? (carried ? 0 : 1);
+  function rankOf(level, c, { least, carried, near, top }) {
+    const lowest = lowestOf(c, { carried, top });
     if (near && level === 'township') {
       const ids = (n) => (near.townships[c.code] ?? []).filter(([, rank]) => rank === n).map(([id]) => id);
       const some = [3, 2, 1, 0].filter((n) => n >= lowest).map((n) => [ids(n), n]).filter(([list]) => list.length > 0);
@@ -61,7 +63,7 @@ export function createRanked(map, asOf) {
     if (level === 'township') return ['case', ...[3, 2, 1, 0].filter((n) => n >= lowest).flatMap((n) => [['>=', get('t_' + c.code + '_' + n), least], n]), -1];
     return ['case', ['all', ['has', 'l_' + c.code], ['>=', get('l_' + c.code), lowest], ['>=', get('r_' + c.code), least], ['in', ['get', 'holds'], ['literal', ['both', c.is_metal ? 'metal' : 'other']]], ...isNear], ['get', 'l_' + c.code], -1];
   }
-  const allOf = (c, carried) => ['case', ['all', ['has', 'a_' + c.code], ['>=', get('a_' + c.code), carried ? 0 : 1]], ['get', 'a_' + c.code], -1];
+  const allOf = (c, wanted) => ['case', ['all', ['has', 'a_' + c.code], ['>=', get('a_' + c.code), lowestOf(c, wanted)]], ['get', 'a_' + c.code], -1];
   // The colour of the strongest of several ranks; of two alike, the first commodity.
   const strongest = (ranks) => ['case', ...[3, 2, 1, 0].flatMap((n) => ranks.flatMap((r, i) => [['==', r, n], HUES[i][n]])), NONE];
 
@@ -72,7 +74,7 @@ export function createRanked(map, asOf) {
   }
 
   // `faint`: under the cells of an outline.
-  function apply({ on, commodities, rank, days, least, carried, shut, near = null, faint = false }) {
+  function apply({ on, commodities, rank, days, least, carried, shut, near = null, top = null, faint = false }) {
     const strength = faint ? 0.6 : 1;
     const close = rank === 'close';
     const show = (id, yes) => map.setLayoutProperty(id, 'visibility', yes ? 'visible' : 'none');
@@ -81,7 +83,7 @@ export function createRanked(map, asOf) {
     if (!any) return;
     let drawn;
     for (const [id, level] of FILLS) {
-      const ranks = close ? [closeness(level, commodities[0]?.is_metal ?? true, { days, least })] : commodities.map((c) => rankOf(level, c, { least, carried, near }));
+      const ranks = close ? [closeness(level, commodities[0]?.is_metal ?? true, { days, least })] : commodities.map((c) => rankOf(level, c, { least, carried, near, top }));
       const isShown = ['any', ...ranks.map((r) => ['>=', r, 0])];
       map.setFilter(id, isShown);
       map.setPaintProperty(id, 'fill-color', close ? ['match', ranks[0], 4, NEAR[3], 3, NEAR[2], 2, NEAR[1], 1, NEAR[0], NONE] : strongest(ranks));
@@ -104,11 +106,11 @@ export function createRanked(map, asOf) {
     map.setFilter('section-partly', ['all', ['==', ['get', 'part'], 'partly'], drawn]);
     show('section-partly', true);
     if (!close && shut) {
-      const ranks = commodities.map((c) => allOf(c, carried));
+      const ranks = commodities.map((c) => allOf(c, { carried, top }));
       for (const id of ['township-all', 'section-all']) {
         const found = ['any', ...ranks.map((r) => ['>=', r, 0])];
         // A township whose own block is drawn needs no second colour below it.
-        const filter = id === 'township-all' ? ['all', found, ['!', ['any', ...commodities.map((c) => ['>=', rankOf('township', c, { least, carried }), 0])]]] : found;
+        const filter = id === 'township-all' ? ['all', found, ['!', ['any', ...commodities.map((c) => ['>=', rankOf('township', c, { least, carried, top }), 0])]]] : found;
         for (const layer of [id, id + '-hatch']) { map.setFilter(layer, filter); show(layer, true); }
         map.setPaintProperty(id, 'fill-color', strongest(ranks));
       }

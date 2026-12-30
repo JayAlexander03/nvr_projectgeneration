@@ -9,6 +9,7 @@ const { readStakingSetup } = require('./staking');
 const { readPastSetup, pastOf } = require('./past');
 const { readFallingSetup, fallingAt } = require('./falling-open');
 const { mappedStates } = require('./sync/cell-minerals');
+const { PATENT_STATES } = require('./sync/mineral-estate');
 const { UNMAPPED, unmappedOn } = require('./unmapped');
 const { near, GRID } = require('./sync/scores');
 const { labelOf } = require('./rules-page');
@@ -79,7 +80,8 @@ async function readSetup(db) {
     layers: layerList(),
     version: await dataVersion(db), // in the tile addresses, so the browser drops its own copies too
     scored: await scoredAt(db),
-    mineralStates: await mappedStates(db),
+    // Of those of `patentStates` only what a land patent proves is known.
+    mineralStates: (await mappedStates(db)).filter((s) => !PATENT_STATES.includes(s)), patentStates: (await mappedStates(db)).filter((s) => PATENT_STATES.includes(s)),
     geochem: { tested: TESTED, failed: FAILED, untested: UNTESTED, dots: (await db.query('SELECT EXISTS (SELECT 1 FROM app.sample_far) AS yes')).rows[0].yes },
     sampled: (await db.query('SELECT EXISTS (SELECT 1 FROM app.township_geochem) AS yes')).rows[0].yes,
     claims: { ...claims, asOf },
@@ -146,7 +148,7 @@ async function nearbyDeposits(db, sectionId, km) {
               (SELECT array_agg(m.mineral_code ORDER BY m.mineral_code) FROM geo.deposit_mineral m WHERE m.deposit_id = d.id) AS codes,
               (SELECT string_agg(n.name, ', ' ORDER BY n.name) FROM geo.deposit_mineral m JOIN app.mineral n ON n.code = m.mineral_code WHERE m.deposit_id = d.id) AS minerals,
               (ST_Distance(d.geom::geography, s.geom::geography) / 1000)::float8 AS km
-         FROM land.section s JOIN geo.deposit d ON d.geom && ${around('s.geom', '$2::float8')} AND ${near('d.geom', 's.geom', '$2::float8')}
+         FROM app.ranked_section s JOIN geo.deposit d ON d.geom && ${around('s.geom', '$2::float8')} AND ${near('d.geom', 's.geom', '$2::float8')}
         WHERE s.section_id = $1) x
       WHERE EXISTS (SELECT 1 FROM app.commodity_shown c WHERE c.code = ANY (x.codes)) ORDER BY NOT x."hasResource", x.km, x.id`,
     [sectionId, km]
@@ -160,7 +162,7 @@ async function nearbyMinerals(db, sectionId, km) {
   const { rows } = await db.query(
     `WITH found AS MATERIALIZED (
        SELECT m.*, ST_Distance(m.geom::geography, s.geom::geography) / 1000 AS km
-         FROM land.section s JOIN geo.mrds m ON m.geom && ${around('s.geom', '$2::float8')} AND ${near('m.geom', 's.geom', '$2::float8')}
+         FROM app.ranked_section s JOIN geo.mrds m ON m.geom && ${around('s.geom', '$2::float8')} AND ${near('m.geom', 's.geom', '$2::float8')}
         WHERE s.section_id = $1 AND NOT m.is_district
      )
 , rated AS (
@@ -195,7 +197,7 @@ async function nearbyAssays(db, sectionId, km) {
   const { rows } = await db.query(
     `WITH near AS MATERIALIZED (
        SELECT a.*, ST_Distance(a.geom::geography, s.geom::geography) / 1000 AS km
-         FROM land.section s JOIN geo.assay a ON a.geom && ${around('s.geom', '$2::float8')} AND ${near('a.geom', 's.geom', '$2::float8')}
+         FROM app.ranked_section s JOIN geo.assay a ON a.geom && ${around('s.geom', '$2::float8')} AND ${near('a.geom', 's.geom', '$2::float8')}
         WHERE s.section_id = $1 AND NOT a.repeats
      ), rated AS (
        SELECT v.mineral_code AS commodity, v.kind, v.ppm, v.ppm_to, v.parts, a.*,
@@ -220,7 +222,7 @@ async function nearbyAssays(db, sectionId, km) {
 async function nearbyReports(db, sectionId, km) {
   return (await db.query(
     `SELECT r.id, r.title, r.company, r.commodities, r.minerals AS codes, r.year, r.kind, r.url, (ST_Distance(r.geom::geography, s.geom::geography) / 1000)::float8 AS km
-       FROM land.section s JOIN geo.report r ON r.geom && ${around('s.geom', '$2::float8')} AND ${near('r.geom', 's.geom', '$2::float8')}
+       FROM app.ranked_section s JOIN geo.report r ON r.geom && ${around('s.geom', '$2::float8')} AND ${near('r.geom', 's.geom', '$2::float8')}
       WHERE s.section_id = $1 AND EXISTS (SELECT 1 FROM app.commodity_shown c WHERE c.code = ANY (r.minerals)) ORDER BY r.year DESC NULLS LAST, km, r.id`,
     [sectionId, km]
   )).rows;
@@ -276,7 +278,7 @@ async function potentialOf(db, sectionId) {
     `SELECT * FROM (
        SELECT p.what, p.rank, m.holding, string_agg(DISTINCT p.unit, ', ' ORDER BY p.unit) AS units, string_agg(DISTINCT p.reference, '; ' ORDER BY p.reference) AS "references",
               (ST_Area(ST_Intersection(ST_Union(p.geom), s.geom)::geography) / nullif(ST_Area(s.geom::geography), 0))::float8 AS share
-         FROM land.section s JOIN geo.potential p ON ST_Intersects(p.geom, s.geom) JOIN app.mineral m ON m.code = p.mineral_code
+         FROM app.ranked_section s JOIN geo.potential p ON ST_Intersects(p.geom, s.geom) JOIN app.mineral m ON m.code = p.mineral_code
         WHERE s.section_id = $1 GROUP BY p.what, p.rank, m.holding, s.geom) x
       WHERE share >= ${MIN_SHARE} ORDER BY rank, share DESC, what`,
     [sectionId]
@@ -318,9 +320,9 @@ async function rulesAt(db, area, args) {
 // How many active claims the whole section has, and how much of the quarter lies under the shapes of claims, in percent.
 async function claimsAround(db, sectionId, geom) {
   return (await db.query(
-    `WITH a AS (SELECT '${geom}'::geometry AS geom, s.geom AS sec FROM land.section s WHERE s.section_id = $1),
+    `WITH a AS (SELECT '${geom}'::geometry AS geom, s.geom AS sec FROM app.ranked_section s WHERE s.section_id = $1),
      shapes AS (SELECT c.serial_number, c.geom FROM a JOIN claims.claim c ON c.is_open AND ST_Intersects(c.geom, a.sec) AND ST_Area(ST_Intersection(c.geom, a.sec)::geography) >= ${MIN_OVERLAP}
-                UNION ALL SELECT p.serial_number, p.geom FROM claims.claim_placement p JOIN claims.claim c USING (serial_number) WHERE c.is_open AND p.section_id = $1)
+                UNION ALL SELECT p.serial_number, p.geom FROM claims.claim_placement p JOIN claims.claim c USING (serial_number) WHERE c.is_open AND p.section_id = (SELECT coalesce(cut_from, section_id) FROM app.ranked_section WHERE section_id = $1))
      SELECT (SELECT count(DISTINCT serial_number)::int FROM shapes) AS "claimsOfSection",
             coalesce((SELECT 100 * ST_Area(ST_Intersection(ST_Union(x.geom), (SELECT geom FROM a))::geography) / (SELECT ST_Area(geom::geography) FROM a) FROM (SELECT DISTINCT geom FROM shapes) x, a WHERE ST_Intersects(x.geom, a.geom)), 0)::float8 AS claimed`,
     [sectionId]
@@ -336,28 +338,29 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
   const point = pointAt(1);
   const section = (
     await db.query(
-      `SELECT s.section_id, s.plss_id, s.label, s.state, s.is_surveyed, s.division_type, ${townshipName('t.label')} AS township,
+      `SELECT s.section_id, s.plss_id, s.label, s.state, s.is_surveyed, s.division_type, s.cut_from, ${townshipName('t.label')} AS township,
               ST_Area(s.geom::geography) / 4046.8564224 AS acres,
               ST_XMin(s.geom) AS west, ST_YMin(s.geom) AS south, ST_XMax(s.geom) AS east, ST_YMax(s.geom) AS north,
               ST_AsGeoJSON(s.geom, 6)::jsonb AS outline
-         FROM land.section s LEFT JOIN land.township t USING (plss_id)
+         FROM app.ranked_section s LEFT JOIN land.township t USING (plss_id)
         WHERE ST_Intersects(s.geom, ${point})
-        ORDER BY ST_Area(s.geom) LIMIT 1`,
+        ORDER BY s.section_id IN (SELECT cut_from FROM app.section_square), ST_Area(s.geom) LIMIT 1`,
       [lon, lat]
     )
   ).rows[0] ?? null;
+  const named = section && (section.cut_from ?? section.section_id); // the piece in land.section, by which claims, minerals and cells are kept
   const state = (await db.query(`SELECT code, name FROM land.state WHERE ST_Intersects(geom, ${point}) LIMIT 1`, [lon, lat])).rows[0] ?? null;
 
   const quarter = section && part === 'quarter' ? await quarterAt(db, section, lon, lat) : null;
 
   // `area` is the section, its quarter, or the point where there is no section. `ground`: the same with the whole section beside it.
-  const whole = '(SELECT geom FROM land.section WHERE section_id = $1)';
-  const area = quarter ? `(SELECT '${quarter.geom}'::geometry FROM land.section WHERE section_id = $1)` : section ? whole : point;
+  const whole = '(SELECT geom FROM app.ranked_section WHERE section_id = $1)';
+  const area = quarter ? `(SELECT '${quarter.geom}'::geometry FROM app.ranked_section WHERE section_id = $1)` : section ? whole : point;
   const ground = `(SELECT ${area} AS geom${quarter ? `, ${whole} AS sec, ST_SetSRID(ST_MakePoint(${Number(lon)}, ${Number(lat)}), 4326) AS at` : ''})`;
   const args = section ? [section.section_id] : [lon, lat];
   // Queries that also need the point clicked.
   const clicked = section ? pointAt(2) : point;
-  const askedWhole = [section ? '(SELECT geom FROM land.section WHERE section_id = $1)' : `(SELECT ${point} AS geom)`, args];
+  const askedWhole = [section ? '(SELECT geom FROM app.ranked_section WHERE section_id = $1)' : `(SELECT ${point} AS geom)`, args];
   const argsWithPoint = section ? [section.section_id, lon, lat] : [lon, lat];
   // The share of the section a shape covers; 1 for a point.
   const share = (geom) => (section
@@ -398,8 +401,8 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
   ).rows[0]?.plss_id;
   // `here`: it names this very section, or ground without a number that may be this section.
   const inTownship = township ? await shapelessWithdrawals(db, township) : [];
-  const named = new Set((inTownship.length > 0 && section ? await unmappedOn(db, [section.section_id]) : []).map((w) => w.case_number));
-  const shapeless = inTownship.map((w) => ({ ...w, here: named.has(w.case_number) }));
+  const naming = new Set((inTownship.length > 0 && section ? await unmappedOn(db, [named]) : []).map((w) => w.case_number));
+  const shapeless = inTownship.map((w) => ({ ...w, here: naming.has(w.case_number) }));
   const claims = await db.query(
     `SELECT * FROM (
        SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created,
@@ -413,12 +416,13 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
        SELECT c.serial_number, c.claim_name, c.claim_type, c.disposition, c.blm_created, p.quarters, p.quarter_quarters, p.basis, p.reading,
               ST_Intersects(p.geom, ${clicked}) AS at_point, ${share('p.geom')} AS share
          ${from('claims.claim_placement p JOIN claims.claim c USING (serial_number)')}
-        WHERE c.is_open AND ${section ? 'p.section_id = $1' : 'ST_Intersects(p.geom, a.geom)'} ${counts('p.geom')}) x
+        WHERE c.is_open AND ${section ? `p.section_id = (SELECT coalesce(cut_from, section_id) FROM app.ranked_section WHERE section_id = $1)` : 'ST_Intersects(p.geom, a.geom)'} ${counts('p.geom')}) x
      ORDER BY claim_name, serial_number`,
     argsWithPoint
   );
   // Who owns the minerals, where a map says so.
   const mapped = (await mappedStates(db)).includes(section ? section.state : state?.code);
+  const byPatents = mapped && PATENT_STATES.includes(section ? section.state : state?.code);
   const estate = !mapped ? [] : (
     await db.query(
       `SELECT * FROM (SELECT e.class, sum(${share('e.geom')})::float8 AS share ${from('land.mineral_estate e')} WHERE ST_Intersects(e.geom, a.geom) GROUP BY 1 ${countsTogether('e.geom')}) x ${kept} ORDER BY share DESC`,
@@ -429,19 +433,19 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
     await db.query(
       `SELECT split_share::float8 AS split, split_metal::float8 AS metal, split_nonmetal::float8 AS "nonMetal", unshown_share::float8 AS unshown
          FROM app.cell_minerals WHERE grid_level = 'section' AND cell_id = $1`,
-      args
+      [named]
     )
   ).rows[0] ?? null;
-  if (quarter && under) under.unshown = await unshownOn(db, quarter.geom); // the rest of `under` stays that of the section
+  if (quarter && under && !byPatents) under.unshown = await unshownOn(db, quarter.geom); // the rest of `under` stays that of the section
   // Saved candidates with a cell in this section.
   const candidates = !section ? [] : (
     await db.query(
       `SELECT d.id, d.name, d.status, k.name AS commodity FROM app.candidate d JOIN app.commodity k ON k.code = d.commodity_code
-        WHERE d.id IN (SELECT x.candidate_id FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE q.section_id = $1${quarter ? ` AND ST_Intersects(ST_Centroid(q.geom), ${area})` : ''}) ORDER BY d.name, d.id`,
+        WHERE d.id IN (SELECT x.candidate_id FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) WHERE q.section_id = (SELECT coalesce(cut_from, section_id) FROM app.ranked_section WHERE section_id = $1)${quarter || section.cut_from ? ` AND ST_Intersects(ST_Centroid(q.geom), ${area})` : ''}) ORDER BY d.name, d.id`,
       args
     )
   ).rows;
-  const scores = section ? await readCellScores(db, 'section', section.section_id) : null;
+  const scores = section ? await readCellScores(db, 'section', named) : null;
   // The owner's settings from the Rules page that decide anything here.
   const rules = await rulesAt(db, area, args);
   // The open ones are mostly Status Records, dozens to a section: counted, with the first few named.
@@ -499,14 +503,14 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
     scores,
     ranked,
     candidates,
-    estate: { mapped, classes: estate, under },
+    estate: { mapped, byPatents, classes: estate, under },
     geochem: await readGeochem(db, section, ...askedWhole, Number(await getSetting(db, 'nearby_km')), sample),
     minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
     deposits: section ? await nearbyDeposits(db, section.section_id, scores.nearbyKm) : [],
     assays: section ? await nearbyAssays(db, section.section_id, scores.nearbyKm) : {},
     reports: section ? await nearbyReports(db, section.section_id, scores.nearbyKm) : [],
     potential: section ? await potentialOf(db, section.section_id) : [],
-    past: section ? await pastOf(db, section.section_id) : null,
+    past: section ? await pastOf(db, named) : null,
     falling: await fallingAt(db, ground, args, quarter ? countsOn : undefined),
     rocks: await rocksAt(db, area, args, clicked, argsWithPoint, share, kept),
     surveyPlaces: await nearbyPlaces(db, ...askedWhole, scores?.nearbyKm ?? Number(await getSetting(db, 'nearby_km'))),

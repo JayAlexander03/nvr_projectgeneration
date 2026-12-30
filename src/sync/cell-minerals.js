@@ -6,13 +6,14 @@
 
 const { inTransaction } = require('../db');
 const { recordSync } = require('./run');
-const { SOURCES } = require('./mineral-estate');
+const { SOURCES, PATENT_STATES } = require('./mineral-estate');
 const { applyPending } = require('../land-rules');
 const { requireInputs, staleInputs, dropCells, scoredAgain, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS } = require('./scores');
 
 const say = (n) => Math.round(Number(n)).toLocaleString('en-US');
 
 // The states whose minerals are mapped and loaded. Everywhere else reads "not mapped", never "none".
+// Of PATENT_STATES only the ground a patent speaks for is known.
 async function mappedStates(db) {
   const { rows } = await db.query("SELECT DISTINCT source_code FROM meta.sync_run WHERE source_code = ANY ($1) AND status IN ('ok', 'warning')", [Object.keys(SOURCES)]);
   return rows.flatMap((r) => SOURCES[r.source_code].states).sort();
@@ -22,6 +23,8 @@ const area = (g) => `ST_CollectionExtract(${g}, 3)`;
 const joined = (kind) => `${area(`ST_Union(g, ${GRID}) FILTER (WHERE kind = '${kind}')`)} AS ${kind}_g`;
 
 // The cells of one state. Closures and claims are only cut to cells that hold private land over federal minerals.
+// California's surface map leaves most private land out: there it is what no public land layer names. The state is that of the
+// cells: BLM's Nevada and Arizona offices keep the map of parts of California.
 const mineralSql = (level) => {
   const { table, id } = LEVELS[level];
   const cut = `CASE WHEN ST_Covers(p.geom, s.geom) THEN s.geom ELSE ${area(`ST_Intersection(p.geom, s.geom, ${GRID})`)} END AS g`;
@@ -30,7 +33,7 @@ const mineralSql = (level) => {
   WITH box AS MATERIALIZED (
     SELECT ST_Expand(ST_Envelope(ST_Extent(geom)), 0.01) AS b FROM ${table} WHERE state = $1
   ), ground AS MATERIALIZED (
-    SELECT f.land_class::text AS kind, f.geom FROM land.surface f, box WHERE f.land_class IN ('open', 'private') AND f.geom && box.b
+    SELECT CASE WHEN f.land_class = 'open' THEN 'open' ELSE 'private' END AS kind, f.geom FROM land.surface f, box WHERE (f.land_class = 'open' OR f.land_class = 'private' OR (f.agency_code = 'UND' AND $1 = 'CA')) AND f.geom && box.b
     UNION ALL SELECT 'hardrock', e.geom FROM land.mineral_estate e, box WHERE e.class = 'hardrock' AND e.geom && box.b
   ), on_cell AS (
     SELECT s.${id} AS cell_id, p.kind, ${cut} FROM ground p JOIN ${table} s ON ST_Intersects(s.geom, p.geom) WHERE s.state = $1 OFFSET 0
@@ -61,7 +64,8 @@ const mineralSql = (level) => {
     'ST_Area(split_g)', 'ST_Area(free_g)',
     `ST_Area(CASE WHEN nonmetal_g IS NULL THEN free_g ELSE ST_Difference(free_g, nonmetal_g, ${GRID}) END)`,
     `ST_Area(CASE WHEN hardrock_g IS NULL THEN open_g ELSE ST_Difference(open_g, hardrock_g, ${GRID}) END)`,
-  ].map((a) => `least(100, greatest(0, coalesce(100 * ${a} / area, 0)))::real`).join(', ')}
+  ].map((a) => `least(100, greatest(0, coalesce(100 * ${a} / area, 0)))::real`)
+    .map((share, i) => (i < 3 ? share : `CASE WHEN $1 <> ALL ('{${PATENT_STATES}}') THEN ${share} END`)).join(', ')}
     FROM freed WHERE area IS NOT NULL`;
 };
 
@@ -87,9 +91,11 @@ async function scoreMinerals(db, { finish, progress }, { onProgress = () => {}, 
   const result = await inTransaction(db, async () => {
     // Deleted, not truncated, so that the map can go on reading.
     await dropCells(db, 'app.cell_minerals', only === null ? null : chosen);
-    const stored = await db.query('INSERT INTO app.cell_minerals SELECT * FROM app.cell_minerals_stage');
-    if (stored.rowCount < cells * 0.999) {
-      throw new Error('stopped: only ' + say(stored.rowCount) + ' of ' + say(cells) + ' cells were worked out. Nothing was changed.');
+    const worked = (await db.query('SELECT count(*)::int AS n FROM app.cell_minerals_stage')).rows[0].n;
+    // Where only patents speak, a cell without one is not known, so it gets no row.
+    await db.query('INSERT INTO app.cell_minerals SELECT * FROM app.cell_minerals_stage WHERE unshown_share IS NOT NULL OR split_share > 0');
+    if (worked < cells * 0.999) {
+      throw new Error('stopped: only ' + say(worked) + ' of ' + say(cells) + ' cells were worked out. Nothing was changed.');
     }
     const t = (
       await db.query(
@@ -101,7 +107,8 @@ async function scoreMinerals(db, { finish, progress }, { onProgress = () => {}, 
     const merged = {
       read: cells,
       message: 'In ' + states.join(', ') + ': ' + say(t.split ?? 0) + ' acres of private land lie over federal minerals, ' + say(t.free ?? 0) +
-        ' of them under no closure or active claim for metals. On ' + say(t.unshown ?? 0) + ' acres of BLM and Forest Service land no claimable federal minerals are shown.',
+        ' of them under no closure or active claim for metals. On ' + say(t.unshown ?? 0) + ' acres of BLM and Forest Service land no claimable federal minerals are shown.' +
+        (states.some((s) => PATENT_STATES.includes(s)) ? ' In ' + states.filter((s) => PATENT_STATES.includes(s)).join(', ') + ' only what land patents prove is known.' : ''),
       warnings,
     };
     await db.query('ANALYZE app.cell_minerals');

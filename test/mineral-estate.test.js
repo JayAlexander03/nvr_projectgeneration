@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connect } = require('../src/db');
-const { SOURCES, MAPPED_STATES, syncMineralEstate, holesInPlace } = require('../src/sync/mineral-estate');
+const { SOURCES, MAPPED_STATES, PATENT_STATES, syncMineralEstate, holesInPlace } = require('../src/sync/mineral-estate');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 const ring = (x, y, w, h = w) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]];
@@ -56,12 +56,13 @@ const stored = (code) => rows(
 const classes = async (code) => Object.fromEntries((await stored(code)).map((r) => [r.code, r.class]));
 const lots = (field, values) => values.map((v, i) => ({ [field]: v, geometry: box(-108 + i * 0.2, 38) }));
 
-test('seven states have a layer, and every seeded code belongs to one of the sources', async () => {
+test('seven states have a layer and four go by land patents, and every seeded code belongs to one of the sources', async () => {
   assert.deepEqual(MAPPED_STATES, ['CO', 'MT', 'NM', 'OR', 'UT', 'WA', 'WY']);
+  assert.deepEqual(PATENT_STATES, ['AZ', 'CA', 'ID', 'NV']);
   const seeded = await rows('SELECT DISTINCT source_code AS s FROM land.mineral_code ORDER BY 1');
   assert.deepEqual(seeded.map((r) => r.s), Object.keys(SOURCES).sort());
   assert.equal((await rows('SELECT 1 FROM land.mineral_code WHERE reviewed')).length, 0);
-  assert.throws(() => syncMineralEstate('minerals_az'), /no mineral ownership source/);
+  assert.throws(() => syncMineralEstate('minerals_tx'), /no mineral ownership source/);
 });
 
 test('neighbours of one code are joined, other codes stay apart, area is kept', async () => {
