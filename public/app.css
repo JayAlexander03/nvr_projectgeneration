@@ -317,6 +317,8 @@ textarea { padding: 8px 10px; resize: vertical; }
 .changed { display: block; font-weight: 400; font-size: 13.5px; color: var(--contour); }
 .changed:empty { display: none; }
 #some-clear { margin-top: 10px; }
+#usual-box { margin: 10px 0 14px; }
+#usual-note { margin: 0 0 6px; }
 .layer[hidden] { display: none; }
 #report td button.plain { text-align: left; padding: 0; text-decoration: underline; }
 #report td button.plain:hover { background: none; }

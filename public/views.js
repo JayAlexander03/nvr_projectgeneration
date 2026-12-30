@@ -21,6 +21,36 @@ const OFF_AT_FIRST = ['assays', 'reports', 'potential', 'survey-places', 'distri
 export const isOnAtFirst = (view, group) => (['faults', 'samples'].includes(group) ? view === 'rocks'
   : group === 'designations' ? !['ranked', 'falling'].includes(view) : !OFF_AT_FIRST.includes(group));
 
+// The settings as they are until the geologist changes them, and which of them each view has. The commodity is a choice, not
+// a setting, and has no usual one. `least` null stands for the room the ranking itself asks for.
+export const USUAL = {
+  rank: 'evidence', near: 0, days: 90, least: null, top: false, carried: false, shut: false, also: [], // ranked ground
+  operations: true, earlier: false, older: true, span: 1, year: null, who: null, type: '', tier: '', // recent staking
+  fallingList: 'closed', fallingWhen: 'recent', fallingFree: false, // falling open
+  onlyOpen: false, // open ground and lands
+  years: 10, pastHidden: false, // closed claims by company
+  claimColour: 'kind', media: ['rock', 'soil', 'sediment'], strength: 60, // of the layers
+};
+export const SETTINGS = {
+  ranked: ['rank', 'near', 'days', 'least', 'top', 'carried', 'shut', 'also', 'media'],
+  staking: ['days', 'operations', 'earlier', 'older', 'span', 'year', 'who', 'type', 'tier'],
+  falling: ['fallingList', 'fallingWhen', 'fallingFree', 'type', 'tier'],
+  lands: ['onlyOpen'],
+  rocks: ['media', 'strength'],
+  past: ['years', 'pastHidden'],
+  '': ['media', 'strength'],
+};
+
+// Puts one view back: its settings, its ticks and picture, and the ticks every view shares. Gives the settings it touched.
+export function backToUsual(state, view) {
+  const keys = [...SETTINGS[view], 'claimColour'];
+  for (const key of keys) state[key] = Array.isArray(USUAL[key]) ? [...USUAL[key]] : USUAL[key];
+  for (const group of COMMON) delete state.layers[group];
+  delete state.ticks[view || 'all'];
+  delete state.overlays[view || 'all'];
+  return keys;
+}
+
 // The ticks of each view and its geophysics picture, as kept in the browser. Before 29 December 2026 one set held for
 // every view: each starts from that one. 'all' is the view of active claims and land managers.
 export function ticksOf(saved) {

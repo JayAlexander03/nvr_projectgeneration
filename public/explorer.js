@@ -3,7 +3,7 @@
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { cellLayers, createOutline } from '/outline.js';
 import { platDoubt, platGroups, mayCloseTo } from '/plat.js';
-import { CLOSURES, COMMON, isOnAtFirst, offers, ticksOf } from '/views.js';
+import { CLOSURES, COMMON, USUAL, backToUsual, isOnAtFirst, offers, ticksOf } from '/views.js';
 import { createStaking, emptyPoints, groupCard, operationCard, periodText, spanText, stakingFills, stakingMarks } from '/staking.js';
 import { EDGES, MANAGERS, createLands, landAreas, landGround, landManagers, managerPaint, paleOf } from '/lands.js';
 import { COLOR, broken, hatched, onPaper, rgbOf } from '/colours.js';
@@ -151,7 +151,7 @@ const state = {
   // The ticks: `layers` of what every view has, `ticks` of each view by itself. Ticks from before that hold for every view.
   layers: { ...saved.layers }, ...ticksOf(saved), panels: { ...saved.panels }, commodity: saved.commodity || null, colour: firstColour, claimColour: saved.claimColour === 'tier' ? 'tier' : 'kind',
   // Of ranked ground: the ranking, its period, the least room for claims, how near to new claims evidence must lie (4 touching to 1 up to 5 km, 0 anywhere), the other commodities ticked, two extras, and only the strongest evidence.
-  also: Array.isArray(saved.also) ? saved.also : [], rank: saved.rank === 'close' ? 'close' : 'evidence', days: [30, 90, 180, 365].includes(saved.days) ? saved.days : 90,
+  also: Array.isArray(saved.also) ? saved.also : [], rank: saved.rank === 'close' ? 'close' : 'evidence', days: [30, 90, 180, 365].includes(saved.days) ? saved.days : USUAL.days,
   least: Number.isInteger(saved.least) && saved.least > 0 ? saved.least : null, near: [1, 2, 3, 4].includes(saved.near) ? saved.near : 0, carried: Boolean(saved.carried), shut: Boolean(saved.shut), top: Boolean(saved.top),
   // Of recent staking, where the period is the length of a step: Notices and Plans of Operations, and those entered before it.
   operations: saved.operations !== false, earlier: Boolean(saved.earlier),
@@ -159,9 +159,9 @@ const state = {
   year: null, who: null, type: '', tier: '', // of recent staking and falling open, never kept: the last year located, and the claims to leave (a company or claimant, a type, a group of holders)
   fallingList: LISTS.includes(saved.fallingList) ? saved.fallingList : 'closed', fallingWhen: WHENS.includes(saved.fallingWhen) ? saved.fallingWhen : 'recent', fallingFree: Boolean(saved.fallingFree), // of falling open
   onlyOpen: Boolean(saved.onlyOpen), // of open ground and lands
-  years: [5, 10, 20, 0].includes(saved.years) ? saved.years : 10, pastHidden: Boolean(saved.pastHidden), // of closed claims: the period, and holders BLM hides
+  years: [5, 10, 20, 0].includes(saved.years) ? saved.years : USUAL.years, pastHidden: Boolean(saved.pastHidden), // of closed claims: the period, and holders BLM hides
   media: Array.isArray(saved.media) ? MEDIA.map(([m]) => m).filter((m) => saved.media.includes(m)) : MEDIA.map(([m]) => m), // the kinds of sample drawn
-  strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : 60, // how strong the geophysics picture is, in percent
+  strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : USUAL.strength, // how strong the geophysics picture is, in percent
 };
 // What a link from another page set holds for this visit only: the owner's own setting is kept, until it is changed here.
 const LINKED = ['rank', 'days', 'least', 'near', 'top', 'operations', 'span', 'fallingList', 'fallingWhen', 'fallingFree'];
@@ -174,6 +174,7 @@ const underLink = (set) => {
 // Once changed here, a setting is the owner's again, also when it is set back to what the link said.
 const own = () => Object.fromEntries(Object.entries(linked).map(([key, { was }]) => [key, was]));
 const remember = () => {
+  if (setup) drawUsual();
   for (const key of Object.keys(linked)) if (state[key] !== linked[key].now) delete linked[key];
   try {
     localStorage.setItem('nvr.explorer', JSON.stringify({ layers: state.layers, ticks: state.ticks, overlays: state.overlays, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, near: state.near, carried: state.carried, shut: state.shut, top: state.top, operations: state.operations, earlier: state.earlier, older: state.older, span: state.span, fallingList: state.fallingList, fallingWhen: state.fallingWhen, fallingFree: state.fallingFree, onlyOpen: state.onlyOpen, years: state.years, pastHidden: state.pastHidden, media: state.media, strength: state.strength, ...own() }));
@@ -592,23 +593,69 @@ function placeShared() {
   place('stripes', inFalling() && state.fallingList === 'closed' ? 'falling-box' : inRocks() ? 'rocks-box' : inPast() ? 'past-box' : inStaking() ? 'staking-box' : null, 'stripes-here');
 }
 
-// The settings that are folded away say what in them is not as usual.
-function drawMore() {
+// What is not as usual among the settings that are folded away, view by view.
+function foldedChanges() {
   const evidence = state.rank !== 'close';
   const others = evidence ? chosen().slice(1) : [];
   const holders = !$('some-tier-box').hidden && state.tier;
   const chosenOf = (id) => $(id).selectedOptions[0].textContent.toLowerCase();
-  const now = {
+  return {
     ranked: [state.least !== null && state.least !== setup.ranked.least ? 'room for ' + count(state.least) + ' or more' : null, evidence && state.top ? 'only the strongest evidence' : null, evidence && showsCarried() ? 'carried samples alone too' : null, evidence && showsShut() ? 'ground that is not open too' : null, others.length > 0 ? 'also ' + others.map((c) => c.name.toLowerCase()).join(', ') : null],
     staking: [state.who?.name, state.type ? 'only ' + chosenOf('some-type') : null, holders ? 'only ' + chosenOf('some-tier') : null, !state.older && !state.year ? 'no older claims' : null, !state.operations ? 'no Notices or Plans' : state.earlier ? 'older Notices and Plans too' : null],
     falling: [state.fallingFree && state.fallingList === 'closed' ? 'only with no active claim now' : null, state.type ? 'only ' + chosenOf('some-type') : null, holders ? 'only ' + chosenOf('some-tier') : null],
     past: [state.pastHidden ? 'holders BLM hides too' : null],
   };
-  for (const [view, list] of Object.entries(now)) $('more-' + view).querySelector('.changed').textContent = list.filter(Boolean).join('; ');
+}
+function drawMore() {
+  for (const [view, list] of Object.entries(foldedChanges())) $('more-' + view).querySelector('.changed').textContent = list.filter(Boolean).join('; ');
+  drawUsual();
+}
+
+// What in the view on the map is not as usual: every choice that has an effect now, the ticks of the layers too.
+function changes() {
+  const shown = (id, value) => [...$(id).options].find((o) => o.value === String(value)).textContent;
+  const close = state.rank === 'close';
+  const main = {
+    ranked: [close ? 'ranked by closeness' : null, isNearOnly() ? 'only ground ' + NEAR_WORDS[state.near] + ' new claims' : null, (close || isNearOnly()) && state.days !== USUAL.days ? 'claims of the ' + lastText() : null],
+    staking: [state.year ? 'claims located in ' + spanText(state.year, state.span) : state.days !== USUAL.days ? 'a colour for every ' + periodText(state.days) : null],
+    falling: [state.fallingList !== USUAL.fallingList ? 'claims with a payment overdue' : state.fallingWhen !== USUAL.fallingWhen ? 'closed: ' + shown('falling-when', state.fallingWhen).replace(/^[A-Z]/, (x) => x.toLowerCase()) : null],
+    lands: [state.onlyOpen ? 'only ground likely open' : null],
+    past: [state.years !== USUAL.years ? 'closed ' + yearsText(state.years) : null],
+  }[state.colour] ?? [];
+  const layers = [...document.querySelectorAll('#panel input[data-group]')].filter(({ dataset: { group } }) => isOffered(group) && isListed(group) && isOn(group) !== isOnAtFirst(state.colour, group))
+    .map((box) => box.closest('label').textContent.trim() + (isOn(box.dataset.group) ? ' on' : ' off'));
+  if (showsStripesBox() && stripesOn() !== usualStripes()) layers.push('stripes ' + (stripesOn() ? 'on' : 'off'));
+  if (isOn('samples') && state.media.length < USUAL.media.length) layers.push('some kinds of sample off');
+  if (overlay()) layers.push('geophysics on');
+  if (state.claimColour !== USUAL.claimColour) layers.push('claims coloured by claimant');
+  return [...main, ...(foldedChanges()[state.colour] ?? []), ...(layers.length > 3 ? [layers.length + ' layer settings'] : layers)].filter(Boolean);
+}
+// Not before the map is up, nor while a candidate is outlined: the settings of the view are not in force then.
+function drawUsual() {
+  const list = !falling || outlining() ? [] : changes();
+  $('usual-box').hidden = list.length === 0;
+  $('usual-note').textContent = 'Not as usual: ' + list.join('; ') + '.';
+  if (list.length > 0) $('usual-said').textContent = '';
+}
+// The commodity, the view and the place on the map stay.
+function goBackToUsual() {
+  for (const key of backToUsual(state, state.colour)) delete linked[key]; // also over what a link set for this visit
+  $('some-who').value = '';
+  $('some-note').textContent = '';
+  remember();
+  applyClaimColour();
+  applyOverlay();
+  applyScores();
+  drawZoomNote();
+  if (lastPlace) drawReport(lastPlace);
+  $('colour').focus(); // the button is gone
+  $('usual-said').textContent = 'This view is back to its usual settings.';
 }
 
 // Dark stripes over the ground likely open: all of it in Geology and Recent staking, and of closed claims only the ground they lay on.
-const stripesOn = () => ticks('stripes').stripes ?? state.colour !== 'staking';
+const usualStripes = () => state.colour !== 'staking';
+const stripesOn = () => ticks('stripes').stripes ?? usualStripes();
+const showsStripesBox = () => !$('stripes').hidden && isStaked(commodity());
 const showsStripes = () => stripesOn() && isStaked(commodity());
 // In Open ground and lands: mineral ownership or private land over federal minerals has the ground, so what is open is striped instead of filled.
 const isOverGround = () => takesGround() && !state.onlyOpen;
@@ -2254,6 +2301,7 @@ async function start() {
   for (const id of ['operations', 'earlier', 'older']) $(id).addEventListener('change', (event) => { state[id] = event.target.checked; remember(); applyScores(); });
   $('only-open').addEventListener('change', (event) => { state.onlyOpen = event.target.checked; remember(); applyScores(); drawZoomNote(); });
   $('open-stripes').addEventListener('change', (event) => { ticks('stripes').stripes = event.target.checked; remember(); applyFalling(); applyPast(); applyLands(); });
+  $('usual').addEventListener('click', goBackToUsual);
   $('report-outline').addEventListener('click', () => { const shown = lastPlace?.section ? sectionOf(lastPlace) : null; if (shown) outline.startOnSection(shown); });
   $('report-block').addEventListener('click', () => { if (lastPlace?.section) outline.startOnSection({ ...sectionOf(lastPlace), block: $('report-block').dataset.part }); });
   $('report-part').addEventListener('click', () => {

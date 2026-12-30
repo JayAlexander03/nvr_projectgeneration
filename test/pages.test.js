@@ -43,3 +43,18 @@ test('every view of the Explorer offers only layers that exist, and every layer 
   assert.deepEqual(ticksOf({ ticks: { past: { minerals: false }, split: { surface: true } }, layers: { minerals: true } }), { ticks: { past: { minerals: false } }, overlays: {} });
   assert.deepEqual(ticksOf({}).ticks.rocks, {});
 });
+
+test('back to usual settings puts back one view, and leaves the commodity and the other views alone', async () => {
+  const { OFFERS, SETTINGS, USUAL, backToUsual } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(PUBLIC, 'views.js'), 'utf8')));
+  assert.deepEqual(Object.keys(SETTINGS).sort(), ['', ...Object.keys(OFFERS)].sort());
+  assert.deepEqual(Object.keys(USUAL).filter((key) => key !== 'claimColour' && !Object.values(SETTINGS).flat().includes(key)), [], 'every setting belongs to a view');
+  assert.deepEqual(Object.values(SETTINGS).flat().filter((key) => !Object.hasOwn(USUAL, key)), []);
+  const state = { ...USUAL, commodity: 'cu', colour: 'ranked', near: 3, least: 300, top: true, also: ['ag'], onlyOpen: true, claimColour: 'tier',
+    layers: { grid: false }, ticks: { ranked: { withdrawals: false }, lands: { surface: false } }, overlays: { rocks: 'magnetic' } };
+  backToUsual(state, 'ranked');
+  assert.deepEqual(state, { ...USUAL, commodity: 'cu', colour: 'ranked', onlyOpen: true, layers: {}, ticks: { lands: { surface: false } }, overlays: { rocks: 'magnetic' } });
+  state.also.push('ag');
+  assert.deepEqual(USUAL.also, [], 'a later tick does not change what is usual');
+  backToUsual(state, 'rocks');
+  assert.deepEqual(state.overlays, {});
+});

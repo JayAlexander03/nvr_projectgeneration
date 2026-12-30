@@ -1264,6 +1264,15 @@ The owner's choice ("Offer the whole block in the report"), third of the list fr
 - It takes the block the report speaks of: `/api/explorer/block` has `part` (`free` or `partly`), since a quarter can lie in another block than the roomiest of its section.
 - **The name follows what is picked** (`nameOf` in `public/outline.js`): "T10N R5E square 12 SW", "T10N R5E sec. 1 and square 12", or beyond three sections "T10N R5E square 12 and 6 more". A name typed by hand stays; emptied, it follows again. An outline on a closed claim keeps the claim's name, and a saved candidate its own.
 
+### Back to usual settings, 30 December 2026
+
+The owner's choice, sixth of the list from the usability review: an old setting should not hide ground unnoticed.
+
+- **Under the commodity, only while something in the view is not as usual**: a line that names what ("Not as usual: only ground within 1 km of new claims; room for 300 or more; Withdrawals that close land off") and the button "Back to usual settings". More than three layer settings are given as a number. Neither shows while a candidate is outlined.
+- **It puts back the view on the map**: its settings, its layer ticks, its geophysics picture, and what every view shares (candidates, grid, background, the colour of the claims). The commodity, the view, the place on the map and the folding of the panel stay. A setting that two views share, such as the period of Ranked ground and Recent staking, is put back for both. There is no undo.
+- It also clears the owner's kept setting where a link from Alerts had set another for the visit; otherwise the old one would return with the next visit.
+- What is usual, and which view has which setting, is in `USUAL` and `SETTINGS` of `public/views.js`. **A new setting goes in both, and in `changes` or `foldedChanges` of `public/explorer.js`**, or the button will not know it.
+
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 
 - **Free to copy, as vectors**: Nevada 1:250,000 (USGS Data Series 249, `pubs.usgs.gov/ds/2007/249/downloads/249.zip`, 184 MB; about 1.75 times the areas of the present map in a test box); Washington 1:100,000 (69 MB); Oregon OGDC-8 (119 MB); parts of Idaho, Montana and eastern Washington (USGS OFR 2005-1235, 73 MB).
