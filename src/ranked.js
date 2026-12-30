@@ -192,7 +192,8 @@ async function readBlock(db, query) {
   const pieces = (await db.query(
     `SELECT section_id AS id, part, (found->>$2)::int AS rank, (found->>$3)::int AS room FROM app.section_target JOIN app.ranked_section s USING (section_id)
       WHERE s.plss_id = (SELECT plss_id FROM app.ranked_section WHERE section_id = $1) AND found ? $2`, [section, 'l_' + code, 'r_' + code])).rows;
-  const start = pieces.filter((p) => p.id === section).sort((a, b) => b.room - a.room || (a.part === 'free' ? -1 : 1))[0];
+  // `part`: which of its two blocks, where one is asked for; else the roomier.
+  const start = pieces.filter((p) => p.id === section && (!['free', 'partly'].includes(query.part) || p.part === query.part)).sort((a, b) => b.room - a.room || (a.part === 'free' ? -1 : 1))[0];
   if (!start) return { part: null, room: 0, sections: [], cells: [] };
   const alike = new Set(pieces.filter((p) => p.part === start.part && p.rank === start.rank).map((p) => p.id));
   const links = (await db.query('SELECT a, b FROM app.section_link WHERE part = $1 AND a = ANY ($2) AND b = ANY ($2)', [start.part, [...alike]])).rows;

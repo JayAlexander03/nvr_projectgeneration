@@ -1234,6 +1234,9 @@ const hereWord = () => (lastPlace?.quarter ? 'in the ' + wholeOf(lastPlace) : 'h
 const openParts = (place, c, parts = place.ranked.parts) => ['free', 'partly'].map((part) => parts.find((p) => p.part === part)).filter(Boolean)
   .map((p) => ({ part: p.part, acres: isMetal(c) ? p.acres : p.acresNonMetal, room: p.found['r_' + c.code] ?? null })).filter((p) => p.acres >= 0.5);
 
+// The roomier of the two blocks the ground lies in: that one decides whether the map shows the section.
+const roomiest = (parts) => parts.filter((p) => p.room !== null).sort((a, b) => b.room - a.room)[0];
+
 // The kinds of evidence near the section, in words, with what is there and does not count.
 function evidenceText(e) {
   if (!e) return 'none found';
@@ -1261,8 +1264,7 @@ function rankedAnswer(place, c) {
   const unshown = Math.round(place.estate?.under?.unshown ?? 0);
   const [metal, other] = [place.ranked.parts.reduce((n, p) => n + p.acres, 0), place.ranked.parts.reduce((n, p) => n + p.acresNonMetal, 0)];
   const rest = place.quarter ? openParts(place, c, place.ranked.sectionParts).reduce((n, p) => n + p.acres, 0) : 0;
-  // The roomier of its two blocks: that one decides whether the map shows the section.
-  const roomy = parts.filter((p) => p.room !== null).sort((a, b) => b.room - a.room)[0];
+  const roomy = roomiest(parts);
   const room = roomy?.room ?? null;
   const of = { isMetal: c.is_metal, metalsDoubt: c.metals_doubt };
   const unmapped = naming(place).filter((w) => [mayCloseTo(w, of), platDoubt(w.plat_effect, of)].includes(true));
@@ -1644,7 +1646,7 @@ function setReportOpen(open, lon, lat) {
 const sectionShown = () => (lastPlace?.section && map.getBounds().contains([lastPlace.point.lon, lastPlace.point.lat]) ? sectionOf(lastPlace) : null);
 // `within`: the outline of the quarter picked, whose cells are to be taken.
 function sectionOf({ section: s, quarter }) {
-  return { id: s.section_id, within: quarter?.outline ?? null, name: (s.township ? s.township + ' ' : '') + (/^\d+$/.test(s.label || '') ? 'sec. ' + Number(s.label) : s.label || s.section_id) + (quarter ? ' ' + quarter.name : '') };
+  return { id: s.section_id, within: quarter?.outline ?? null, quarter: quarter?.name ?? null, name: (s.township ? s.township + ' ' : '') + (/^\d+$/.test(s.label || '') ? 'sec. ' + Number(s.label) : s.label || s.section_id) + (quarter ? ' ' + quarter.name : '') };
 }
 
 // Solid where the section has ground likely open: that is the next step. Quiet elsewhere.
@@ -1652,6 +1654,16 @@ function drawOutlineButton(place) {
   const button = $('report-outline');
   button.hidden = !place?.section || outlining() || Boolean(refusal());
   button.classList.toggle('quiet', !place?.ranked || openParts(place, commodity()).length === 0);
+  // The block the answer above speaks of, where it goes on over more ground than this.
+  const c = commodity();
+  const parts = button.hidden || !place.ranked || !isStaked(c) || !place.ranked.evidence[c.code] ? [] : openParts(place, c);
+  const block = roomiest(parts);
+  const room = openGround({ free: parts.find((p) => p.part === 'free')?.acres, partly: parts.find((p) => p.part === 'partly')?.acres });
+  $('report-block').hidden = !block || block.room <= room.free + room.partly;
+  if (block) {
+    $('report-block').dataset.part = block.part;
+    $('report-block').textContent = 'Outline the whole ' + (block.part === 'partly' ? 'partly claimed ' : '') + 'block, room for about ' + plural(block.room, 'claim');
+  }
 }
 
 // From the quarter section to its section, and back.
@@ -2243,6 +2255,7 @@ async function start() {
   $('only-open').addEventListener('change', (event) => { state.onlyOpen = event.target.checked; remember(); applyScores(); drawZoomNote(); });
   $('open-stripes').addEventListener('change', (event) => { ticks('stripes').stripes = event.target.checked; remember(); applyFalling(); applyPast(); applyLands(); });
   $('report-outline').addEventListener('click', () => { const shown = lastPlace?.section ? sectionOf(lastPlace) : null; if (shown) outline.startOnSection(shown); });
+  $('report-block').addEventListener('click', () => { if (lastPlace?.section) outline.startOnSection({ ...sectionOf(lastPlace), block: $('report-block').dataset.part }); });
   $('report-part').addEventListener('click', () => {
     if (!lastPlace?.section) return; // still being read
     const { point: { lon, lat }, dot, cards, quarter } = lastPlace;

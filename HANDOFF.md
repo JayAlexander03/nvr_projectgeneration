@@ -1256,6 +1256,14 @@ The owner's choice ("Cut them up") when the list of best blocks put a piece of 2
 - A new query that reads the ranking by section must join `app.ranked_section`, not `land.section`: a join to the latter silently leaves the squares out.
 - Do not copy the database with `CREATE DATABASE ... TEMPLATE nvr STRATEGY FILE_COPY`: it crashed the server on 30 December 2026 (it recovered, nothing lost). `npm run restore` makes a copy safely.
 
+### The whole block from the report, 30 December 2026
+
+The owner's choice ("Offer the whole block in the report"), third of the list from the usability review.
+
+- **A second button under "Outline a candidate here"**: "Outline the whole block, room for about 145 claims". It opens the outline with the cells of the block picked. It is there only where the ground is ranked for the commodity and its block has more room than the ground clicked.
+- It takes the block the report speaks of: `/api/explorer/block` has `part` (`free` or `partly`), since a quarter can lie in another block than the roomiest of its section.
+- **The name follows what is picked** (`nameOf` in `public/outline.js`): "T10N R5E square 12 SW", "T10N R5E sec. 1 and square 12", or beyond three sections "T10N R5E square 12 and 6 more". A name typed by hand stays; emptied, it follows again. An outline on a closed claim keeps the claim's name, and a saved candidate its own.
+
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 
 - **Free to copy, as vectors**: Nevada 1:250,000 (USGS Data Series 249, `pubs.usgs.gov/ds/2007/249/downloads/249.zip`, 184 MB; about 1.75 times the areas of the present map in a test box); Washington 1:100,000 (69 MB); Oregon OGDC-8 (119 MB); parts of Idaho, Montana and eastern Washington (USGS OFR 2005-1235, 73 MB).

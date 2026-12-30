@@ -381,3 +381,16 @@ test('a piece without section lines is ranked by squares: evidence counts only n
   assert.deepEqual((await rows("SELECT app.ranked_id(section_id, geom) AS id FROM land.quarter_quarter WHERE section_id = 'BIG' ORDER BY qq_id")).map((r) => r.id), ['BIG#8', 'BIG#1']);
   await db.query("DELETE FROM land.quarter_quarter WHERE section_id = 'BIG'");
 });
+
+test('a section in two blocks gives the one asked for, or else the roomier', async () => {
+  await claim('Q', at(0, 1, 0, 0.5, 0.5, 0.5)); // one quarter of S01 is only what the claim leaves
+  await run();
+  await db.query('DELETE FROM app.section_evidence');
+  for (const id of ['S00', 'S01']) await db.query("INSERT INTO app.section_evidence VALUES ($1, 'au', 1)", [id]);
+  await inTransaction(db, () => targets.rebuildBlocks(db));
+  const block = async (what) => { const { part, sections } = await (await fetch(base + '/api/explorer/block?' + new URLSearchParams({ section: 'S01', commodity: 'au', ...what }))).json(); return [part, sections]; };
+  assert.deepEqual(await block({}), ['free', ['S00', 'S01']]);
+  assert.deepEqual(await block({ part: 'free' }), ['free', ['S00', 'S01']]);
+  assert.deepEqual(await block({ part: 'partly' }), ['partly', ['S01']]);
+  assert.deepEqual(await block({ section: 'S00', part: 'partly' }), [null, []]);
+});

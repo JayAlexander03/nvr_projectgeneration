@@ -215,7 +215,7 @@ button.plain:hover:not(:disabled) { filter: none; background: var(--wood); }
 
 #report { border-left: 1px solid var(--line); font-size: 15px; }
 .report-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; }
-#report-outline, #report-part { margin-top: 12px; }
+#report-outline, #report-part, #report-block { margin-top: 12px; }
 #report-close { border: 1px solid var(--line); flex: none; }
 #report h2 { margin-bottom: 4px; }
 #report h3 { font-family: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; font-size: 17px; margin: 22px 0 4px; }
