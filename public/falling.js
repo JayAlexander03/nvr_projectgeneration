@@ -99,7 +99,7 @@ export function createFalling({ map, ask, today, days, onCounts, onProblem }) {
   const isAt = (point) => wanted !== null && map.queryRenderedFeatures(point, { layers: ['falling-far'] }).some((f) => (f.state.a ?? 0) + (onlyFree ? 0 : (f.state.b ?? 0) + (f.state.c ?? 0)) > 0);
 
   return { apply, isAt, opacity: OPACITY, from: (list) => (list === 'closed' ? CLOSED_FROM : OVERDUE_FROM),
-    key: ({ list, free }) => (list === 'closed' ? Object.entries(GROUND).filter(([k]) => !free || k === 'free').map(([, v]) => v) : OVERDUE) };
+    key: ({ list, free }) => (list === 'closed' ? Object.entries(GROUND).filter(([k]) => !free || k === 'free').map(([k, v]) => [...v, k]) : OVERDUE) };
 }
 
 // ------------------------------------------------------------------- report
@@ -108,15 +108,15 @@ const FIRST = 5;
 const GROUND_NOW = { free: 'No active claim', partly: 'Active claims on part', claimed: SAME_QUARTER, unknown: 'Not known' };
 
 // The closed and overdue claims of a section. `outline`: makes the button that outlines a candidate on the ground of one, or null.
-export function fallingBlock({ el, tag, table, row, block, part, plural, count: say, date }, found, { outline, listedOn }) {
+export function fallingBlock({ el, tag, table, row, block, part, plural, date }, found, { outline, listedOn }) {
   const { closed, overdue } = found;
   if (closed.total + overdue.total === 0) return block('Falling open', el('p', { className: 'note' }, 'No claim here closed lately, and none is overdue.'));
   const name = (c) => el('td', {}, c.name || '(no name)', el('br'), el('span', { className: 'note' }, c.serial + (c.type ? ', ' + c.type : '')));
   // The first few claims, the others under a line to open.
   const listOf = (heads, list, cells) => {
     const rows = list.claims.map((c) => row(name(c), ...cells(c)));
-    return [table(heads, rows.slice(0, FIRST)), rows.length <= FIRST ? null : el('details', {}, el('summary', {}, plural(rows.length - FIRST, 'more claim')), table(heads, rows.slice(FIRST)),
-      list.total > rows.length ? el('p', { className: 'note' }, 'The first ' + rows.length + ' of ' + say(list.total) + '.') : null)];
+    return [table(heads, rows.slice(0, FIRST)), rows.length <= FIRST ? null : el('details', {}, el('summary', {}, plural(rows.length - FIRST, 'more claim')), table(heads, rows.slice(FIRST))),
+      list.total > rows.length ? el('p', { className: 'note' }, 'The first ' + rows.length + ' of ' + plural(list.total, 'claim') + '.') : null];
   };
   return block('Falling open',
     overdue.total === 0 ? null : part('Payment overdue, may lapse',

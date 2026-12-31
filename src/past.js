@@ -7,7 +7,6 @@ const { isBuilt, YEARS } = require('./sync/past-claims');
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 const BUSIEST = 8;
 const DRAWN = 40; // outlines of one holder: its largest
-const LISTED = 12;
 const day = (column) => `to_char(${column}, 'YYYY-MM-DD')`;
 // The company of a name, as the Companies page has it now.
 const COMPANY = `LEFT JOIN LATERAL (SELECT min(a.company_id) AS company_id, count(*) > 0 AS known FROM claims.claimant a WHERE a.name_norm = p.name_norm AND NOT a.is_masked) l ON true LEFT JOIN claims.company co ON co.id = l.company_id`;
@@ -59,7 +58,7 @@ async function pastOf(db, sectionId) {
               ARRAY(SELECT stem FROM here x, unnest(x.stems) WITH ORDINALITY AS u (stem, n) WHERE x.owner = h.owner GROUP BY stem ORDER BY min(n), max(x.claims) DESC, stem LIMIT 3) AS stems,
               array_agg(DISTINCT name) FILTER (WHERE company IS NOT NULL AND name <> company) AS spelled
          FROM here h GROUP BY owner) x
-      ORDER BY closed DESC NULLS LAST, claims DESC, name LIMIT ${LISTED}`, [sectionId]);
+      ORDER BY closed DESC NULLS LAST, claims DESC, name`, [sectionId]);
   return { total: rows[0]?.total ?? 0, masked: await getSetting(db, 'masked_claimant_label'), holders: rows.map(({ total, ...r }) => r) };
 }
 

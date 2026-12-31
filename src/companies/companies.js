@@ -21,6 +21,7 @@ const CURRENT = "h.is_current AND h.basis IN ('source', 'inferred')";
 const STAKER = `CASE WHEN a.is_masked THEN 'p' WHEN a.company_id IS NOT NULL THEN 'c' || a.company_id ELSE 'n' || a.name_norm END`;
 const ENTERED = "(c.blm_created AT TIME ZONE 'UTC')::date";
 const { CLAIMS_DAY } = require('../claims-day');
+const { readStakings, readStakingClaims } = require('../activity');
 
 const COMPANY_COLUMNS = `co.id, co.name, co.ticker, co.exchange, co.market_cap_usd::float8 AS "marketCapUsd",
   to_char(co.market_cap_asof, 'YYYY-MM-DD') AS "marketCapAsof", co.is_private AS "isPrivate", co.is_tracked AS "isTracked",
@@ -82,7 +83,7 @@ async function readStakers(db) {
     ...companies.map((co) => ({
       key: 'c' + co.id, companyId: co.id, name: co.name, ticker: co.ticker, exchange: co.exchange,
       marketCapUsd: co.marketCapUsd, marketCapAsof: co.marketCapAsof, isPrivate: co.isPrivate,
-      tier: tierOf(co, w.largeUsd), reviewStatus: co.reviewStatus, names: co.names, ...counts('c' + co.id),
+      tier: tierOf(co, w.largeUsd), reviewStatus: co.reviewStatus, identityNote: co.identityNote, names: co.names, ...counts('c' + co.id),
     })),
     // A name that holds no active claim is of no interest until it is tagged.
     ...names.filter((n) => tally.has('n' + n.name)).map((n) => ({
@@ -175,7 +176,7 @@ async function readCompany(db, id) {
   if (!company) return null;
   const { largeUsd } = await windows(db);
   const profile = await readProfile(db, 'a.company_id = $1 AND NOT a.is_masked', [id]);
-  return { kind: 'company', company: { ...company, tier: tierOf(company, largeUsd) }, largeUsd, ...profile };
+  return { kind: 'company', company: { ...company, tier: tierOf(company, largeUsd) }, largeUsd, ...profile, stakings: await readStakings(db, { companyId: id }) };
 }
 
 async function readName(db, name) {
@@ -188,7 +189,7 @@ async function readName(db, name) {
   ).rows[0];
   if (!known) return null;
   const profile = await readProfile(db, 'a.name_norm = $1 AND a.company_id IS NULL AND NOT a.is_masked', [name]);
-  return { kind: 'name', name, ruled: known.ruled === true, ...profile };
+  return { kind: 'name', name, ruled: known.ruled === true, ...profile, stakings: await readStakings(db, { name }) };
 }
 
 // ------------------------------------------------------------------ edits
@@ -416,6 +417,7 @@ function createCompanies(pool) {
     stakers,
     company: (id) => readCompany(pool, id),
     name: (name) => readName(pool, name),
+    stakingClaims: (id) => readStakingClaims(pool, id),
     addCompany, saveCompany, deleteCompany, tagName,
   };
 }

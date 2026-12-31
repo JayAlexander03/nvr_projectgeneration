@@ -88,8 +88,9 @@ export function createPast({ map, ask, asOf, years, onLargest, onProblem }) {
   return { opacity: OPACITY, apply, moved: drawLargest, refresh: (day) => { asOf = day; wanted = null; }, ages: (period) => (period === 0 ? AGES : AGES.filter(([most]) => most !== 0 && most <= period)) };
 }
 
+const FIRST = 12; // holders, before the others are asked for
 // Who held the section, in a report.
-export function pastBlock({ el, table, row, plural, count, date, block }, past, { built, gap }, inQuarter = false) {
+export function pastBlock({ el, table, row, plural, count, date, block, shortTable }, past, { built, gap }, inQuarter = false) {
   if (!built) return block('Who held it before', el('p', { className: 'note' }, 'Not copied yet. Run: npm run sync -- past-claims past-ground'));
   if (past.holders.length === 0) return block('Who held it before', el('p', { className: 'note' }, 'No closed claim since 1976 names this section.'));
   const rows = past.holders.map((h) => {
@@ -101,7 +102,6 @@ export function pastBlock({ el, table, row, plural, count, date, block }, past, 
         el('br'), el('span', { className: 'note' }, [h.spelled?.length > 0 ? 'as ' + h.spelled.join(', ') : null, h.stems?.length > 0 ? 'claims ' + h.stems.slice(0, 3).join(', ') : null].filter(Boolean).join('; '))),
       count(h.claims), !h.closed ? 'Day not known' : h.isLoose && gap ? gap : date(h.closed));
   });
-  return block('Who held it before', table(['Holder', 'Claims', 'Last one closed'], rows),
-    past.total > past.holders.length ? el('p', { className: 'note' }, 'The ' + past.holders.length + ' latest of ' + plural(past.total, 'holder') + '.') : null,
+  return block('Who held it before', ...shortTable(el, (some) => table(['Holder', 'Claims', 'Last one closed'], some), rows, FIRST, 'Show all ' + plural(rows.length, 'holder')),
     el('p', { className: 'note' }, 'BLM’s records since 1976, with the holder as of March 2025, or of a later listing. Closed does not mean open: the rest of this report says what is likely open. ' + (inQuarter ? 'For the whole section, not only the quarter picked.' : 'Placed by quarter section.')));
 }

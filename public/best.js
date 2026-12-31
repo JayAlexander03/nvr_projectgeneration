@@ -1,12 +1,14 @@
 // The best blocks in view, in Ranked ground: up to twenty, the strongest evidence first, for whichever commodity is picked. The order comes
-// from src/ranked.js. A block opened from the list brings the map to it, and the list stays as it was until the map is moved by hand.
+// from src/ranked.js, and what a run of blocks has in common, kinds of evidence and partly claimed or not, is said once above it. A block opened from the list brings the map to it, and the list stays as it was until the map is moved by hand.
 
 import { kindsText } from '/answer.js';
 
 const WAIT = 300; // ms after the last move
 
 // How near the claims entered lately lie, in a few words.
-export const nearWords = (metres) => (metres === null ? 'no new claims within 5 km' : metres <= 50 ? 'touching new claims' : 'new claims ' + (metres < 950 ? Math.max(100, Math.round(metres / 100) * 100) + ' m' : (metres / 1000).toFixed(1) + ' km') + ' away');
+const awayWords = (metres) => (metres < 950 ? Math.max(100, Math.round(metres / 100) * 100) + ' m' : (metres / 1000).toFixed(1) + ' km');
+export const nearWords = (metres) => (metres === null ? 'no new claims within 5 km' : metres <= 50 ? 'touching new claims' : 'new claims ' + awayWords(metres) + ' away');
+const nearShort = (metres) => (metres === null ? 'over 5 km' : metres <= 50 ? 'touching' : awayWords(metres));
 
 // `question()`: what to ask for, without the box, or null where there is no list. `most()`: the most kinds of evidence the commodity can have.
 export function createBest({ map, ask, el, swatch, question, most, onOpen }) {
@@ -22,10 +24,18 @@ export function createBest({ map, ask, el, swatch, question, most, onOpen }) {
 
   function draw({ blocks, more }) {
     const inList = $('best').contains(document.activeElement) ? document.activeElement.dataset.block : null;
-    $('best').replaceChildren(...blocks.map((b) => {
-      const button = el('button', { type: 'button', className: 'plain' },
-        el('span', {}, swatch(b.rank, b.part), b.name), el('span', {}, count(b.room)),
-        el('span', { className: 'about' }, [b.rank === 0 ? 'carried samples alone' : kindsText(b.rank, most()).replace(/ (possible )?kinds of evidence$/, ' kinds'), b.part === 'partly' ? 'partly claimed' : null, nearWords(b.metres)].filter(Boolean).join(', ')));
+    // The state is said once, at the top, where it is the same for all.
+    const states = new Set(blocks.map((b) => /, ([A-Z]{2})$/.exec(b.name)?.[1]));
+    const state = states.size === 1 ? [...states][0] : undefined;
+    $('best-head').hidden = blocks.length === 0;
+    $('best-head').firstElementChild.textContent = state ? 'Block, ' + state : 'Block';
+    let above = null;
+    $('best').replaceChildren(...blocks.flatMap((b) => {
+      const alike = (b.rank === 0 ? 'Carried samples alone' : kindsText(b.rank, most())) + (b.part === 'partly' ? ', partly claimed' : '');
+      const heading = alike === above ? [] : [el('li', { className: 'alike' }, alike)];
+      above = alike;
+      const button = el('button', { type: 'button', className: 'plain', title: b.name + ': ' + alike.toLowerCase() + ', ' + nearWords(b.metres) + ', room for ' + count(b.room) + (b.room === 1 ? ' claim' : ' claims') },
+        el('span', {}, swatch(b.rank, b.part), state ? b.name.slice(0, -(state.length + 2)) : b.name), el('span', {}, nearShort(b.metres)), el('span', {}, count(b.room)));
       button.dataset.block = b.id;
       button.addEventListener('click', () => {
         held ??= { center: map.getCenter(), zoom: map.getZoom() };
@@ -33,7 +43,7 @@ export function createBest({ map, ask, el, swatch, question, most, onOpen }) {
         mark();
         onOpen(b);
       });
-      return el('li', {}, button);
+      return [...heading, el('li', {}, button)];
     }));
     if (inList !== null) ([...$('best').querySelectorAll('button')].find((x) => x.dataset.block === inList) ?? $('rank')).focus();
     mark();
@@ -61,6 +71,7 @@ export function createBest({ map, ask, el, swatch, question, most, onOpen }) {
       if (mine !== turn) return;
       asked = null; // so that the next look asks again
       $('best').replaceChildren();
+      $('best-head').hidden = true;
       note('The list could not be read: ' + err.message);
     }
   }
@@ -85,6 +96,7 @@ export function createBest({ map, ask, el, swatch, question, most, onOpen }) {
       clearTimeout(timer);
       turn += 1;
       $('best').replaceChildren();
+      $('best-head').hidden = true;
       if (what !== null) soon();
     },
     // `byHand`: the owner moved the map, not a link or a report that opened.

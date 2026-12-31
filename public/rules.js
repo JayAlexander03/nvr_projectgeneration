@@ -46,6 +46,9 @@ let busy = false;
 let timer = null;
 const drafts = new Map(); // key -> { layer, category, state, item, label, setting, whole, reason }
 const unfolded = new Set(); // the groups left open when the page is drawn again
+const whole = new Set(); // the tables shown to the last row
+const look = { text: '', choice: 'all' }; // what the lists are narrowed to
+const isLooking = () => look.text !== '' || look.choice !== 'all';
 
 const key = (c) => [c.layer, c.category, c.state ?? '', c.item ?? ''].join('|');
 const ruleOf = (c) => data.rules.find((r) => key(r) === key(c)) ?? null;
@@ -63,7 +66,9 @@ const readingText = (c) => {
 
 // ------------------------------------------------------------- drafts
 
+const touched = new Set(); // rows changed since the lists were last narrowed: they keep their place, also when set back
 function draft(c, changes) {
+  touched.add(key(c));
   const now = inForce(c);
   const next = { layer: c.layer, category: c.category, state: c.state ?? '', item: c.item ?? '', label: c.label, setting: now?.setting ?? null, whole: now?.whole ?? false, reason: now?.reason ?? null, ...changes };
   const rule = ruleOf(c);
@@ -101,14 +106,45 @@ const tag = (basis) => el('span', { className: 'tag basis ' + basis, title: GOOD
 const table = (heads, rows, name) => el('div', { className: 'scroll' }, el('table', { 'aria-label': name },
   el('thead', {}, el('tr', {}, heads.map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, rows)));
 
+// What the app read by itself and the geologist can still change; what a law closes for good is apart.
+const isToCheck = (c) => c.basis === 'draft' && c.most !== 'closed';
+const CHOICES = { all: () => true, check: isToCheck, doubt: (c) => c.basis === 'doubt', mine: (c) => c.layer === 'area' || Boolean(ruleOf(c)?.setting) };
+const stateName = (code) => data.states.find((s) => s.code === code)?.name ?? code;
+// A layer with a change not applied yet is never out of sight.
+function passes(c) {
+  if (drafts.has(key(c)) || touched.has(key(c))) return true;
+  const words = [c.label, c.item, c.category, c.why, c.lock, c.area?.law, c.area?.origin, ruleOf(c)?.reason, c.area?.state ? stateName(c.area.state) : null, c.state ? stateName(c.state) : null].filter(Boolean).join(' ').toLowerCase();
+  return CHOICES[look.choice](c) && look.text.toLowerCase().split(/\s+/).every((word) => words.includes(word));
+}
+
+// The layers of one group. A long group starts with its first 25, and a reason that many of its layers share is said once, above.
+const FIRST = 25;
+function listOf(id, cs, name) {
+  const shared = new Map();
+  for (const c of cs) shared.set(c.why, (shared.get(c.why) ?? 0) + 1);
+  const [why, n] = [...shared].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+  const once = why && n > 3 && n >= cs.length / 3 ? why : null; // not the law of a few places, which would read as that of all
+  const isCut = cs.length > FIRST + 2 && !whole.has(id);
+  // A doubt, a setting and a change are in sight wherever they stand.
+  const must = (c) => c.basis === 'doubt' || drafts.has(key(c)) || touched.has(key(c)) || Boolean(ruleOf(c)?.setting);
+  const shown = isCut ? cs.filter((c, i) => i < FIRST || must(c)) : cs;
+  const all = isCut ? el('button', { type: 'button', className: 'plain show-all' }, 'Show all ' + number.format(cs.length)) : null;
+  all?.addEventListener('click', () => { whole.add(id); drawLists(); const row = $('content').querySelector('[data-list="' + id + '"] tbody').rows[FIRST]; row.tabIndex = -1; row.focus({ preventScroll: true }); });
+  const share = isCut && id === 'unchecked' ? cs.slice(0, FIRST).reduce((sum, c) => sum + (c.acres ?? 0), 0) / cs.reduce((sum, c) => sum + (c.acres ?? 0), 0) : 0;
+  const box = el('div', {}, once ? el('p', { className: 'note' }, 'Unless a line says otherwise: ' + once) : null, table(HEADS, shown.map((c) => line(c, { once })), name),
+    share > 0 || shown.length > FIRST && isCut ? el('p', { className: 'note' }, [share > 0 ? 'The ' + FIRST + ' largest have ' + Math.floor(share * 100) + '% of the acres.' : null, isCut && shown.length > FIRST ? 'The last ' + (shown.length - FIRST === 1 ? 'one is' : (shown.length - FIRST) + ' are') + ' shown for a doubt, a setting or a change.' : null].filter(Boolean).join(' ')) : null, all);
+  box.dataset.list = id;
+  return box;
+}
+
 // One row of a layer: what the app reads, why, and the setting over it.
-function line(c, follow = 'As read') {
+function line(c, { follow = 'As read', once = null } = {}) {
   const now = inForce(c);
   return el('tr', { className: drafts.has(key(c)) ? 'changed' : null },
     el('th', { scope: 'row' }, c.label, c.state && c.layer !== 'area' ? el('span', { className: 'note small' }, data.states.find((s) => s.code === c.state)?.name ?? c.state) : null,
       c.layer === 'withdrawal' && c.item ? el('span', { className: 'note small' }, c.item) : null),
     el('td', {}, el('span', { className: now?.setting ? 'replaced' : null }, readingText(c)), now?.setting ? el('strong', {}, ' ' + NAMES[now.setting]) : null),
-    el('td', {}, tag(c.basis), el('span', { className: 'why' }, c.why), reasonOf(c)),
+    el('td', {}, tag(c.basis), el('span', { className: 'why' + (c.why === once ? ' note' : '') }, c.why === once ? 'As said above.' : c.why), reasonOf(c)),
     el('td', { className: 'size' }, c.acres != null ? acres(c.acres) : '', c.n != null && c.n > 1 ? el('span', { className: 'note small' }, plural(c.n, c.layer === 'withdrawal' ? 'case' : 'area')) : null, mapLink(c)),
     el('td', {}, picker(c, { follow }), wholeBox(c)));
 }
@@ -138,13 +174,16 @@ function wholeBox(c) {
 }
 
 function fold(id, title, about, ...content) {
-  const box = el('details', { open: unfolded.has(id) }, el('summary', {}, el('strong', {}, title), about ? el('span', { className: 'note' }, ' ' + about) : null), ...content);
+  const box = el('details', { open: unfolded.has(id) || isLooking() }, el('summary', {}, el('strong', {}, title), about ? el('span', { className: 'note' }, ' ' + about) : null), ...content);
   box.dataset.fold = id;
-  box.addEventListener('toggle', () => { if (box.open) unfolded.add(id); else unfolded.delete(id); });
+  box.addEventListener('toggle', () => { if (isLooking()) return; if (box.open) unfolded.add(id); else unfolded.delete(id); });
   return box;
 }
 
 // ------------------------------------------------------------ the lists
+
+// A folded group says its doubts.
+const doubts = (cs) => { const n = cs.filter((c) => c.basis === 'doubt').length; return n > 0 ? ', ' + number.format(n) + ' in doubt' : ''; };
 
 function drawNational() {
   const of = (layer) => data.categories.filter((c) => c.layer === layer);
@@ -152,18 +191,32 @@ function drawNational() {
   const lost = extra((r) => r.item === '' && r.state === '' && !measured.has(key(r)));
   const types = of('withdrawal');
   // A folded group says how many of its layers go by a setting of the owner.
-  const sized = (cs, text) => { const own = cs.filter((c) => ruleOf(c)?.setting).length; return text + (own > 0 ? ', ' + number.format(own) + ' with a setting of yours' : ''); };
+  const sized = (cs, text) => { const own = cs.filter((c) => ruleOf(c)?.setting).length; return text + doubts(cs) + (own > 0 ? ', ' + number.format(own) + ' with a setting of yours' : ''); };
+  const group = (id, title, cs, about, name, before) => {
+    const found = cs.filter(passes);
+    return found.length === 0 ? null : fold(id, title, isLooking() ? number.format(found.length) + ' of ' + about + doubts(found) : sized(cs, about), before, listOf(id, found, name));
+  };
   const checked = types.filter((c) => c.basis !== 'draft');
-  const unchecked = types.filter((c) => c.basis === 'draft');
-  const locked = unchecked.filter((c) => c.most === 'closed').length;
+  const unchecked = types.filter(isToCheck);
+  const locked = types.filter((c) => c.basis === 'draft' && c.most === 'closed');
+  // A law closes the kind, yet BLM's entry leaves some of its cases less than closed: those can still be set to Closed.
+  const loose = (c) => (typeof c.reading === 'string' ? (c.reading === 'closed' ? 0 : c.n ?? 1) : (c.reading?.conditional ?? 0) + (c.reading?.metals ?? 0) + (c.reading?.open ?? 0));
+  const looseCases = locked.reduce((sum, c) => sum + loose(c), 0);
+  const lostShown = lost.filter((r) => passes({ ...r, basis: 'yours' }));
+  const groups = [
+    group('surface', 'Who manages the surface', of('surface'), plural(of('surface').length, 'manager'), 'Who manages the surface'),
+    group('designation', 'Areas set apart', of('designation'), plural(of('designation').length, 'kind'), 'Areas set apart'),
+    group('checked', 'Withdrawals, types checked by the geologist', checked, plural(checked.length, 'type'), 'Withdrawal types checked'),
+    group('unchecked', 'Withdrawals, types to check', unchecked, plural(unchecked.length, 'type') + ', largest first', 'Withdrawal types to check'),
+    group('locked', 'Withdrawals, closed for good by law', locked, plural(locked.length, 'type') + (looseCases > 0 ? ', ' + plural(looseCases, 'case') + ' in them not read as Closed' : ''), 'Withdrawal types closed for good by law',
+      el('p', { className: 'note' }, 'The app\'s own reading of the kind, not checked yet. None can be opened here.' + (looseCases > 0 ? ' In ' + plural(locked.filter((c) => loose(c) > 0).length, 'of these types BLM\'s entry leaves', 'of these types BLM\'s entry leaves') + ' some cases Conditional or Metals only: you can set those types to Closed.' : ''))),
+  ].filter(Boolean);
   $('national-list').replaceChildren(
     data.measured ? '' : el('p', { className: 'bad' }, 'The layers are not measured yet. Run: npm run sync -- rules'),
-    ...(lost.length > 0 ? [el('p', {}, 'Your settings on layers that hold nothing at present:'), table(HEADS, lost.map(ruleLine), 'Settings on empty layers')] : []),
-    fold('surface', 'Who manages the surface', sized(of('surface'), plural(of('surface').length, 'manager')), table(HEADS, of('surface').map((c) => line(c)), 'Who manages the surface')),
-    fold('designation', 'Areas set apart', sized(of('designation'), plural(of('designation').length, 'kind')), table(HEADS, of('designation').map((c) => line(c)), 'Areas set apart')),
-    fold('checked', 'Withdrawals, types checked by the geologist', sized(checked, plural(checked.length, 'type')), table(HEADS, checked.map((c) => line(c)), 'Withdrawal types checked')),
-    fold('unchecked', 'Withdrawals, types not checked yet', sized(unchecked, plural(unchecked.length, 'type') + (locked > 0 ? ', ' + number.format(locked) + ' of them closed for good by law' : '') + ', largest first'), table(HEADS, unchecked.map((c) => line(c)), 'Withdrawal types not checked yet')));
+    ...(lostShown.length > 0 ? [el('p', {}, 'Your settings on layers that hold nothing at present:'), table(HEADS, lostShown.map(ruleLine), 'Settings on empty layers')] : []),
+    ...(groups.length > 0 ? groups : lostShown.length > 0 ? [] : [NONE()]));
 }
+const NONE = () => el('p', { className: 'note' }, 'Nothing here matches.');
 
 const areaRow = (a) => ({ layer: 'area', category: String(a.id), label: a.name, state: '', item: '', most: 'open', area: a });
 function areaLine(a) {
@@ -208,12 +261,12 @@ const caseRow = (c) => ({ ...c, state: '' }); // its state only says where it li
 function drawState() {
   const cases = data.special.filter((c) => c.level === 'state').map(caseRow);
   const rows = [
-    ...extra((r) => r.item === '' && r.state !== '').map(ruleLine),
-    ...data.areas.filter((a) => a.level === 'state').map(areaLine),
-    ...cases.map((c) => line(c)),
+    ...extra((r) => r.item === '' && r.state !== '').filter((r) => passes({ ...r, basis: 'yours' })).map(ruleLine),
+    ...data.areas.filter((a) => a.level === 'state' && passes(areaRow(a))).map(areaLine),
+    ...cases.filter(passes).map((c) => line(c)),
   ];
-  // Not those a law closes for good: there is nothing to decide on them.
-  const unchecked = data.categories.filter((c) => c.layer === 'withdrawal' && c.basis === 'draft' && c.most !== 'closed' && !ruleOf(c)?.setting).length;
+  // Not those a law closes for good: they are a group of their own.
+  const unchecked = data.categories.filter((c) => c.layer === 'withdrawal' && isToCheck(c) && !ruleOf(c)?.setting).length;
   $('undecided').hidden = data.undecided.length === 0 && unchecked === 0;
   $('undecided-list').replaceChildren(...data.undecided.map((u) => {
       const load = el('button', { type: 'button' }, 'Load this area');
@@ -226,26 +279,53 @@ function drawState() {
   if (unchecked > 0) {
     const show = el('button', { type: 'button', className: 'show' }, 'Show them');
     show.addEventListener('click', () => {
+      clearLook();
       unfolded.add('unchecked');
       drawNational();
       const summary = $('national-list').querySelector('[data-fold="unchecked"] > summary');
       summary.focus({ preventScroll: true });
       summary.scrollIntoView({ block: 'center' });
     });
-    $('undecided-list').append(el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, plural(unchecked, 'type') + ' of withdrawal not checked yet. '), 'Each counts by the app\'s own reading, which you have not confirmed, unless you give it a setting. The largest come first.'), show));
+    $('undecided-list').append(el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, plural(unchecked, 'type') + ' of withdrawal to check. '), 'Each counts by the app\'s own reading, which you have not confirmed, unless you give it a setting. The largest come first.'), show));
   }
-  $('state-list').replaceChildren(table(HEADS, rows, 'State cases'));
+  $('state-list').replaceChildren(rows.length > 0 ? table(HEADS, rows, 'State cases') : NONE());
 }
 
 function drawSpecial() {
   const listed = data.special.filter((c) => c.level === 'special').map(caseRow);
-  const own = [...extra((r) => r.item !== '').map(ruleLine), ...data.areas.filter((a) => a.level === 'special').map(areaLine)];
+  const own = [...extra((r) => r.item !== '').filter((r) => passes({ ...r, basis: 'yours' })).map(ruleLine), ...data.areas.filter((a) => a.level === 'special' && passes(areaRow(a))).map(areaLine)];
+  const found = listed.filter(passes);
   const inList = data.rules.filter((r) => listed.some((c) => key(c) === key(r))).length;
   $('special-list').replaceChildren(...[
-    inList > 0 ? el('p', {}, plural(inList, 'setting') + ' of yours on the areas and cases listed below.') : null,
-    own.length > 0 ? table(HEADS, own, 'Your special settings') : inList > 0 ? null : el('p', {}, 'You have no Special setting of your own yet.'),
-    fold('read', 'Areas and cases the app read one by one', plural(listed.length, 'entry', 'entries'), table(HEADS, listed.map((c) => line(c)), 'Areas and cases read one by one'))].filter(Boolean));
+    inList > 0 && !isLooking() ? el('p', {}, plural(inList, 'setting') + ' of yours on the areas and cases listed below.') : null,
+    own.length > 0 ? table(HEADS, own, 'Your special settings') : inList > 0 || isLooking() ? null : el('p', {}, 'You have no Special setting of your own yet.'),
+    found.length > 0 ? fold('read', 'Areas and cases the app read one by one', (isLooking() ? number.format(found.length) + ' of ' : '') + plural(listed.length, 'entry', 'entries') + doubts(found), listOf('read', found, 'Areas and cases read one by one')) : own.length > 0 ? null : NONE()].filter(Boolean));
 }
+
+// ------------------------------------------------------------ the search
+
+function drawLists() { drawNational(); drawState(); drawSpecial(); drawLook(); holdButtons(); }
+// While a sync runs, what would start another change is off.
+function holdButtons() {
+  if (data.waiting.running) for (const b of document.querySelectorAll('.history button, .undecided button:not(.show), #area-add button, #state-list .buttons button, #special-list .buttons button')) b.disabled = true;
+  else document.querySelector('#area-add button')?.removeAttribute('disabled');
+}
+function drawLook() {
+  const all = [...data.categories, ...data.special.map(caseRow), ...data.areas.map(areaRow)];
+  const known = new Set(all.map(key));
+  all.push(...extra((r) => !known.has(key(r))).map((r) => ({ ...r, basis: 'yours' })));
+  const n = (choice) => all.filter(CHOICES[choice]).length;
+  for (const [choice, text] of [['check', 'To check'], ['doubt', 'In doubt'], ['mine', 'With a setting of mine']]) $('finder-choice').querySelector('[value="' + choice + '"]').textContent = text + ' (' + number.format(n(choice)) + ')';
+  $('finder-choice').value = look.choice;
+  $('finder-clear').hidden = !isLooking();
+  $('finder-said').textContent = isLooking() ? number.format(all.filter(passes).length) + ' of ' + number.format(all.length) + ' layers, cases and areas match. They are listed below.' : number.format(all.length) + ' layers, cases and areas, in the three lists below.';
+}
+function clearLook() { touched.clear(); Object.assign(look, { text: '', choice: 'all' }); $('finder-text').value = ''; drawLists(); }
+let typing;
+$('finder-text').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { touched.clear(); look.text = $('finder-text').value.trim(); if (data) drawLists(); }, 200); });
+$('finder-choice').addEventListener('change', () => { touched.clear(); look.choice = $('finder-choice').value; if (data) drawLists(); });
+$('finder-clear').addEventListener('click', () => { clearLook(); $('finder-text').focus(); });
+$('finder-form').addEventListener('submit', (event) => event.preventDefault());
 
 function drawHistory() {
   const said = (v, before) => (v === null ? 'as read' : v.gone ? 'removed' : NAMES[v.setting] + (v.whole ? ', whole ground' : ''));
@@ -285,6 +365,7 @@ function drawDrafts() {
   go.addEventListener('click', () => act('Saving.', async () => {
     await ask('/api/rules', 'POST', { changes: [...drafts.values()] });
     drafts.clear();
+    touched.clear();
     preview = null;
     return 'Saved. The map and the scores follow in some minutes.';
   }));
@@ -462,13 +543,10 @@ function draw() {
   const stuck = w.waits && !w.running; // cut off or failed: it is taken up again by itself
   if (stuck) $('notice').textContent = 'Your last change is saved but not worked out yet. The app tries again by itself; Data health shows what went wrong. You can undo it.';
   else if (w.waits || w.running) $('notice').textContent = w.waits ? 'Your last change is being worked out' + (w.land_states.length > 0 ? ' for ' + w.land_states.join(', ') : '') + '. The map and the scores follow in some minutes.' : 'A sync is running. Settings can be changed when it has finished.';
-  drawNational();
-  drawState();
-  drawSpecial();
+  drawLists();
   drawHistory();
   drawDrafts();
-  if (w.running) for (const b of document.querySelectorAll('.history button, .undecided button:not(.show), #area-add button, #state-list .buttons button, #special-list .buttons button')) b.disabled = true;
-  else document.querySelector('#area-add button')?.removeAttribute('disabled');
+  holdButtons();
 }
 
 // While a change is worked out, looks every few seconds whether it is done.

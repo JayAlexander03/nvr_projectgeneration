@@ -106,7 +106,8 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
       party.groups.push(g); // the largest first, as they come
       parties.set(key, party);
     }
-    const busiest = [...parties.values()].sort((x, y) => y.claims - x.claims).slice(0, BUSIEST);
+    const all = [...parties.values()].sort((x, y) => y.claims - x.claims);
+    const busiest = all.slice(0, BUSIEST);
     const ids = busiest.flatMap((p) => p.groups.map((g) => g.id));
     if (shown.days) map.setFilter('staking-busy', ['all', ['==', ['get', 'days'], shown.days], ['in', ['get', 'id'], ['literal', ids]]]);
     // A label on its largest groups only: the rest of the map stays readable. Where the middle of a group is out of view, on the part in view.
@@ -114,7 +115,7 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     const labelAt = (g) => (inside(g.at) ? g.at : [(Math.max(g.box[0], b.getWest()) + Math.min(g.box[2], b.getEast())) / 2, (Math.max(g.box[1], b.getSouth()) + Math.min(g.box[3], b.getNorth())) / 2]);
     map.getSource('staking-names').setData({ type: 'FeatureCollection', features: busiest.flatMap((p) => p.groups.slice(0, 3).map((g) => ({
       type: 'Feature', geometry: { type: 'Point', coordinates: labelAt(g) }, properties: { claims: g.claims, label: nameOf(g, shown.masked) } }))) });
-    onBusiest({ parties: busiest.map((p) => ({ name: nameOf(p.groups[0], shown.masked), claims: p.claims, group: p.groups[0] })), inView: parties.size, missing: shown.missing, missingOf: shown.missingOf ?? {}, operations: shown.operations, located: shown.located });
+    onBusiest({ parties: all.map((p) => ({ name: nameOf(p.groups[0], shown.masked), claims: p.claims, group: p.groups[0] })), inView: parties.size, missing: shown.missing, missingOf: shown.missingOf ?? {}, operations: shown.operations, located: shown.located });
   }
 
   // Either the claims by the day BLM entered them, in steps of `days`, or with `year` those located in the `span` years up to it.
@@ -212,8 +213,10 @@ function operationRows({ el, table, row, date }, list) {
     el('td', {}, (p.kind === 'plan' ? 'Plan' : 'Notice') + ': ' + (p.name || 'no name'), el('br'), el('span', { className: 'note' }, p.serial)), p.operator || 'Not given', p.entered ? date(p.entered) : 'Not known')));
 }
 
+const FIRST_CLAIMS = 25; // of a group, before the others are asked for
+
 export function groupCard(tools, g, zoomTo) {
-  const { el, tag, table, row, plural, count, date } = tools;
+  const { el, tag, table, row, plural, count, date, shortTable } = tools;
   const about = g.kind === 'unknown' ? 'No listing names the holder yet: that takes weeks to months. These claims touch and share ' + (g.name ? 'the name ' + g.name : 'no name') + ', so one staker is likely.'
     : g.kind === 'private' ? 'BLM hides the names of private people. These claims touch and share ' + (g.name ? 'the name ' + g.name : 'no name') + '.'
       : g.inferred === g.claims ? 'No listing names the holder yet. Claims of the same name in this township are its own.'
@@ -228,8 +231,8 @@ export function groupCard(tools, g, zoomTo) {
       zoomTo ? el('button', { type: 'button', className: 'plain zoom-to' }, 'Zoom to it') : null) : zoomTo ? el('p', { className: 'links' }, el('button', { type: 'button', className: 'plain zoom-to' }, 'Zoom to it')) : null,
     g.others.groups > 0 ? el('p', { className: 'note' }, 'Elsewhere within ' + periodText(g.days) + ': ' + plural(g.others.claims, 'more claim') + ' in ' + plural(g.others.groups, 'group') + '.') : null,
     g.operations.length > 0 ? el('div', {}, el('h4', {}, 'Notices and Plans here' + (g.operations[0].total > g.operations.length ? ', the ' + g.operations.length + ' newest of ' + g.operations[0].total : '')), operationRows(tools, g.operations)) : null,
-    el('details', {}, el('summary', {}, g.claims > g.list.length ? 'The ' + g.list.length + ' newest claims' : 'The claims'),
-      table(['Claim', 'Entered', 'Located'], g.list.map((c) => row(el('td', {}, c.name || '(no name)', el('br'), el('span', { className: 'note' }, c.serial + (c.placed ? ', no shape: on the section named for it' : ''))), date(c.entered), c.located ? date(c.located) : 'Not listed yet')))));
+    el('details', {}, el('summary', {}, g.claims > g.list.length ? 'The ' + g.list.length + ' newest of ' + plural(g.claims, 'claim') : 'The claims, the newest first'),
+      ...shortTable(el, (rows) => table(['Claim', 'Entered', 'Located'], rows), g.list.map((c) => row(el('td', {}, c.name || '(no name)', el('br'), el('span', { className: 'note' }, c.serial + (c.placed ? ', no shape: on the section named for it' : ''))), date(c.entered), c.located ? date(c.located) : 'Not listed yet')), FIRST_CLAIMS, 'Show all ' + plural(g.list.length, 'claim') + (g.claims > g.list.length ? ' listed' : ''))));
 }
 
 export function operationCard({ el, date, count }, p) {

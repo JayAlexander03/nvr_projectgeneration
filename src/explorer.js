@@ -96,10 +96,11 @@ const HOLDERS = `
   SELECT h.serial_number,
          jsonb_agg(jsonb_build_object(
            'name', CASE WHEN a.is_masked THEN (SELECT value FROM meta.setting WHERE key = 'masked_claimant_label') ELSE a.name_raw END,
-           'masked', a.is_masked, 'inferred', h.basis = 'inferred')
+           'masked', a.is_masked, 'inferred', h.basis = 'inferred',
+           'companyId', CASE WHEN NOT a.is_masked THEN co.id END, 'company', CASE WHEN NOT a.is_masked THEN co.name END, 'norm', CASE WHEN NOT a.is_masked THEN a.name_norm END)
            ORDER BY a.is_masked, a.name_raw) AS holders,
          min(h.location_date)::text AS location_date
-    FROM claims.claim_holder h JOIN claims.claimant a ON a.id = h.claimant_id
+    FROM claims.claim_holder h JOIN claims.claimant a ON a.id = h.claimant_id LEFT JOIN claims.company co ON co.id = a.company_id
    WHERE h.is_current AND h.basis IN ('source', 'inferred') AND h.serial_number = ANY ($1)
    GROUP BY h.serial_number`;
 
@@ -496,7 +497,7 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
     openWithdrawals: {
       count: open.length,
       statusRecords: open.filter((w) => w.disposition === 'Status Record').length,
-      first: open.slice(0, 30),
+      first: open, // all of them; the page starts with the first
     },
     claims: await withHolders(db, claims.rows),
     placedClaims: await withHolders(db, placed.rows),
@@ -511,7 +512,7 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
     reports: section ? await nearbyReports(db, section.section_id, scores.nearbyKm) : [],
     potential: section ? await potentialOf(db, section.section_id) : [],
     past: section ? await pastOf(db, named) : null,
-    falling: await fallingAt(db, ground, args, quarter ? countsOn : undefined),
+    falling: await fallingAt(db, ground, args, quarter ? (geom) => `ST_Area(ST_Intersection(${geom}, a.geom)::geography) >= ${MIN_OVERLAP} AND ${countsOn(geom)}` : undefined),
     rocks: await rocksAt(db, area, args, clicked, argsWithPoint, share, kept),
     surveyPlaces: await nearbyPlaces(db, ...askedWhole, scores?.nearbyKm ?? Number(await getSetting(db, 'nearby_km'))),
     districts: await districtsOf(db, ...askedWhole),

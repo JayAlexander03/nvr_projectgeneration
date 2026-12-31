@@ -5,6 +5,7 @@ const { backupState } = require('./backup');
 const { lastFailure } = require('./due-log');
 const { LOCK_KEY, getSetting } = require('./sync/run');
 const { STEPS, isReady } = require('./sync/steps');
+const { readFigures } = require('./sync/checks');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -141,7 +142,7 @@ async function readHealth(db, now = new Date()) {
   return {
     backup: backupState(),
     scheduledFailure: lastFailure(),
-    checks: goodBySource.get('copy_checks') || null,
+    checks: goodBySource.has('copy_checks') ? { ...goodBySource.get('copy_checks'), figures: readFigures(goodBySource.get('copy_checks').message) } : null,
     sources: sources.rows.map((s) => {
       const step = stepBySource.get(s.code);
       return {

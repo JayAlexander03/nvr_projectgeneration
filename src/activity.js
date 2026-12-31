@@ -126,6 +126,28 @@ async function readActivity(db, query) {
   return { built: about.start !== null, start: about.start, day: about.day, readAt: about.now, lastRun, fileDays: about.fileDays, least: about.least, joinDays: about.joinDays, minClaims, rows, matching, small: withSmall - matching, ...lists, ...more, candidates };
 }
 
+// The stakings of one holder, the newest first, filed ones too: for its page under Companies. A claimant goes by its normalised name.
+async function readStakings(db, { companyId = null, name = null }) {
+  const about = await readAbout(db);
+  if (about.start === null) return { since: null, rows: [] };
+  const rows = (await db.query(
+    `SELECT ${COLUMNS} ${FROM} WHERE a.kind = 'staking' AND ${companyId === null ? "a.holder_kind = 'claimant' AND a.company_id IS NULL AND a.holder = $4" : 'a.company_id = $4::int'}
+      ORDER BY a.last_day DESC, a.n DESC, a.id DESC`, [about.day, about.fileDays, about.marksFrom, companyId ?? name]
+  )).rows;
+  return { since: about.start, rows };
+}
+// Every claim of one staking, those closed since too, or null where there is no such staking.
+async function readStakingClaims(db, id) {
+  if ((await db.query("SELECT 1 FROM app.activity WHERE id = $1 AND kind = 'staking'", [id])).rows.length === 0) return null;
+  return (await db.query(
+    `SELECT c.serial_number AS serial, c.claim_name AS name, c.claim_type AS type, c.geo_state AS state, NOT c.is_open AS closed,
+            to_char(c.blm_created AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS entered, ${DAY('h.located')} AS located, coalesce(h.inferred, false) AS inferred
+       FROM app.activity_claim m JOIN claims.claim c USING (serial_number)
+       LEFT JOIN LATERAL (SELECT min(x.location_date) AS located, bool_and(x.basis = 'inferred') AS inferred
+                            FROM claims.claim_holder x WHERE x.serial_number = m.serial_number AND x.is_current) h ON true
+      WHERE m.activity_id = $1 ORDER BY c.blm_created DESC NULLS LAST, c.serial_number DESC`, [id])).rows;
+}
+
 // For a spreadsheet: every row the filters leave, not only those on the screen.
 const CSV = [
   ['Date from', (r) => r.firstDay], ['Date to', (r) => r.lastDay], ['Activity', (r) => ACTIVITY(r)], ['Company or holder', (r) => (['private', 'unknown'].includes(r.holderKind) ? '' : r.holder)],
@@ -289,4 +311,4 @@ async function groundOf(db, ids) {
   return { ranked: true, least, possible: Object.fromEntries(Object.entries(await possibleEvidence(db)).map(([code, p]) => [code, p.rank])), ground };
 }
 
-module.exports = { readActivity, exportActivity, readRow, groundOf, setFiled, setAlertFiled, noteLook, newCount, MOST };
+module.exports = { readActivity, readStakings, readStakingClaims, exportActivity, readRow, groundOf, setFiled, setAlertFiled, noteLook, newCount, MOST };

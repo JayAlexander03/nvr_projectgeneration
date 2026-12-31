@@ -34,9 +34,10 @@
     <section id="market" aria-labelledby="market-title">
       <h2 id="market-title">Rising and falling prices</h2>
       <p id="market-said">Reading the prices.</p>
-      <label class="check" id="market-sort-box" hidden>Strongest rise first, over <select id="market-sort"></select></label>
       <div class="scroll" id="market-table"></div>
-      <p id="market-note" class="note"></p>
+      <p id="market-warning" class="bad" hidden></p>
+      <p id="market-doubt" class="note" hidden>A daily price can be dated to the next working day.</p>
+      <details><summary>Where the prices come from</summary><p id="market-note" class="note"></p></details>
     </section>
     <section aria-labelledby="followed-title">
       <h2 id="followed-title">Commodities followed, in order of priority</h2>

@@ -41,6 +41,21 @@
       <p class="note">A State setting follows each mapped piece of a layer, by the state it mostly lies in.</p>
       <p class="note">Closed is never counted as open. Conditional counts as open and carries a warning. A lock marks land that a law closes for good: it cannot be opened here. What a law closes in one named place goes no further than Conditional.</p>
     </section>
+    <section id="finder" aria-labelledby="finder-title">
+      <h2 id="finder-title">Find a layer or a case</h2>
+      <form id="finder-form" class="controls" autocomplete="off">
+        <label>Find <input id="finder-text" type="search" placeholder="Name, case number or law"></label>
+        <label>Show
+          <select id="finder-choice">
+            <option value="all">All</option>
+            <option value="check">To check</option>
+            <option value="doubt">In doubt</option>
+            <option value="mine">With a setting of mine</option>
+          </select>
+        </label>
+      </form>
+      <div class="count-line"><p id="finder-said" class="note" role="status"></p><button id="finder-clear" type="button" class="plain" hidden>Clear filters</button></div>
+    </section>
     <section id="national" aria-labelledby="national-title">
       <h2 id="national-title">1. National cases</h2>
       <p class="note">These hold in every state, unless a State or Special setting says otherwise. Sizes are of everything the source maps, which can reach past the states of the app.</p>
@@ -58,11 +73,11 @@
       <div id="special-list"></div>
       <form id="special-add" class="add-rule"></form>
     </section>
-    <section id="own" aria-labelledby="own-title">
-      <h2 id="own-title">Add an area of your own</h2>
+    <details id="own">
+      <summary><h2 id="own-title">Add an area of your own</h2></summary>
       <p class="note">From a file, or once from a public map address. It changes nothing until you give it a setting and apply it.</p>
       <form id="area-add" class="add-rule"></form>
-    </section>
+    </details>
     <section id="evidence" aria-labelledby="evidence-title">
       <h2 id="evidence-title">What counts as evidence</h2>
       <p id="evidence-how" class="note"></p>

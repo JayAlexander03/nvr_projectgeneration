@@ -36,50 +36,43 @@
     <div id="ranking" hidden>
       <section aria-labelledby="ranking-title">
         <h2 id="ranking-title">Stakers ranked</h2>
-        <form id="controls" class="controls">
-          <fieldset class="choice">
-            <legend>New claims in</legend>
-            <label><input type="radio" name="window" value="recent" checked> <span id="window-recent">the last 90 days</span></label>
-            <label><input type="radio" name="window" value="alt"> <span id="window-alt">the last 12 months</span></label>
-          </fieldset>
-          <label>Rank by
-            <select id="sort">
-              <option value="new">New claims</option>
-              <option value="open">Active claims</option>
-              <option value="cap">Market capitalization</option>
-            </select>
-          </label>
+        <form id="controls" class="controls" autocomplete="off">
           <label>Show
             <select id="show">
               <option value="all">All stakers</option>
               <option value="tracked">Tracked companies</option>
               <option value="review">Companies to check</option>
+              <option value="doubt">Companies in doubt</option>
               <option value="untracked">Untracked claimants not yet looked at</option>
             </select>
           </label>
           <label>Find
-            <input id="find" type="search" placeholder="Name or ticker" autocomplete="off">
+            <input id="find" type="search" placeholder="Name or ticker">
           </label>
         </form>
-        <p id="window-note" class="note"></p>
-        <p id="private-line"></p>
-        <div class="scroll"><table id="stakers">
-          <thead><tr>
-            <th class="n" scope="col" title="Place among all stakers, by what the list is ranked by">Rank</th><th scope="col">Staker</th><th scope="col">Tier</th>
-            <th class="n" scope="col">Market capitalization</th><th class="n" scope="col" id="new-head">New claims</th>
-            <th class="n" scope="col">Active claims</th>
-          </tr></thead>
+        <div class="count-line">
+          <p id="shown" role="status"></p>
+          <button id="clear" type="button" class="plain" hidden>Clear filters</button>
+          <label>Rows <select id="rows"><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="all">All</option></select></label>
+          <button id="export" type="button" class="plain">Export to a spreadsheet</button>
+        </div>
+        <p id="window-note" class="note">New claims are counted by the day BLM entered them, typically two to three months after a claim is located. The newest often name no holder yet, so they count for no one here. A claim held by two stakers counts for both.</p>
+        <div class="scroll"><table id="stakers" aria-labelledby="ranking-title">
+          <thead><tr></tr></thead>
           <tbody></tbody>
+          <tfoot></tfoot>
         </table></div>
-        <p id="shown" class="note"></p>
-        <button id="more" type="button" class="quiet" hidden>Show 100 more</button>
+        <button id="more" type="button" class="quiet" hidden>Show more</button>
+        <details><summary>What the rank says</summary><div class="note">
+          <p>The rank is a staker's place among all stakers, by the figure the table is sorted by, whatever is shown or looked for.</p>
+        </div></details>
       </section>
 
-      <section aria-labelledby="add-title">
-        <h2 id="add-title">Add a company</h2>
+      <details id="add">
+        <summary><h2 id="add-title">Add a company</h2></summary>
         <p class="note">For a parent company that is not in the list yet. Claimant names are then tagged to it from their own pages.</p>
         <form id="add-form" class="company-form"></form>
-      </section>
+      </details>
     </div>
 
     <!-- One staker -->
@@ -89,6 +82,12 @@
         <dl id="company-facts" class="in-short"></dl>
         <p id="company-status" class="note"></p>
         <details id="company-edit"><summary></summary><form id="company-form" class="company-form"></form></details>
+      </section>
+
+      <section id="stakings-section" aria-labelledby="stakings-title" hidden>
+        <h2 id="stakings-title">Latest stakings</h2>
+        <p id="stakings-note" class="note"></p>
+        <div id="stakings" class="scroll"></div>
       </section>
 
       <section id="tag-section" aria-labelledby="tag-title" hidden>
@@ -125,27 +124,24 @@
         <p class="note">New claims are counted by the day BLM entered them. A claim's holder is inferred where no listing names one yet.</p>
       </section>
 
-      <section aria-labelledby="years-title">
-        <h2 id="years-title">Active claims by year located</h2>
+      <details id="years">
+        <summary><h2 id="years-title">Active claims by year located</h2> <span id="years-figure" class="note"></span></summary>
         <p class="note">By location date, from the listings. Only claims still open are counted, so past years show what was kept, not all that was staked.</p>
         <div class="scroll"><table id="by-year" class="states">
           <thead><tr><th scope="col">Year</th><th scope="col">Active claims</th></tr></thead>
           <tbody></tbody>
         </table></div>
-      </section>
+      </details>
 
-      <section aria-labelledby="latest-title">
-        <h2 id="latest-title">Latest claims</h2>
+      <details id="newest">
+        <summary><h2 id="latest-title">Latest claims</h2> <span class="note">one by one</span></summary>
         <p class="note">The 25 active claims BLM entered most recently.</p>
-        <div class="scroll"><table id="latest">
-          <thead><tr><th scope="col">Serial number</th><th scope="col">Claim</th><th scope="col">Type</th><th scope="col">State</th><th scope="col">Entered by BLM</th><th scope="col">Located</th></tr></thead>
-          <tbody></tbody>
-        </table></div>
-      </section>
+        <div class="scroll" id="latest"></div>
+      </details>
     </div>
   </div>
 </main>
-<script src="/companies.js"></script>
+<script type="module" src="/companies.js"></script>
 <script type="module" src="/activity-badge.js"></script>
 </body>
 </html>

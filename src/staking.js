@@ -10,7 +10,6 @@ const { STATES } = require('./falling-open');
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 const day = (column) => `to_char(${column}, 'YYYY-MM-DD')`;
-const LISTED_CLAIMS = 25;
 const LISTED_OPERATIONS = 10;
 const FIRST_YEAR = 1980;
 
@@ -85,7 +84,7 @@ async function readGroup(db, id) {
       `SELECT c.serial_number AS serial, c.claim_name AS name, c.claim_type AS type, ${day("(c.blm_created AT TIME ZONE 'UTC')::date")} AS entered, ${day('o.location_date')} AS located,
               c.geom IS NULL AS placed, coalesce(o.is_inferred, false) AS inferred
          FROM app.staking_group g JOIN claims.claim c ON c.serial_number = ANY (g.serials) LEFT JOIN claims.claim_owner o USING (serial_number)
-        WHERE g.id = $1 ORDER BY c.blm_created DESC, c.serial_number DESC LIMIT ${LISTED_CLAIMS}`,
+        WHERE g.id = $1 ORDER BY c.blm_created DESC, c.serial_number DESC`,
       [id]
     )
   ).rows;

@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connect } = require('../src/db');
-const { syncChecks, windowsBefore, differences } = require('../src/sync/checks');
+const { syncChecks, readFigures, windowsBefore, differences } = require('../src/sync/checks');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 const AT = { now: new Date('2026-12-31T14:00:00Z') };
@@ -46,6 +46,9 @@ test('a copy that agrees passes, and says its figures', async () => {
   assert.equal(r.status, 'ok', r.message);
   assert.match(r.message, /2026-12-21 to 2026-12-27 60 and 60; 2026-12-14 to 2026-12-20 30 and 31; since 2026-12-28 10 and 10; all active claims 100 and 101/);
   assert.match(r.message, /20 largest stakers agree/);
+  const figures = readFigures(r.message);
+  assert.deepEqual([figures.copied, figures.periods.map((p) => [p.here, p.blm, p.isOff])], ['2026-12-31', [[60, 60, false], [30, 31, false], [10, 10, false], [100, 101, false]]]);
+  assert.equal(figures.rest, 'The 20 largest stakers agree with a separate count, by open and by recent claims.');
   assert.equal(service.asked[0], "Created >= DATE '2026-12-21' AND Created < DATE '2026-12-28'");
   assert.equal(service.asked[3], '1=1');
 });
@@ -54,6 +57,12 @@ test('a copy that is short is a warning, a service that does not answer is a fai
   const short = await syncChecks(db, blm([90, 30, 10, 130]), AT);
   assert.equal(short.status, 'warning');
   assert.match(short.message, /differ by more than expected for 2026-12-21 to 2026-12-27, all active claims/);
+  // The page marks the periods the report names, and says the rest of it in words.
+  const read = readFigures(short.message);
+  assert.deepEqual(read.periods.filter((p) => p.isOff).map((p) => p.label), ['2026-12-21 to 2026-12-27', 'all active claims']);
+  assert.match(read.rest, /^The 20 largest .*look into it\.$/);
+  assert.equal(readFigures('Something else.'), null);
+  assert.equal(readFigures(null), null);
   await assert.rejects(syncChecks(db, blm([new Error('HTTP 503')]), AT), /could not be compared with BLM: HTTP 503 The 20 largest stakers agree/); // failed, so asked again soon
   const old = blm([60, 30]);
   const late = await syncChecks(db, old, { now: new Date('2027-01-08T13:00:00Z') });

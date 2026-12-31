@@ -148,12 +148,17 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #busiest, #largest, #best { list-style: none; margin: 0; padding: 0; }
 #busiest li + li, #largest li + li, #best li + li { border-top: 1px solid var(--line); }
 #busiest button, #largest button, #best button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14px; padding: 4px; }
-#best button { flex-wrap: wrap; gap: 0 8px; }
-#best button > span:first-child { flex: 1; }
+#best button, .best-head { display: grid; grid-template-columns: minmax(0, 1fr) 58px 44px; gap: 0 6px; }
+#best button { font-size: 13px; padding: 4px 0; align-items: baseline; }
+.best-head[hidden] { display: none; }
+.best-head { margin: 8px 0 2px; font-size: 12px; line-height: 1.25; color: var(--muted); align-items: end; }
+:is(#best button, .best-head) > span + span { text-align: right; }
+#best .alike { padding: 8px 0 2px; font-size: 13px; font-weight: 600; }
+#best .alike + li { border-top: 0; }
+.key .counted { flex: none; margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
 #best .swatch { display: inline-block; vertical-align: -1px; margin-right: 6px; }
-#best .about { flex-basis: 100%; font-size: 13px; color: var(--muted); }
-#best button > span:nth-child(2) { font-variant-numeric: tabular-nums; }
-#best button[aria-current] { box-shadow: inset 3px 0 0 var(--contour); padding-left: 10px; }
+#best button > span + span { font-variant-numeric: tabular-nums; }
+#best button[aria-current] { box-shadow: inset 3px 0 0 var(--contour); padding-left: 6px; }
 #best-note button { display: block; margin-top: 6px; }
 #busiest button span:last-child, #largest button span:last-child { font-variant-numeric: tabular-nums; color: var(--muted); }
 #staking-box .dot.notice { background: #fff; border: 2px solid var(--map-ink); box-shadow: 0 0 0 1.5px var(--map-paper); }
@@ -274,7 +279,15 @@ td .tag:first-of-type { margin-left: 8px; }
 .controls .choice legend { float: left; margin: 0 4px 0 0; }
 .controls .choice label { display: flex; gap: 6px; align-items: center; font-weight: 400; cursor: pointer; }
 input[type="radio"], input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--contour); margin: 0; flex: none; }
-#private-line { margin: 12px 0 0; padding: 10px 14px; background: var(--wood); border-radius: 4px; max-width: none; }
+#stakers thead th { vertical-align: middle; }
+#stakers tfoot td { background: var(--wood); }
+#stakers td .tag { margin-left: 8px; }
+.companies .tag.doubt { border-color: var(--contour); color: var(--contour); }
+.companies summary h2 { display: inline; }
+.companies #content details { margin-top: 28px; }
+.companies #ranking section details { margin-top: 16px; }
+:is(.companies, .health) tr.more > td { border: 0; padding: 0 0 14px 28px; }
+.companies .show-all { margin-top: 6px; padding: 0; text-decoration: underline; width: auto; }
 #stakers td:nth-child(2) { min-width: 240px; }
 #stakers a { font-weight: 600; }
 #more { margin-top: 12px; }
@@ -349,8 +362,9 @@ summary > h2 { display: inline; }
 :is(#prices, #market) svg { display: block; overflow: visible; }
 :is(#prices, #market) polyline { fill: none; stroke: var(--contour); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 :is(#prices, #market) circle { fill: var(--contour); stroke: var(--paper); stroke-width: 2; }
-#market-sort { width: auto; min-width: 0; }
-#market .check { margin-bottom: 0; }
+#market thead th .sort { white-space: normal; text-align: inherit; font-weight: inherit; }
+#market thead th.n small { margin-left: auto; }
+#market details { margin-top: 12px; }
 #market .now small { font-weight: 400; }
 #market th small { display: block; font-weight: 400; white-space: normal; max-width: 190px; }
 #market td.note { white-space: normal; }
@@ -400,7 +414,7 @@ main.activity .tabs { display: flex; flex-wrap: wrap; flex: 1 0 100%; gap: 6px; 
 main.activity .tabs button { min-height: 40px; padding: 0 16px; border: 1px solid var(--line); background: transparent; color: var(--ink); width: auto; }
 main.activity .tabs button[aria-pressed="true"] { border-color: var(--contour); background: var(--contour); color: var(--on-contour); }
 main.activity #news { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 8px; }
-main.activity #news button, main.activity .count-line .plain { min-height: 32px; padding: 0; text-decoration: underline; width: auto; }
+main.activity #news button, .count-line .plain { min-height: 32px; padding: 0; text-decoration: underline; width: auto; }
 .count-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; font-size: 15px; }
 .count-line #shown { flex: 1 1 320px; }
 .count-line select { width: auto; margin-left: 6px; }
@@ -408,19 +422,12 @@ main.activity .scroll { margin-top: 8px; }
 main.activity table { min-width: 860px; }
 main.activity th { vertical-align: middle; }
 main.activity tr.row td:nth-child(2), main.activity td .sub { white-space: nowrap; }
-main.activity th .sort { min-height: 32px; padding: 0; background: none; color: inherit; font-size: inherit; width: auto; }
-main.activity th .sort.on { color: var(--ink); }
-main.activity tr.row { cursor: pointer; }
-main.activity tr.row:hover { background: color-mix(in srgb, var(--wood) 35%, transparent); }
-main.activity tr.row td { border-bottom: 0; border-top: 1px solid var(--line); }
+th .sort { min-height: 32px; padding: 0; background: none; color: inherit; font-size: inherit; width: auto; }
+th .sort.on { color: var(--ink); }
 main.activity tr.more td { border: 0; padding: 0 0 14px 28px; }
 main.activity .unfolded { font-size: 15px; }
 main.activity .unfolded p { margin: 4px 0; max-width: 90ch; }
 main.activity .unfolded ul { margin: 4px 0; padding-left: 18px; }
-main.activity .fold { min-height: 24px; width: 24px; padding: 0; margin-right: 4px; background: none; color: var(--muted); }
-main.activity .fold span { display: inline-block; }
-main.activity .fold[aria-expanded="true"] span { transform: rotate(90deg); }
-main.activity td .sub { display: block; color: var(--muted); font-size: 13.5px; }
 main.activity td.who { max-width: 260px; overflow-wrap: anywhere; }
 main.activity .quiet-text { color: var(--muted); }
 main.activity td .filing { min-height: 28px; padding: 0 8px; width: auto; }
@@ -433,6 +440,24 @@ main.activity #archive summary { font-weight: 600; }
 .alert-list li { display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); }
 .alert-list li button { flex: none; border: 1px solid var(--line); }
 @media (max-width: 600px) { .alert-list li { flex-direction: column; } .alert-list li button { width: auto; } }
+
+/* ------------------------ Rows that unfold: Activity and the Explorer's report */
+
+tr.row { cursor: pointer; }
+tr.row:hover { background: color-mix(in srgb, var(--wood) 35%, transparent); }
+tr.row td { border-bottom: 0; border-top: 1px solid var(--line); }
+.fold { min-height: 24px; width: 24px; padding: 0; margin-right: 4px; background: none; color: var(--muted); }
+.fold span { display: inline-block; }
+.fold[aria-expanded="true"] span { transform: rotate(90deg); }
+td .sub { display: block; color: var(--muted); font-size: 13.5px; }
+#report tr.row td { border-bottom: 0; }
+#report tr.more > td { border: 0; padding: 0 0 12px 12px; }
+#report .unfolded { contain: inline-size; } /* a wide list scrolls by itself and does not widen the lines around it */
+#report td.holder { padding-left: 24px; overflow-wrap: anywhere; }
+#report .holder .fold { width: 24px; margin: 0 0 0 -24px; padding: 0; text-align: left; }
+#report .show-all { margin-top: 6px; padding: 0; text-decoration: underline; width: auto; }
+.answer .in-short { margin: 8px 0 0; grid-template-columns: 92px 1fr; }
+.answer .in-short dt { color: inherit; font-weight: 600; font-size: 14px; }
 
 /* ---------------------------------------------- Outlining on the Explorer */
 
@@ -505,6 +530,9 @@ main.candidates .actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-
 .rules .small { display: block; font-size: 13.5px; font-weight: 400; }
 .rules .why { display: block; margin-top: 2px; overflow-wrap: anywhere; }
 .rules .size a { display: block; font-size: 13.5px; }
+.rules .show-all { margin-top: 8px; padding: 0; text-decoration: underline; width: auto; }
+.rules summary h2 { display: inline; }
+.rules #own { margin-top: 28px; }
 .rules .replaced { color: var(--muted); text-decoration: line-through; }
 .rules tr.changed { background: var(--wood); }
 .rules .lock { font-weight: 600; color: var(--muted); }
@@ -537,3 +565,4 @@ main.candidates .actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-
 #evidence-form .fields { align-items: start; margin-bottom: 14px; }
 #evidence-form .check { display: flex; align-items: center; gap: 8px; }
 #evidence-form .check input { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; }
+#detail-facts p.bad { margin: 0 0 8px; }

@@ -21,7 +21,7 @@
   </nav>
 </header>
 
-<main>
+<main class="health">
   <section class="status" aria-labelledby="headline">
     <div>
       <h1 id="headline">Checking the data</h1>
@@ -40,6 +40,7 @@
       <h2 id="attention-title">Needs attention</h2>
       <ul id="attention-list"></ul>
     </section>
+    <p id="settled" class="note" hidden></p>
     <details id="notes" hidden><summary></summary><ul id="notes-list"></ul></details>
 
     <section aria-labelledby="states-title">
@@ -55,6 +56,11 @@
     <section aria-labelledby="checks-title">
       <h2 id="checks-title">Checks of the copy</h2>
       <p id="checks"></p>
+      <div class="scroll"><table id="figures" hidden>
+        <thead><tr><th scope="col">Claims entered by BLM</th><th class="n" scope="col">Here</th><th class="n" scope="col">At BLM</th><th class="n" scope="col">Difference</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <p id="checks-rest"></p>
     </section>
 
     <section aria-labelledby="backup-title">
@@ -65,7 +71,7 @@
     <section aria-labelledby="sources-title">
       <details id="sources-fold"><summary><h2 id="sources-title">Sources</h2> <span id="sources-sum" class="note"></span></summary>
       <div class="scroll"><table id="sources">
-        <thead><tr><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Data as of</th><th class="n" scope="col">Rows</th><th class="n" scope="col">New</th><th class="n" scope="col">Changed</th><th class="n" scope="col">Closed</th></tr></thead>
+        <thead><tr><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Data as of</th><th class="n" scope="col">Rows</th></tr></thead>
         <tbody></tbody>
       </table></div>
       <details id="planned"><summary></summary><ul></ul></details>
@@ -82,7 +88,7 @@
     </section>
   </div>
 </main>
-<script src="/data-health.js"></script>
+<script type="module" src="/data-health.js"></script>
 <script type="module" src="/activity-badge.js"></script>
 </body>
 </html>

@@ -9,6 +9,8 @@ import { EDGES, MANAGERS, createLands, landAreas, landGround, landManagers, mana
 import { COLOR, broken, hatched, onPaper, rgbOf } from '/colours.js';
 import { PAST_STRIPES_FROM, createPast, pastBlock, pastFills, pastMarks, pastSources, yearsText } from '/past.js';
 import { FALLING_STRIPES_FROM, FAR, LISTS, WHENS, createFalling, fallingBlock, fallingFills } from '/falling.js';
+import { shortTable, unfoldingRow } from '/rows.js';
+import { byHolder, holdersText } from '/holders.js';
 import { kindsText, kindsUpTo, openGround } from '/answer.js';
 import { readCoordinates } from '/coordinates.js';
 import { FAULT_GROUPS, createRocks, faultLines, rockBlock, rockFills } from '/rocks.js';
@@ -590,6 +592,10 @@ function placeShared() {
   };
   place('some', inStaking() ? 'staking-box' : inFalling() ? 'falling-box' : null, 'some-here');
   // The ground of an overdue claim is still claimed, so none of it is open.
+  // A warning about the ground: under the colours of the view, or where there are none, below its box.
+  const box = inRanked() ? 'ranked-box' : inStaking() ? 'staking-box' : inFalling() ? 'falling-box' : inPast() ? 'past-box' : inRocks() ? 'rocks-box' : inLands() ? 'lands-box' : null;
+  const home = document.querySelector(box ? '#' + box + ' .check-here' : '#check-home');
+  if (!home.contains($('check-key'))) home.append($('check-key'));
   place('stripes', inFalling() && state.fallingList === 'closed' ? 'falling-box' : inRocks() ? 'rocks-box' : inPast() ? 'past-box' : inStaking() ? 'staking-box' : null, 'stripes-here');
 }
 
@@ -822,18 +828,21 @@ function applyFalling() {
   $('falling-free-box').hidden = !isClosed;
   if (!falling) return;
   const isFar = map.getZoom() < falling.from(state.fallingList);
-  $('falling-key').replaceChildren(...falling.key({ list: state.fallingList, free: state.fallingFree }).filter((x, i) => isClosed || !isFar || i === 0).map(([colour, text]) => {
+  // How many claims a colour stands for is written in once they are counted.
+  $('falling-key').replaceChildren(...falling.key({ list: state.fallingList, free: state.fallingFree }).filter((x, i) => isClosed || !isFar || i === 0).map(([colour, text, kind]) => {
     const swatch = el('span', { className: 'swatch' });
     swatch.style.background = onPaper(colour, falling.opacity);
-    return el('li', {}, swatch, isFar && !isClosed ? 'Townships with an overdue claim' : text);
+    return el('li', {}, swatch, el('span', {}, isFar && !isClosed ? 'Townships with an overdue claim' : text), kind ? el('span', { className: 'counted', 'data-ground': kind }) : null);
   }), ...(isFar ? [el('li', {}, (isClosed ? 'A township has the colour of its best ground. ' : '') + 'Stronger: 10 claims or more, 50 or more.')] : []));
   falling.apply({ on: inFalling(), list: state.fallingList, when: state.fallingWhen, free: isClosed && state.fallingFree, type: state.type, tier: state.tier, stripes: showsStripes(), metal: commodity().is_metal });
 }
 
 const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 function drawFalling(found) {
+  for (const x of $('falling-key').querySelectorAll('.counted')) x.textContent = found ? count(found.ground[x.dataset.ground] ?? 0) : '';
   if (!found) { $('falling-note').textContent = 'Counting the claims.'; return; }
   const { total, unmapped, ground, months } = found;
+  const unknown = ground.unknown ?? 0;
   if (state.fallingList === 'closed') {
     // Every month from the first to the last, so that the row reads as a time line.
     const n = new Map(months);
@@ -844,7 +853,7 @@ function drawFalling(found) {
       if (key >= months.at(-1)[0]) break;
     }
     bars('month-bars', all);
-    $('falling-note').textContent = total === 0 ? 'No claim closed under these choices.' : plural(total, 'claim') + ' closed; ' + count(ground.free ?? 0) + ' on ground with no active claim now.' + (unmapped > 0 ? ' ' + count(unmapped) + ' not on the map: BLM gave no shape.' : '');
+    $('falling-note').textContent = total === 0 ? 'No claim closed under these choices.' : plural(total, 'claim') + ' closed' + (state.fallingFree ? '; only those with no active claim now are drawn' : '') + '.' + (unmapped > 0 ? ' ' + count(unmapped) + ' not on the map: BLM gave no shape.' : '') + (unknown > 0 && unknown !== unmapped ? ' Of ' + count(unknown) + ' the ground is not known.' : '');
   } else $('falling-note').textContent = total === 0 ? 'No claim is overdue under these choices.' : plural(total, 'active claim') + ' with a payment date that has passed.' + (unmapped > 0 ? ' ' + count(unmapped) + ' without a known township.' : '');
 }
 
@@ -903,9 +912,20 @@ async function refreshStaking() {
   applyStaking();
 }
 
-// The busiest in view: the key to the labels, and a way to them without a mouse.
+// The busiest in view: the key to the labels, and a way to them without a mouse. The first eight have a label; the rest are listed when asked for.
+const FIRST_STAKERS = 8;
+let stakersListed = FIRST_STAKERS;
+let busiestFound = null;
+$('busiest-more').addEventListener('click', () => {
+  stakersListed = (busiestFound?.parties.length ?? 0) > stakersListed ? stakersListed + 25 : FIRST_STAKERS;
+  drawBusiest(busiestFound);
+});
 function drawBusiest(found) {
-  $('busiest').replaceChildren(...(found?.parties ?? []).map((p) => {
+  busiestFound = found;
+  const inView = found?.parties.length ?? 0;
+  $('busiest-more').hidden = inView <= FIRST_STAKERS;
+  $('busiest-more').textContent = inView > stakersListed ? 'Show ' + count(Math.min(25, inView - stakersListed)) + ' more stakers' : 'Show the first ' + FIRST_STAKERS + ' only';
+  $('busiest').replaceChildren(...(found?.parties ?? []).slice(0, stakersListed).map((p) => {
     const button = el('button', { type: 'button', className: 'plain' }, el('span', {}, p.name), el('span', {}, count(p.claims)));
     button.addEventListener('click', () => {
       frame(p.group);
@@ -917,9 +937,7 @@ function drawBusiest(found) {
   }));
   // Of the steps drawn: 5 is all that is older.
   const earlier = Object.entries(found?.missingOf ?? {}).reduce((sum, [step, n]) => sum + (step === '5' && !state.older ? 0 : n), 0);
-  $('busiest-note').textContent = !found ? 'Reading the claims.' : [found.inView === 0 ? (state.who || state.type || state.tier || state.year ? 'No such claims' : 'No claims') + (state.year ? '' : ' of the ' + lastText()) + ' in view.' : found.inView > found.parties.length ? plural(found.inView - found.parties.length, 'more staker') + ' in view.' : null,
-    found.missing > 0 ? plural(found.missing, state.year ? 'claim has' : 'new claim has', state.year ? 'claims have' : 'new claims have') + ' no known place.' : null,
-    earlier > 0 ? plural(earlier, 'earlier claim has', 'earlier claims have') + (found.missing > 0 ? ' none either.' : ' no known place.') : null].filter(Boolean).join(' ');
+  $('busiest-note').textContent = !found ? 'Reading the claims.' : [found.inView === 0 ? (state.who || state.type || state.tier || state.year ? 'No such claims' : 'No claims') + (state.year ? '' : ' of the ' + lastText()) + ' in view.' : found.inView > stakersListed ? count(stakersListed) + ' of ' + plural(found.inView, 'staker') + ' in view.' : null].filter(Boolean).join(' ');
   if (found?.located) {
     const { total, undated, years } = found.located;
     const n = new Map(years.map((y) => [y.year, y.n]));
@@ -930,7 +948,12 @@ function drawBusiest(found) {
   const [listed, unplaced] = !o ? [0, 0] : state.earlier ? [o.all, o.allMissing] : [o.recent, o.recentMissing];
   $('operations-note').hidden = !state.operations;
   // The claims of all ages are drawn, of the cases only the newest unless asked for more.
-  $('operations-note').textContent = [state.earlier ? null : 'Notices and Plans: ' + (state.year ? 'those of ' + spanText(state.year, state.span) : 'those entered in the ' + lastText()) + '.', state.who ? 'Only the cases that name ' + state.who.name + '.' : unplaced > 0 ? count(unplaced) + ' of ' + count(listed) + ' have no known place and are not on the map.' : null, state.type || state.tier ? 'Claim type and holder do not apply to them.' : null].filter(Boolean).join(' ');
+  $('operations-note').textContent = [state.earlier ? null : 'Notices and Plans: ' + (state.year ? 'those of ' + spanText(state.year, state.span) : 'those entered in the ' + lastText()) + '.', state.who ? 'Only the cases that name ' + state.who.name + '.' : null, state.type || state.tier ? 'Claim type and holder do not apply to them.' : null].filter(Boolean).join(' ');
+  // Everything that is counted but not drawn, in one line.
+  const lost = [found?.missing > 0 ? plural(found.missing, state.year ? 'claim' : 'new claim') : null, earlier > 0 ? plural(earlier, 'earlier claim') : null,
+    state.operations && !state.who && unplaced > 0 ? count(unplaced) + ' of ' + count(listed) + ' Notices and Plans' : null].filter(Boolean);
+  $('missing-note').hidden = lost.length === 0;
+  $('missing-note').textContent = 'Not on the map, no known place: ' + lost.join(', ') + '.';
 }
 // With the report open first, since it takes part of the map. `near`: close enough for the report on the section.
 const frame = ({ box, at }, near) => {
@@ -1193,13 +1216,13 @@ function diamond(fill) {
 function drawZoomNote() {
   const zoom = map.getZoom();
   const notes = [];
-  if (zoom < 10 && isOn('claims')) notes.push('Zoom in to see single claims.');
   const later = [isOn('surface') && !isUnder('surface-fill') ? 'surface managers' : null, isOn('withdrawals') && !isUnder('withdrawals-line') ? 'withdrawals' : null].filter(Boolean).join(' and ');
-  if (zoom < 7 && later) notes.push('Zoom in for ' + later + '.');
-  if (inStaking()) notes.push(!state.year ? 'Click a red group for who staked it.' : null, zoom < 10 ? (state.year ? 'Click a dot' : 'Click another dot') + ' to zoom in to its township.' : null);
+  const closer = [zoom < 10 && isOn('claims') ? 'single claims' : null, zoom < 7 && later ? later : null].filter(Boolean).join(', ');
+  if (closer) notes.push('Zoom in for ' + closer + '.');
+  if (inStaking()) notes.push(state.year ? (zoom < 10 ? 'Click a dot to zoom in to its township.' : null) : 'Click a red group for who staked it' + (zoom < 10 ? ', another dot to zoom in to its township.' : '.'));
   if (inPast() && map.getZoom() < 9) notes.push('Zoom in for the quarter sections.');
   if (falling && inFalling() && zoom < falling.from(state.fallingList)) notes.push('Click a coloured township to zoom in.');
-  if (zoom < 11 && !outlining() && !inRanked() && !inLands() && !inRocks()) notes.push('A click on the map opens the report on a section; closer in, on a quarter section.');
+  if (zoom < 11 && !outlining() && !inRanked() && !inLands() && !inRocks()) notes.push('Click the map for the report on a section; closer in, on a quarter section.');
   $('zoom-note').textContent = notes.filter(Boolean).join(' ');
   for (const x of document.querySelectorAll('#panel [data-from]')) x.hidden = zoom >= Number(x.dataset.from);
   // Its own key is in a folded group, and it is a warning: said here too, while it is drawn.
@@ -1253,7 +1276,7 @@ const basisText = (w) => (w.effect_basis === 'case' ? 'decided for this case'
 function holderCell(claim) {
   if (claim.holders.length === 0) return el('td', { className: 'note' }, 'Not known');
   const names = claim.holders.map((h) => h.name).join(', ');
-  return el('td', {}, names, claim.holders.some((h) => h.inferred) ? tag('inferred', 'Probable owner, from claims with the same name nearby. No listing names the holder yet.') : null);
+  return el('td', {}, names, claim.holders.some((h) => h.inferred) ? tag('inferred', INFERRED) : null);
 }
 
 // How many of each kind: '12 lode, 3 placer'.
@@ -1263,16 +1286,67 @@ function claimKinds(claims) {
   return ['lode', 'placer', ...n.keys()].filter((k, i, all) => n.has(k) && all.indexOf(k) === i).map((k) => count(n.get(k)) + ' ' + k).join(', ');
 }
 
-function claimRows(claims, extra = () => null) {
-  return claims.map((c) => row(
-    el('td', {}, c.claim_name || '(no name)', c.at_point ? tag('here', 'Covers the point you clicked') : null, extra(c)),
-    c.serial_number,
-    el('td', {}, c.claim_type ? el('span', { className: 'claim-kind ' + c.claim_type.replace(' ', '-') }, c.claim_type) : ''),
-    holderCell(c),
-    el('td', { className: 'when' }, c.location_date ? date(c.location_date) : ''),
-  ));
+// The number is left out where all are of one kind and it stands beside.
+const kindsOf = (claims) => { const kinds = claimKinds(claims); return kinds.includes(',') ? kinds : kinds.replace(/^\S+ /, ''); };
+const FEW_CLAIMS = 5; // up to so many are listed one by one
+const PLACED = (p) => BASES[p.basis] + (p.reading === 'plain_number' ? ', with its township or range read as a plain number' : p.reading === 'half_decimal' ? ', with its 5 read as a half township or range' : '');
+
+// Claims one by one. `holders` false: of one holder, named above the list. Those without a shape follow, under where the app got their place.
+function claimTable(claims, holders = true) {
+  const from = new Map();
+  for (const c of claims) { const key = c.basis ? PLACED(c) : ''; from.set(key, [...(from.get(key) ?? []), c]); }
+  return el('div', {}, ...[...from].sort(([a], [b]) => (a !== '') - (b !== '')).flatMap(([key, some]) => [
+    key === '' ? null : el('p', { className: 'note' }, (from.size > 1 ? count(some.length) + ' placed on ' : 'Placed on ') + key + ':'),
+    table(['Claim', 'Serial number', 'Type', ...(holders ? ['Holder'] : []), 'Located'], some.map((c) => row(
+      el('td', {}, c.claim_name || '(no name)', c.at_point ? tag('here', 'Covers the point you clicked') : null, c.basis ? el('span', { className: 'note' }, ' · ' + placedOn(c)) : null),
+      c.serial_number,
+      el('td', {}, c.claim_type ? el('span', { className: 'claim-kind ' + c.claim_type.replace(' ', '-') }, c.claim_type) : ''),
+      ...(holders ? [holderCell(c)] : []),
+      el('td', { className: 'when' }, c.location_date ? date(c.location_date) : ''),
+    )))]));
 }
-const CLAIM_HEAD = ['Claim', 'Serial number', 'Type', 'Holder', 'Located'];
+
+// The holder of several claims, each name with its page. Private people have none.
+const ownerNames = (g) => (g.owners.length === 0 ? [el('span', { className: 'note' }, 'Not known')] : g.owners.flatMap((o, i) => {
+  const page = o.companyId ? 'company=' + o.companyId : o.norm ? 'name=' + encodeURIComponent(o.norm) : null;
+  return [i > 0 ? ', ' : null, page ? el('a', { href: '/companies.html?' + page }, o.name) : o.name];
+}));
+const INFERRED = 'Probable owner, from claims with the same name nearby. No listing names the holder yet.';
+
+// One line per holder, the largest first; each unfolds to its claims.
+function holderTable(groups, allPlaced) {
+  const HEAD = ['Holder', { text: 'Claims', n: true }, 'Located'];
+  return table(HEAD, groups.flatMap((g, i) => {
+    const n = g.claims.length;
+    const some = (k, text) => (k === 0 ? null : (n === 1 ? '' : k === n ? 'all ' : count(k) + ' ') + text);
+    const about = [kindsOf(g.claims), allPlaced ? null : some(g.placed, 'without a shape, placed here'), g.shared > 0 ? some(g.shared, 'shared with ' + g.sharedWith) : null, g.undated > 0 && g.undated < n ? count(g.undated) + ' without a location date' : null].filter(Boolean).join('; ');
+    // Names listed one by one where they differ within the line.
+    const differ = g.shared > 0 || (g.inferred > 0 && g.inferred < n) || g.owners.some((o) => o.spelled.length > 0);
+    return unfoldingRow(el, {
+      id: 'holder-' + i, columns: HEAD.length, label: 'The claims of ' + (g.owners.map((o) => o.name).join(', ') || 'holders not known'),
+      cellsOf: (arrow) => [
+        el('td', { className: 'holder' }, arrow, ...ownerNames(g), g.here > 0 ? tag('here', g.here === 1 ? 'One of these claims covers the point you clicked' : count(g.here) + ' of these claims cover the point you clicked') : null,
+          g.inferred > 0 ? tag(g.inferred === n ? 'inferred' : count(g.inferred) + ' inferred', INFERRED) : null,
+          ...g.owners.filter((o) => o.spelled.length > 0).map((o) => el('span', { className: 'sub' }, 'as ' + o.spelled.join(', '))), el('span', { className: 'sub' }, about)),
+        num(count(n)), el('td', { className: 'when' }, ...(g.from ? [date(g.from), g.to !== g.from ? el('span', { className: 'sub' }, 'to ' + date(g.to)) : null] : [g.owners.length > 0 && g.inferred < n ? 'Not given' : 'Not listed yet']))],
+      fill: (box) => { if (!box.firstChild) box.append(claimTable(g.claims, differ)); },
+    });
+  }));
+}
+
+function claimsBlock(place, groups) {
+  const [mapped, placed] = [place.claims, place.placedClaims];
+  const few = mapped.length + placed.length <= FEW_CLAIMS;
+  const about = 'BLM publishes no shape for these. The app places them; the position inside the section is approximate.';
+  // How sure the section itself is, before any line is unfolded.
+  const from = new Map();
+  for (const c of placed) from.set(PLACED(c), (from.get(PLACED(c)) ?? 0) + 1);
+  const placedOnText = ' ' + (from.size === 1 ? 'Each is on ' + [...from.keys()][0] : [...from].map(([key, n]) => count(n) + ' on ' + key).join('; ')) + '.';
+  return block('Active claims',
+    mapped.length === 0 ? null : el('p', { className: 'note' }, 'BLM maps most claims to the quarter section, so a footprint is not the true outline of the claim.'),
+    ...(few ? [mapped.length === 0 ? null : claimTable(mapped), placed.length === 0 ? null : part('Claims without a shape, placed here', el('p', { className: 'note' }, about), claimTable(placed))]
+      : [placed.length === 0 ? null : el('p', { className: 'note' }, (mapped.length === 0 ? 'All' : count(placed.length)) + (mapped.length > 0 && placed.length === 1 ? ' is a claim' : ' are claims') + ' without a shape, placed here. ' + about + placedOnText), holderTable(groups, mapped.length === 0)]));
+}
 
 const isMetal = (c) => c.is_metal;
 const far = (metres) => (metres < 50 ? 'touching' : metres < 1000 ? Math.round(metres / 10) * 10 + ' m away' : (metres / 1000).toFixed(1) + ' km away');
@@ -1304,9 +1378,9 @@ function evidenceText(e) {
 const naming = (place) => place.shapelessWithdrawals.filter((w) => w.here);
 const namedText = (place) => (/^\d+$/.test(place.section?.label || '') ? 'this section' : 'sections not on record in this township, which may be this ground,');
 
-// The answer for one commodity, and why.
+// The answer for one commodity, and why: `first`, what may undo it, then its lines as [label, text, warnings].
 function rankedAnswer(place, c) {
-  if (!isStaked(c)) return { tone: 'no', text: 'not staked', why: c.holding_note };
+  if (!isStaked(c)) return { tone: 'no', text: 'not staked', why: { first: c.holding_note, lines: [] } };
   const e = place.ranked.evidence[c.code];
   const kinds = e?.rank ?? null;
   const parts = openParts(place, c);
@@ -1322,17 +1396,22 @@ function rankedAnswer(place, c) {
   const unmapped = naming(place).filter((w) => [mayCloseTo(w, of), platDoubt(w.plat_effect, of)].includes(true));
   const ground = openGround({ free: free?.acres, partly: partly?.acres });
   const here = ground.free === 0 && ground.partly === 0 ? 'No full claim fits on the open ground of this ' + groundOf(place)
-    : 'Room in this ' + groundOf(place) + ' for about ' + (ground.free > 0 ? plural(ground.free, 'claim') + (ground.partly > 0 ? ' on free ground and ' + count(ground.partly) + ' beside the claims there' : '') : plural(ground.partly, 'claim') + ' beside those there');
+    : 'About ' + (ground.free > 0 ? plural(ground.free, 'claim') + (ground.partly > 0 ? ' on free ground and ' + count(ground.partly) + ' beside the claims there' : '') : plural(ground.partly, 'claim') + ' beside those there') + ' in this ' + groundOf(place);
   // What fits on the ground clicked comes first; its block goes on over the sections around it.
-  const holds = parts.length === 0 || kinds === null ? null : here + (room === null ? '. Its block has no room for a full claim either, so the map leaves it out'
-    : '. Its whole ' + (free && roomy.part === 'partly' ? 'partly claimed ' : '') + 'block has room for about ' + count(room) + (room < (state.least ?? setup.ranked.least) ? ', fewer than the map shows now' : ''));
-  const why = [unmapped.length > 0 && parts.length > 0 ? plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names ' : 'name ') + namedText(place) + ' and may close it (' + unmapped.map((w) => w.case_name || w.case_number).join(', ') + '): check the Master Title Plat' : null,
-    'Evidence within ' + place.ranked.km + ' km' + (place.quarter ? ' of the ' + wholeOf(place) : '') + ': ' + evidenceText(e),
-    parts.length === 0 ? 'No open ground is left ' + (place.quarter ? 'in this quarter section' + (rest >= 1 ? '; the rest of the ' + wholeOf(place) + ' has about ' + plural(Math.round(rest), 'acre') : '') : 'here') : [free ? 'about ' + plural(Math.round(free.acres), 'acre') + ' free of claims' : null, partly ? 'about ' + plural(Math.round(partly.acres), 'acre') + ' left beside claims whose place in the quarter section is not known: check the county records' : null].filter(Boolean).join(', and ').replace(/^./, (a) => a.toUpperCase()),
-    holds,
-    c.metals_doubt && metal - other >= 1 ? 'Part of it is open only if ' + c.name.toLowerCase() + ' counts as a metal' : null,
-    plat >= 5 ? plat + '% of the ' + groundOf(place) + ' may not be open to claims' : null,
-    unshown >= 5 ? 'No federal minerals are shown under ' + unshown + '% of it' : null].filter(Boolean).join('. ') + '.';
+  const holds = parts.length === 0 || kinds === null ? null : here + (room === null ? '. Its block has no room for a full claim either, so the map leaves it out.'
+    : '. Its whole ' + (free && roomy.part === 'partly' ? 'partly claimed ' : '') + 'block has room for about ' + count(room) + (room < (state.least ?? setup.ranked.least) ? ', fewer than the map shows now.' : '.'));
+  const evidence = ['Evidence', 'Within ' + place.ranked.km + ' km' + (place.quarter ? ' of the ' + wholeOf(place) : '') + ': ' + evidenceText(e) + '.'];
+  const open = ['Open ground', (parts.length === 0 ? 'None is left ' + (place.quarter ? 'in this quarter section' + (rest >= 1 ? '; the rest of the ' + wholeOf(place) + ' has about ' + plural(Math.round(rest), 'acre') : '') : 'here')
+    : [free ? 'about ' + plural(Math.round(free.acres), 'acre') + ' free of claims' : null, partly ? 'about ' + plural(Math.round(partly.acres), 'acre') + ' left beside claims whose place in the quarter section is not known: check the county records' : null].filter(Boolean).join(', and ').replace(/^./, (a) => a.toUpperCase())) + '.',
+  // Its own warnings, told for each commodity also where the ground is the same.
+  [c.metals_doubt && metal - other >= 1 ? 'Part of it is open only if ' + c.name.toLowerCase() + ' counts as a metal.' : null,
+    plat >= 5 ? plat + '% of the ' + groundOf(place) + ' may not be open to claims.' : null,
+    unshown >= 5 ? 'No federal minerals are shown under ' + unshown + '% of it.' : null].filter(Boolean)];
+  const why = {
+    first: unmapped.length > 0 && parts.length > 0 ? plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names ' : 'name ') + namedText(place) + ' and may close it (' + unmapped.map((w) => w.case_name || w.case_number).join(', ') + '): check the Master Title Plat.' : null,
+    // The reason for a No comes first.
+    lines: [...(parts.length === 0 && kinds !== null ? [open, evidence] : [evidence, open]), ...(holds ? [['Room', holds]] : [])],
+  };
   if (kinds === null) return { tone: 'no', text: 'no evidence that counts', why };
   const found = kinds === 0 ? 'only samples that count as support' : kindsText(kinds, mostKinds(c));
   if (parts.length === 0) return { tone: 'no', text: found + ', but no open ground' + (place.quarter ? ' in this quarter' : ''), why };
@@ -1342,10 +1421,13 @@ function rankedAnswer(place, c) {
 function answerBox(place) {
   if (!place.ranked) return el('p', { className: 'answer' }, 'Not ranked yet: run a sync from Data health.');
   const near = place.ranked.close.find((k) => k.days === state.days);
-  return el('div', {}, ...chosen().map((c) => {
-    const a = rankedAnswer(place, c);
-    return el('div', { className: 'answer ' + a.tone }, el('p', {}, el('strong', {}, c.name + ': ' + a.text)), el('p', {}, a.why));
-  }), el('p', { className: 'note' }, near ? 'Nearest claim' + (place.quarter ? ' to the section,' : '') + ' entered in the last ' + state.days + ' days: ' + far(near.metres) + '; ' + plural(Math.max(1, Math.round(near.claims)), 'claim') + ' within 5 km.' : 'No claim was entered within 5 km in the last ' + state.days + ' days.'));
+  const answers = chosen().map((c) => ({ c, ...rankedAnswer(place, c) }));
+  return el('div', {}, ...answers.map((a, i) => el('div', { className: 'answer ' + a.tone }, el('p', {}, el('strong', {}, a.c.name + ': ' + a.text)), a.why.first ? el('p', {}, a.why.first) : null,
+    a.why.lines.length === 0 ? null : el('dl', { className: 'in-short' }, ...a.why.lines.flatMap(([label, text, warnings = []]) => {
+      // Ground or room as told above for another commodity is told once.
+      const same = label === 'Evidence' ? null : answers.slice(0, i).find((b) => b.why.lines.some(([l, t]) => l === label && t === text));
+      return [el('dt', {}, label), el('dd', {}, [same ? 'The same as for ' + same.c.name.toLowerCase() + '.' : text, ...warnings].join(' '))];
+    })))), el('p', { className: 'note' }, near ? 'Nearest claim' + (place.quarter ? ' to the section,' : '') + ' entered in the last ' + state.days + ' days: ' + far(near.metres) + '; ' + plural(Math.max(1, Math.round(near.claims)), 'claim') + ' within 5 km.' : 'No claim was entered within 5 km in the last ' + state.days + ' days.'));
 }
 
 // How much of the section is likely open to the commodity picked, and what takes the rest.
@@ -1371,14 +1453,15 @@ function mineralBlock(place) {
   if (here.length === 0) return block('Mineral records', el('p', { className: 'note' }, 'No ' + c.name.toLowerCase() + ' record here or within ' + place.scores.nearbyKm + ' km.'));
   const counted = here.filter((m) => !m.whyNot);
   const more = total > counted.length;
+  const oneSource = here.length > 1 && new Set(here.map((m) => m.source)).size === 1;
   return block('Mineral records of ' + c.name.toLowerCase(),
-    el('p', { className: 'note' }, (more ? 'The ' + counted.length + ' nearest of ' + count(total) + ' that count. ' : '') + 'USGS MRDS ended in 2011: a status is of that time. Positions are approximate. Lode or placer is given where the source says so.' + (place.ranked ? ' Only those within ' + place.ranked.km + ' km are evidence.' : '')),
-    table(['Site', 'Source', 'Status', 'Commodities', { text: 'Distance', n: true }], here.map((m) => row(
+    el('p', { className: 'note' }, (more ? 'The ' + counted.length + ' nearest of ' + count(total) + ' that count. ' : '') + 'USGS MRDS ended in 2011: a status is of that time. Positions are approximate. Lode or placer is given where the source says so.' + (place.ranked ? ' Only those within ' + place.ranked.km + ' km are evidence.' : '') + (oneSource ? ' All from ' + here[0].source + '.' : '')),
+    table(['Site', ...(oneSource ? [] : ['Source']), 'Status', 'Commodities', { text: 'Distance', n: true }], here.map((m) => row(
       el('td', {}, /^https?:/.test(m.url || '') ? el('a', { href: m.url, target: '_blank', rel: 'noopener noreferrer' }, m.name || m.id) : m.name || m.id,
         m.deposit && DEPOSITS[m.deposit] ? tag(...DEPOSITS[m.deposit]) : null,
         m.whyNot ? tag('not counted', 'Shown, but not evidence: ' + WHY_NOT[m.whyNot] + '.') : null, m.note ? el('span', { className: 'note' }, ' ' + m.note) : null,
         m.geology ? el('details', {}, el('summary', {}, 'Geology, from ' + m.geologySource), el('span', { className: 'note' }, m.geology)) : null),
-      m.source, m.status || '', m.commodities || '', num(m.km < 0.05 ? hereWord() : m.km.toFixed(1) + ' km')))));
+      ...(oneSource ? [] : [m.source]), m.status || '', m.commodities || '', num(m.km < 0.05 ? hereWord() : m.km.toFixed(1) + ' km')))));
 }
 
 // The known deposits nearby that hold the commodity: the reason for their own colour.
@@ -1527,7 +1610,7 @@ function drawReport(place) {
   const chemistry = section || place.dot ? geochemBlock(place) : null;
   if (place.dot && chemistry) ofView.push(chemistry);
   if (state.colour === 'rocks') ofView.push(geology, place.dot ? null : chemistry);
-  const history = place.past ? pastBlock({ el, table, row, plural, count, date, block }, place.past, setup.past, Boolean(place.quarter)) : null;
+  const history = place.past ? pastBlock({ el, table, row, plural, count, date, block, shortTable }, place.past, setup.past, Boolean(place.quarter)) : null;
   if (state.colour === 'past' && history) ofView.push(history);
   const outlineOn = refusal() || outlining() ? null : (claim) => {
     const button = el('button', { type: 'button', className: 'plain', 'aria-label': 'Outline a candidate on the ground of ' + claim.serial }, 'Outline a candidate');
@@ -1538,7 +1621,6 @@ function drawReport(place) {
   if (state.colour === 'falling') ofView.push(fallen);
   if (place.notice) body.push(el('p', { className: 'bad', role: 'status' }, place.notice)); // what was clicked could not be read
   if (section) body.push(answerBox(place));
-  const kinds = claimKinds(claims);
   const claimed = Math.round(place.quarter?.claimed ?? place.scores?.land?.claimed ?? 0);
   const around = place.quarter ? place.quarter.claimsOfSection - claims.length : 0;
   // A designation may cover only a corner of the section.
@@ -1549,7 +1631,7 @@ function drawReport(place) {
   const nearby = section ? place.scores.commodities.find((x) => x.code === c.code) : null;
   body.push(el('dl', { className: 'in-short' },
     ...fact('Claims', claims.length > 0, claims.length === 0 ? 'No active claim on record' + (around > 0 ? ' here; ' + count(around) + ' in the rest of the ' + wholeOf(place) : '')
-      : plural(claims.length, 'active claim') + ': ' + (kinds.includes(',') ? kinds : kinds.replace(/^\S+ /, '')) + (section && claimed >= 1 ? '; the shapes cover ' + claimed + '% of the ' + groundOf(place) : '') + (around > 0 ? '; ' + count(around) + ' more in the rest of the ' + wholeOf(place) : '')),
+      : plural(claims.length, 'active claim') + ': ' + kindsOf(claims) + (section && claimed >= 1 ? '; the shapes cover ' + claimed + '% of the ' + groundOf(place) : '') + (around > 0 ? '; ' + count(around) + ' more in the rest of the ' + wholeOf(place) : '')),
     // In red only the part that is not open, not the whole line.
     ...fact('Surface', place.surface.length === 0, ...(place.surface.length === 0 ? ['No manager on record']
       : place.surface.flatMap((s, i) => [i > 0 ? ', ' : null, el('span', { className: s.land_class === 'open' ? null : 'bad' }, (section ? share(s.share) + ' ' : '') + (AGENCIES[s.agency_code] || s.agency_code))]))),
@@ -1590,14 +1672,10 @@ function drawReport(place) {
 
   if (state.colour !== 'past') body.push(fold('past', place.past?.total ? plural(place.past.total, 'holder') : '', history));
 
-  if (claims.length > 0) body.push(fold('claims', count(claims.length), block('Active claims',
-    place.claims.length === 0 ? null : el('p', { className: 'note' }, 'BLM maps most claims to the quarter section, so a footprint is not the true outline of the claim.'),
-    place.claims.length === 0 ? null : table(CLAIM_HEAD, claimRows(place.claims)),
-    place.placedClaims.length === 0 ? null : part('Claims without a shape, placed here',
-      el('p', { className: 'note' }, 'BLM publishes no shape for these. The app places them on the section named for them; the position inside it is approximate.'),
-      table(CLAIM_HEAD, claimRows(place.placedClaims, (p) => el('span', { className: 'note' },
-        ' · ' + placedOn(p) + ', from ' + BASES[p.basis] +
-          (p.reading === 'plain_number' ? ', with its township or range read as a plain number' : p.reading === 'half_decimal' ? ', with its 5 read as a half township or range' : ''))))))));
+  if (claims.length > 0) {
+    const groups = byHolder(claims);
+    body.push(fold('claims', count(claims.length) + ', ' + holdersText(groups), claimsBlock(place, groups)));
+  }
 
   const land = [part('Surface manager', place.surface.length === 0 ? el('p', { className: 'note' }, 'None on record.')
     : table(['Manager', 'Counts as', { text: 'Share', n: true }], place.surface.map((s) => row(
@@ -1644,11 +1722,10 @@ function drawReport(place) {
       el('summary', {}, plural(open.count, 'withdrawal case') + ' here ' + (open.count === 1 ? 'does' : 'do') + ' not close land' +
         (open.statusRecords > 0 ? ', ' + count(open.statusRecords) + ' of them historic Status Records' : '') + '.'),
       el('p', { className: 'note' }, 'Status Records are old entries with no date or name. Some may still be in force: check the Master Title Plat.'),
-      table(['Case', 'Type and status', 'Why open'], open.first.map((w) => row(
+      ...shortTable(el, (rows) => table(['Case', 'Type and status', 'Why open'], rows), open.first.map((w) => row(
         el('td', {}, w.case_name || '(no name)', el('br'), el('span', { className: 'note' }, w.case_number)),
         el('td', {}, w.type_name || w.product_name || w.product_code || '', el('br'), el('span', { className: 'note' }, w.disposition || '')),
-        el('td', {}, basisText(w), w.reviewed ? null : tag('draft rule', 'The rule behind this has not been reviewed by the geologist yet.'))))),
-      open.count > open.first.length ? el('p', { className: 'note' }, 'The first ' + open.first.length + ' are listed.') : null));
+        el('td', {}, basisText(w), w.reviewed ? null : tag('draft rule', 'The rule behind this has not been reviewed by the geologist yet.')))), 30, 'Show all ' + count(open.count))));
   }
 
   body.push(fold('land', closed.length + closing.length > 0 ? plural(closed.length + closing.length, 'closure') : 'no closure', block('Surface and closures', ...land)));
@@ -1771,7 +1848,7 @@ async function showStaking({ ids, serials, first = 4 }, lon, lat, goTo = cameFro
   $('report-body').replaceChildren();
   map.getSource('selected').setData({ type: 'FeatureCollection', features: [] });
   const isNear = map.getZoom() >= REPORT_ZOOM;
-  const tools = { el, tag, table, row, plural, count, date };
+  const tools = { el, tag, table, row, plural, count, date, shortTable };
   // One that cannot be read does not take the others with it.
   let failed = null;
   const read = (url) => ask(url).catch((err) => { failed = err; return null; });

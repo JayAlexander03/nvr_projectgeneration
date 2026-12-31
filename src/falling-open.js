@@ -22,7 +22,6 @@ const GROUND = `CASE WHEN k.open_share IS NULL THEN 'unknown' WHEN k.open_share 
 // Of closed claims `k`: in a state the app covers, and not back in BLM's open layer since.
 const CLOSED = `k.geo_state = ANY (${STATES}) AND NOT EXISTS (SELECT 1 FROM claims.claim c WHERE c.serial_number = k.serial_number AND c.is_open)`;
 const day = (column) => `to_char(${column}, 'YYYY-MM-DD')`;
-const LISTED = 25;
 const OPEN_FROM_ACRES = 0.5; // smaller pieces are where two maps do not line up
 const LEAST_OPEN = OPEN_FROM_ACRES * 4046.8564224; // square metres
 
@@ -85,7 +84,7 @@ async function fallingAt(db, here, args, counts = (geom) => `ST_Area(ST_Intersec
               EXISTS (SELECT 1 FROM app.section_open o WHERE ST_Intersects(o.geom, k.geom) AND ST_Area(ST_Intersection(o.geom, k.geom)::geography) >= ${LEAST_OPEN}) AS open,
               CASE WHEN holder.is_masked THEN ${label} ELSE holder.name END AS holder, count(*) OVER ()::int AS total
          FROM ${here} a JOIN claims.closed_claim k ON ${on('k.geom')} ${LAST_HOLDER}
-        WHERE ${CLOSED} ORDER BY k.closed_about DESC, k.serial_number DESC LIMIT ${LISTED}`,
+        WHERE ${CLOSED} ORDER BY k.closed_about DESC, k.serial_number DESC`,
       [...args, masked]
     )
   ).rows;
@@ -97,7 +96,7 @@ async function fallingAt(db, here, args, counts = (geom) => `ST_Area(ST_Intersec
         WHERE c.is_open AND c.geo_state = ANY (${STATES}) AND o.next_payment_due < ${TODAY} AND c.serial_number IN (
                 SELECT c.serial_number FROM ${here} a JOIN claims.claim c ON c.is_open AND ${on('c.geom')}
                 UNION SELECT p.serial_number FROM ${here} a JOIN claims.claim_placement p ON ${on('p.geom')})
-        ORDER BY o.next_payment_due, c.serial_number LIMIT ${LISTED}`,
+        ORDER BY o.next_payment_due, c.serial_number`,
       [...args, masked]
     )
   ).rows;

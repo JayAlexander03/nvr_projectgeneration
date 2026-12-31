@@ -1,10 +1,12 @@
-'use strict';
+import { unfoldingRow, shortTable } from '/rows.js';
+import { TIERS, SORTS, doubtOf, rankStakers, stakersCsv, SHOWS } from '/stakers.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const count = (n) => number.format(n);
 const date = (iso) => (iso ? dateFormat.format(new Date(iso + 'T00:00:00Z')) : '');
+const plural = (n, one, many = one + 's') => count(n) + ' ' + (n === 1 ? one : many);
 const claims = (n) => count(n) + (n === 1 ? ' active claim' : ' active claims');
 
 // Text from the sources is always set as text, never as markup.
@@ -22,7 +24,6 @@ function el(tag, attrs = {}, ...children) {
 const fillTable = (id, rows) => $(id).tBodies[0].replaceChildren(...rows);
 const cell = (content, className) => el('td', { className }, ...[].concat(content));
 
-const TIERS = { large: 'Large tracked company', tracked: 'Tracked company', untracked: 'Untracked', private: 'Private Individuals' };
 const LINKED_BY = { review_file: 'the research file', owner: 'you', same_name: 'a spelling already linked' };
 
 function money(usd) {
@@ -137,80 +138,101 @@ async function withButtons(form, work) {
 
 // -------------------------------------------------------------- ranking
 
-const view = { window: 'recent', sort: 'new', show: 'all', find: '', limit: 100 };
+const USUAL = { sort: 'recent', dir: 'desc', show: 'all', rows: '25' };
+const KEEP = 'nvr.companies'; // remembered between visits; the name looked for only while the page is open
+const view = { ...USUAL, find: '' };
+const ROWS = ['25', '50', '100', 'all'];
+const ALLOWED = { sort: Object.keys(SORTS), dir: ['asc', 'desc'], show: Object.keys(SHOWS), rows: ROWS };
+let limit = null; // rows asked for with "Show more", until a choice changes
 let ranking = null;
+let ranked = [];
+
+const doubtTag = (s) => (doubtOf(s) ? el('span', { className: 'tag doubt', title: 'The research file is not sure of this company: ' + s.identityNote.replaceAll('_', ' ') + '. Saving it on its page confirms it.' }, doubtOf(s)) : null);
+
+function headCells() {
+  const heads = [['Rank', null, 'n'], ['Staker', 'name'], ['Tier', 'tier'], ['Market capitalization', 'cap', 'n'],
+    ['New claims, ' + ranking.days + ' days', 'recent', 'n'], ['New claims, ' + (ranking.altDays === 365 ? '12 months' : ranking.altDays + ' days'), 'alt', 'n'], ['Active claims', 'open', 'n']];
+  return heads.map(([title, sort, className]) => {
+    if (!sort) return el('th', { scope: 'col', className, title: 'Place among all stakers, by the figure the table is sorted by' }, title);
+    const on = view.sort === sort;
+    const button = el('button', { type: 'button', className: 'sort' + (on ? ' on' : '') }, title, el('span', { 'aria-hidden': 'true' }, on ? (view.dir === 'asc' ? ' ▲' : ' ▼') : ' ↕'));
+    button.addEventListener('click', () => {
+      Object.assign(view, { sort, dir: on ? (view.dir === 'asc' ? 'desc' : 'asc') : SORTS[sort].first });
+      changed();
+      $('stakers').querySelector('.sort.on').focus();
+    });
+    return el('th', { scope: 'col', className, 'aria-sort': on ? (view.dir === 'asc' ? 'ascending' : 'descending') : null }, button);
+  });
+}
 
 function drawRanking() {
   const d = ranking;
-  const win = view.window;
-  const days = win === 'recent' ? d.days : d.altDays;
-  const since = win === 'recent' ? d.totals.recentSince : d.totals.altSince;
-  const unheld = win === 'recent' ? d.totals.unheldRecent : d.totals.unheldAlt;
-  $('summary').textContent = claims(d.totals.open) + '. BLM entered ' + count(d.totals[win]) + ' of them in ' + span(days) +
-    ' before the last copy (since ' + date(since) + '); ' + count(unheld) + ' of those have no holder known yet.';
-  document.querySelector('#show option[value="review"]').textContent = 'Companies to check (' + count(d.stakers.filter((s) => s.reviewStatus === 'provisional').length) + ')';
-  $('window-recent').textContent = span(d.days);
-  $('window-alt').textContent = span(d.altDays);
-  $('new-head').textContent = 'New claims, ' + (days === 365 ? '12 months' : days + ' days');
-  $('window-note').textContent = 'New claims are counted by the day BLM entered them, typically two to three months after a claim ' +
-    'is located. The newest are often not in any listing yet, so they count for no one. A claim held by two stakers counts for both.';
-  $('private-line').textContent = d.private.name + ': ' + claims(d.private.open) + ', ' + count(d.private[win]) + ' new in ' + span(days) +
-    '. BLM masks these names, so they are one line, outside the ranking.';
+  const t = d.totals;
+  $('summary').textContent = claims(t.open) + '. BLM entered ' + count(t.recent) + ' of them in ' + span(d.days) + ' before the last copy (since ' + date(t.recentSince) + ') and ' + count(t.alt) + ' in ' + span(d.altDays) +
+    ' (since ' + date(t.altSince) + '). No holder is known yet for ' + count(t.unheldRecent) + ' and ' + count(t.unheldAlt) + ' of those.';
+  for (const [show, text] of [['review', 'Companies to check'], ['doubt', 'Companies in doubt']]) document.querySelector('#show option[value="' + show + '"]').textContent = text + ' (' + count(d.stakers.filter(SHOWS[show]).length) + ')';
 
-  const by = {
-    new: (a, b) => b[win] - a[win] || b.open - a.open,
-    open: (a, b) => b.open - a.open || b[win] - a[win],
-    cap: (a, b) => (b.marketCapUsd ?? -1) - (a.marketCapUsd ?? -1) || b.open - a.open,
-  }[view.sort];
-  // The rank is a staker's place among all stakers, whatever is shown or looked for.
-  const ranked = [...d.stakers].sort((a, b) => by(a, b) || a.name.localeCompare(b.name));
-  const rank = new Map(ranked.map((s, i) => [s.key, i + 1]));
-  const needle = view.find.trim().toUpperCase();
-  const shown = ranked.filter((s) => {
-    if (view.show === 'tracked' && !(s.companyId && s.tier !== 'untracked')) return false;
-    if (view.show === 'review' && s.reviewStatus !== 'provisional') return false;
-    if (view.show === 'untracked' && (s.companyId || s.ruled)) return false;
-    return !needle || s.name.toUpperCase().includes(needle) || (s.ticker || '').toUpperCase().includes(needle);
-  });
-
-  fillTable('stakers', shown.slice(0, view.limit).map((s) => el('tr', {},
-    cell(view.sort === 'cap' && !s.marketCapUsd ? '' : String(rank.get(s.key)), 'n'),
+  ranked = rankStakers(d.stakers, view);
+  const rows = limit ?? view.rows;
+  const shown = rows === 'all' ? ranked : ranked.slice(0, Number(rows));
+  $('stakers').tHead.rows[0].replaceChildren(...headCells());
+  fillTable('stakers', shown.map((s) => el('tr', {},
+    cell(s.rank === null ? '' : count(s.rank), 'n'),
     cell([
       el('a', { href: stakerUrl(s) }, s.name),
+      doubtTag(s),
       s.ruled ? el('span', { className: 'tag', title: 'You looked: it has no parent company' }, 'no parent') : null,
       s.ticker ? el('small', {}, s.ticker + (s.exchange ? ', ' + s.exchange : '')) : null,
       s.companyId && s.isPrivate && !s.ticker ? el('small', {}, 'Private') : null,
     ]),
     cell(TIERS[s.tier]),
     cell([money(s.marketCapUsd), s.marketCapUsd ? el('small', {}, s.marketCapAsof ? 'read ' + date(s.marketCapAsof) : 'no date') : null], 'n'),
-    cell(count(s[win]), 'n'),
-    cell(count(s.open), 'n')
+    cell(count(s.recent), 'n'), cell(count(s.alt), 'n'), cell(count(s.open), 'n')
   )));
-  $('shown').textContent = shown.length === 0 ? 'No staker matches.'
-    : 'Showing ' + count(Math.min(view.limit, shown.length)) + ' of ' + count(shown.length) + '.';
-  $('more').hidden = shown.length <= view.limit;
+  const p = d.private;
+  $('stakers').tFoot.replaceChildren(el('tr', {}, cell(''), cell([p.name, el('small', {}, 'Outside the ranking: BLM masks these names, so they are one line.')]), cell(''), cell(''), cell(count(p.recent), 'n'), cell(count(p.alt), 'n'), cell(count(p.open), 'n')));
+  $('shown').textContent = ranked.length === 0 ? 'No staker matches.' : count(shown.length) + ' of ' + plural(ranked.length, 'staker') + ' shown.';
+  $('clear').hidden = view.show === 'all' && view.find === '';
+  $('more').hidden = shown.length >= ranked.length;
+  $('show').value = view.show;
+  $('rows').value = view.rows;
 }
 
-function saveView() {
-  sessionStorage.setItem('companies-view', JSON.stringify({ window: view.window, sort: view.sort, show: view.show, find: view.find }));
+// A choice was made. The rows start again at the number the owner picked.
+function changed() {
+  limit = null;
+  try {
+    localStorage.setItem(KEEP, JSON.stringify(Object.fromEntries(Object.keys(USUAL).map((key) => [key, view[key]]))));
+    sessionStorage.setItem(KEEP + '.find', view.find);
+  } catch { /* not kept, then */ }
+  drawRanking();
+}
+
+// Links elsewhere lead to the form by its heading, which is folded.
+function followHash() {
+  if (location.hash !== '#add-title') return;
+  $('add').open = true;
+  $('add-title').scrollIntoView();
 }
 
 async function showRanking() {
   try {
-    Object.assign(view, JSON.parse(sessionStorage.getItem('companies-view') || '{}'));
+    const kept = JSON.parse(localStorage.getItem(KEEP)) ?? {};
+    for (const key of Object.keys(USUAL)) if (ALLOWED[key].includes(kept[key])) view[key] = kept[key];
+    view.find = sessionStorage.getItem(KEEP + '.find') ?? '';
   } catch { /* a broken note is ignored */ }
   ranking = await ask('/api/companies');
-  $('controls').elements.window.value = view.window;
-  $('sort').value = view.sort;
-  $('show').value = view.show;
   $('find').value = view.find;
   $('controls').addEventListener('submit', (event) => event.preventDefault());
-  $('controls').addEventListener('input', () => {
-    Object.assign(view, { window: $('controls').elements.window.value, sort: $('sort').value, show: $('show').value, find: $('find').value, limit: 100 });
-    saveView();
-    drawRanking();
+  $('controls').addEventListener('input', () => { Object.assign(view, { show: $('show').value, find: $('find').value }); changed(); });
+  $('rows').addEventListener('change', () => { view.rows = $('rows').value; changed(); });
+  $('clear').addEventListener('click', () => { Object.assign(view, { show: 'all', find: '' }); $('find').value = ''; changed(); $('find').focus(); });
+  $('more').addEventListener('click', () => { limit = ROWS[ROWS.indexOf(limit ?? view.rows) + 1]; drawRanking(); });
+  $('export').addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([stakersCsv(ranking, ranked)], { type: 'text/csv;charset=utf-8' }));
+    el('a', { href: url, download: 'companies-' + new Date().toLocaleDateString('sv') + '.csv' }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   });
-  $('more').addEventListener('click', () => { view.limit += 100; drawRanking(); });
 
   const form = $('add-form');
   const read = companyForm(form, null, [el('button', { type: 'submit' }, 'Add company')]);
@@ -224,10 +246,62 @@ async function showRanking() {
 
   drawRanking();
   $('ranking').hidden = false;
-  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  followHash();
+  addEventListener('hashchange', followHash);
 }
 
 // -------------------------------------------------------------- profile
+
+const claimRow = (c) => el('tr', {},
+  cell([c.serial, c.closed ? el('span', { className: 'tag' }, 'closed since') : null]), cell([c.name || '', c.inferred ? el('span', { className: 'tag', title: 'No listing names a holder yet; inferred from neighbouring claims' }, 'holder inferred') : null]),
+  cell(c.type || ''), cell(c.state || ''), cell(date(c.entered), 'when'), cell(date(c.located), 'when'));
+const claimTable = (rows) => el('table', { 'aria-label': 'Claims' }, el('thead', {}, el('tr', {}, ...['Serial number', 'Claim', 'Type', 'State', 'Entered by BLM', 'Located'].map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, ...rows));
+
+// The stakings as on the Activity page, each unfolding to its claims.
+const PERIODS = [30, 90, 180, 365]; // those of Recent staking on the map
+function drawStakings(p) {
+  const found = p.stakings; // not there while an older copy of the app is still running
+  const rows = found?.rows ?? [];
+  $('stakings-section').hidden = !found || found.since === null;
+  $('newest').open = rows.length === 0;
+  if (!found || found.since === null) return;
+  const least = rows.reduce((n, r) => n + r.n, 0);
+  $('stakings-note').textContent = rows.length === 0 ? 'None filed under this name since ' + date(found.since) + '. Claims held with others can stand under the other holder' + (p.totals.recent > 0 ? '; the newest claims are below.' : '.')
+    : plural(rows.length, 'staking') + ' of ' + plural(least, 'claim') + ' since ' + date(found.since) + ', as on the Activity page: claims that touch, entered by BLM within some days of each other. Claims held with others can stand under the other holder.';
+  if (rows.length === 0) { $('stakings').replaceChildren(); return; }
+  const party = p.kind === 'company' ? '&company=' + p.company.id : '&name=' + encodeURIComponent(p.name);
+  const line = (r) => {
+    const [first, ...others] = r.detail.places;
+    const back = Math.round((Date.now() - Date.parse(r.firstDay + 'T00:00:00Z')) / 86400000);
+    const at = r.lon !== null ? r : first ?? null;
+    const map = at ? '/explorer.html?colour=staking&days=' + (PERIODS.find((n) => n >= back) ?? 365) + party + '#12/' + at.lat + '/' + at.lon : null;
+    const days = r.firstDay === r.lastDay ? date(r.lastDay) : date(r.firstDay) + ' to ' + date(r.lastDay);
+    const more = r.detail.townships - 1;
+    return unfoldingRow(el, { id: 'staking-' + r.id, columns: 4, label: 'Claims of the staking of ' + days,
+      cellsOf: (arrow) => [el('td', { className: 'when' }, arrow, days), el('td', { className: 'n' }, map ? el('a', { href: map, title: 'Show on the map' }, count(r.n)) : count(r.n), r.inferred > 0 ? el('span', { className: 'sub' }, r.inferred === r.n ? 'holder inferred' : count(r.inferred) + ' inferred') : null),
+        el('td', {}, first ? first.label + ', ' + first.state : (r.state ? r.state + ', township' : 'Township') + ' not known yet', more > 0 ? el('span', { className: 'sub' }, 'and ' + (others.length === more ? others.map((x) => x.label + ', ' + x.state).join('; ') : plural(more, 'more township'))) : null),
+        el('td', { className: 'when' }, r.detail.locatedFrom ? (r.detail.locatedFrom === r.detail.locatedTo ? date(r.detail.locatedFrom) : date(r.detail.locatedFrom) + ' to ' + date(r.detail.locatedTo)) : '')],
+      fill: async (box) => {
+        if (box.childNodes.length > 0 && !box.querySelector('.bad')) return;
+        box.replaceChildren(el('p', { className: 'note' }, 'Reading its claims.'));
+        try {
+          const { claims: list } = await ask('/api/companies/staking/' + r.id);
+          box.replaceChildren(...shortTable(el, claimTable, list.map(claimRow), 25, 'Show all ' + count(list.length) + ' claims'));
+        } catch (err) { box.replaceChildren(el('p', { className: 'bad' }, err.message)); }
+      } });
+  };
+  const table = el('table', { 'aria-labelledby': 'stakings-title' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Entered by BLM'), el('th', { scope: 'col', className: 'n' }, 'Claims'), el('th', { scope: 'col' }, 'Location'), el('th', { scope: 'col' }, 'Staked on the ground'))), el('tbody', {}));
+  const FIRST = 10;
+  table.tBodies[0].append(...rows.slice(0, FIRST).flatMap(line));
+  const button = rows.length > FIRST ? el('button', { type: 'button', className: 'plain show-all' }, 'Show all ' + count(rows.length) + ' stakings') : null;
+  button?.addEventListener('click', () => {
+    const added = rows.slice(FIRST).flatMap(line);
+    table.tBodies[0].append(...added);
+    button.remove();
+    added[0].querySelector('.fold').focus({ preventScroll: true });
+  });
+  $('stakings').replaceChildren(table, ...(button ? [button] : []));
+}
 
 function drawCommon(p) {
   const t = p.totals;
@@ -251,9 +325,12 @@ function drawCommon(p) {
     return el('tr', {}, cell(l.label), cell(el('span', { className: 'count' }, el('span', {}, count(l.claims)), el('span', {}, bar))));
   }));
 
-  fillTable('latest', p.latest.map((c) => el('tr', {},
-    cell(c.serial), cell([c.name || '', c.inferred ? el('span', { className: 'tag', title: 'No listing names a holder yet; inferred from neighbouring claims' }, 'holder inferred') : null]),
-    cell(c.type || ''), cell(c.state || ''), cell(date(c.entered), 'when'), cell(date(c.located), 'when'))));
+  // The busiest single year, not the many years drawn as one line, nor the claims without a date.
+  const top = p.years.filter((y) => y.year !== null).reduce((a, y) => (a && a.claims >= y.claims ? a : y), null);
+  $('years-figure').textContent = [top ? 'most in ' + top.year + ': ' + count(top.claims) + ', of the claims still open' : null, undated ? count(undated.claims) + ' with no location date' : null].filter(Boolean).join('; ');
+
+  $('latest').replaceChildren(claimTable(p.latest.map(claimRow)));
+  drawStakings(p);
   return claims(t.open) + ', ' + count(t.recent) + ' entered by BLM in ' + span(p.days) + ' and ' + count(t.alt) + ' in ' + span(p.altDays) + '.';
 }
 
@@ -269,6 +346,7 @@ function showCompany(p) {
   $('headline').textContent = c.name;
   document.title = c.name + ' - Companies';
   $('summary').textContent = TIERS[c.tier] + '. ' + drawCommon(p);
+  $('company-title').replaceChildren('Company', ...(doubtOf(c) ? [' ', doubtTag(c)] : []));
   $('company-status').textContent = (c.reviewStatus === 'provisional'
     ? 'Proposed by the research file and not yet checked by you. Saving confirms it: a later reload of the file then leaves it as you set it.'
     : 'Checked by you. A reload of the research file leaves it as it is.') +

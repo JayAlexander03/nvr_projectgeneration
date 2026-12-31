@@ -124,6 +124,7 @@ test('ranks stakers by company or name, with Private Individuals apart', async (
     ['Small Metals Ltd.', 'tracked', 2, 1, 2],
   ]);
   const big = data.stakers.find((s) => s.name === 'Big Gold Corporation');
+  assert.equal(big.identityNote, 'confirmed');
   assert.deepEqual([big.key, big.ticker, big.marketCapUsd, big.marketCapAsof, big.reviewStatus, big.names],
     ['c' + big.companyId, 'BIG', 2500000000, '2026-12-24', 'provisional', 1]);
   assert.deepEqual(data.private, { name: 'Private Individuals', open: 1, recent: 1, alt: 1 });
@@ -154,6 +155,22 @@ test('gives the profile of a company and of an untracked name', async () => {
 
   const lone = (await send('/api/companies/staker?name=LONE%20STAKER')).data;
   assert.deepEqual([lone.kind, lone.name, lone.ruled, lone.totals], ['name', 'LONE STAKER', false, { open: 2, recent: 0, alt: 2, inferred: 1 }]);
+
+  // Before the first sync has grouped them there are no stakings; after it, those of the company and of the name, each with its claims.
+  assert.deepEqual(data.stakings, { since: null, rows: [] });
+  await db.query("INSERT INTO app.activity_state (start_day) SELECT current_date - 90 WHERE NOT EXISTS (SELECT 1 FROM app.activity_state)");
+  const add = (kind, company, holder) => rows("INSERT INTO app.activity (kind, first_day, last_day, holder_kind, company_id, holder, n) VALUES ('staking', '2026-12-01', '2026-12-02', $1, $2, $3, 2) RETURNING id::int", [kind, company, holder]).then((r) => r[0].id);
+  const ofBig = await add('company', big.companyId, 'Big Gold Corporation');
+  const ofLone = await add('claimant', null, 'LONE STAKER');
+  await db.query("INSERT INTO app.activity_claim (activity_id, serial_number, kind) VALUES ($1, 'B1', 'staking'), ($1, 'G1', 'staking')", [ofBig]);
+  const again = (await send('/api/companies/staker?company=' + big.companyId)).data.stakings;
+  assert.deepEqual(again.rows.map((r) => [r.id, r.firstDay, r.lastDay, r.n]), [[ofBig, '2026-12-01', '2026-12-02', 2]]);
+  assert.match(again.since, /^\d{4}-\d\d-\d\d$/);
+  assert.deepEqual((await send('/api/companies/staker?name=LONE%20STAKER')).data.stakings.rows.map((r) => r.id), [ofLone]);
+  const { claims } = (await send('/api/companies/staking/' + ofBig)).data;
+  assert.deepEqual(claims.map((c) => [c.serial, c.closed, c.inferred, c.located]).sort(), [['B1', false, false, '2026-08-01'], ['G1', true, false, null]]);
+  for (const id of ['999999', 'abc', '-1']) assert.equal((await send('/api/companies/staking/' + id)).status, 404, id);
+  await db.query('DELETE FROM app.activity_state');
 
   // A linked name, the masked claimant and nonsense have no page of their own.
   for (const path of ['?name=BIG%20MINE', '?name=XXXXXXXXXX', '?name=NOBODY', '?name=LONE%00STAKER', '?company=999', '?company=abc', '?company=1&company=2', '']) {

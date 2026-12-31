@@ -70,6 +70,21 @@ function differences(stakers, tally, field) {
   return wrong;
 }
 
+// The figures of a report above, read back from its first sentence: per period, here and at BLM, and whether they are too far apart.
+// `rest`: what else it says. Null for a report without figures.
+function readFigures(message) {
+  const found = /Claims here and at BLM, copied (\d{4}-\d\d-\d\d): (.+?)\.(?: |$)/.exec(message ?? '');
+  if (!found) return null;
+  const periods = found[2].split('; ').map((part) => /^(.+) ([\d,]+) and ([\d,]+)$/.exec(part));
+  if (periods.some((p) => p === null)) return null;
+  const n = (text) => Number(text.replaceAll(',', ''));
+  return {
+    copied: found[1],
+    periods: periods.map(([, label, here, blm]) => ({ label, here: n(here), blm: n(blm), isOff: Math.abs(n(here) - n(blm)) > allowed(n(blm)) })),
+    rest: (message.slice(0, found.index) + message.slice(found.index + found[0].length)).trim(),
+  };
+}
+
 function syncChecks(db, arcgis, { now = new Date() } = {}) {
   return recordSync(db, 'copy_checks', async () => {
     const warnings = [];
@@ -96,4 +111,4 @@ function syncChecks(db, arcgis, { now = new Date() } = {}) {
   });
 }
 
-module.exports = { syncChecks, windowsBefore, differences };
+module.exports = { syncChecks, readFigures, windowsBefore, differences };

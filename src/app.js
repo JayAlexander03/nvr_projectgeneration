@@ -184,6 +184,13 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     res.set('cache-control', 'no-store').json(found);
   });
 
+  // The claims of one staking, for the row that unfolds on that page.
+  app.get('/api/companies/staking/:id', async (req, res) => {
+    const claims = Number.isNaN(whole(req.params.id)) ? null : await companies.stakingClaims(whole(req.params.id));
+    if (!claims) return res.status(404).json({ error: 'There is no staking like that. A sync may have grouped it anew: load the page again.' });
+    res.set('cache-control', 'no-store').json({ claims });
+  });
+
   app.post('/api/companies', body, async (req, res) => {
     res.status(201).json(await companies.addCompany(req.body));
   });

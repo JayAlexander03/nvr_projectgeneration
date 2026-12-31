@@ -1,5 +1,6 @@
 // The Activity page: what happened on the ground, one row each, the newest BLM date first; and the archive below it.
 import { AGENCIES } from '/answer.js';
+import { unfoldingRow } from '/rows.js';
 
 const $ = (id) => document.getElementById(id);
 const count = (n) => new Intl.NumberFormat('en-US').format(n);
@@ -193,24 +194,14 @@ function headCell(h, sortable) {
     } }, h.title, el('span', { 'aria-hidden': 'true' }, on ? (state.dir === 'asc' ? ' ▲' : ' ▼') : ' ↕')));
 }
 function rowsOf(r) {
-  const open = unfolded.has(r.id);
-  const box = el('div', { className: 'unfolded' });
-  const under = el('tr', { className: 'more', id: 'more-' + r.id, hidden: !open }, el('td', { colspan: HEADS.length }, box));
   const day = dayCell(r);
-  const button = el('button', { type: 'button', className: 'fold', 'aria-expanded': String(open), 'aria-controls': 'more-' + r.id, 'aria-label': 'Details of ' + ACTIVITY[r.kind](r).toLowerCase() + ', ' + day + (isKnown(r) ? ', ' + r.holder : '') }, el('span', { 'aria-hidden': 'true' }, '▸'));
-  const turn = () => {
-    const now = under.hidden;
-    under.hidden = !now;
-    button.setAttribute('aria-expanded', String(now));
-    if (now) { unfolded.add(r.id); fill(box, r); } else unfolded.delete(r.id);
-  };
-  if (open) fill(box, r);
   const claims = isStaking(r) || r.kind === 'closed' ? link(claimsLink(r), count(r.n)) : claimsLink(r) ? el('a', { href: claimsLink(r) }, 'Map') : '–';
-  const row = el('tr', { className: 'row' + (r.isNew ? ' new' : ''), onclick: (event) => { if (!event.target.closest('a, .filing') && !String(getSelection())) turn(); } },
-    el('td', { className: 'when' }, button, day, r.isNew || r.isLate ? el('span', { className: 'tag' }, 'New') : null),
+  return unfoldingRow(el, { id: r.id, className: r.isNew ? 'new' : '', columns: HEADS.length, open: unfolded.has(r.id), keep: 'a, .filing', fill: (box) => { fill(box, r); },
+    label: 'Details of ' + ACTIVITY[r.kind](r).toLowerCase() + ', ' + day + (isKnown(r) ? ', ' + r.holder : ''),
+    onTurn: (now) => { if (now) unfolded.add(r.id); else unfolded.delete(r.id); }, cellsOf: (arrow) => [
+    el('td', { className: 'when' }, arrow, day, r.isNew || r.isLate ? el('span', { className: 'tag' }, 'New') : null),
     el('td', {}, ACTIVITY[r.kind](r), r.detail.listedAgain ? el('span', { className: 'sub' }, 'listed again now') : null), el('td', { className: 'who' }, ...holderCell(r)), el('td', { className: 'n' }, claims), el('td', {}, ...placeCell(r)), el('td', {}, ...commodityCell(r)),
-    el('td', { className: 'n' }, el('button', { type: 'button', className: 'plain filing', 'data-row': r.id, 'aria-label': (r.filed ? 'Bring back ' : 'File ') + ACTIVITY[r.kind](r).toLowerCase() + ', ' + day + (isKnown(r) ? ', ' + r.holder : ''), onclick: () => file('/api/activity/' + r.id, !r.filed, r.id) }, r.filed ? 'Bring back' : 'File')));
-  return [row, under];
+    el('td', { className: 'n' }, el('button', { type: 'button', className: 'plain filing', 'data-row': r.id, 'aria-label': (r.filed ? 'Bring back ' : 'File ') + ACTIVITY[r.kind](r).toLowerCase() + ', ' + day + (isKnown(r) ? ', ' + r.holder : ''), onclick: () => file('/api/activity/' + r.id, !r.filed, r.id) }, r.filed ? 'Bring back' : 'File'))] });
 }
 const tableOf = (rows, sortable, name) => el('table', { 'aria-label': name }, el('thead', {}, el('tr', {}, ...HEADS.map((h) => headCell(h, sortable)))), el('tbody', {}, ...rows.flatMap(rowsOf)));
 

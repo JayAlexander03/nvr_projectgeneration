@@ -131,7 +131,8 @@ const signed = (percent) => {
   const p = tenth(percent);
   return p === 0 ? 'no change' : (p > 0 ? '▲ +' : '▼ −') + Math.abs(p).toFixed(1) + '%';
 };
-let span = 'm1'; // the time the table is sorted by
+let span = 'm1'; // the time the table is sorted by, and the sentence above it speaks of
+let order = { by: 'span', dir: 'desc' }; // or by name
 
 // The way from a price to the ground: only a commodity that is followed has its ground worked out.
 function groundOf(code) {
@@ -157,26 +158,31 @@ function drawMarket() {
   const spans = m.spans.filter((s) => hasDaily || !['w1', 'w2'].includes(s.key));
   if (!spans.some((s) => s.key === span)) span = 'm1';
   const label = spans.find((s) => s.key === span).label;
-  $('market-sort-box').hidden = !has;
-  $('market-sort').replaceChildren(...spans.map((s) => el('option', { value: s.key, selected: s.key === span }, s.label)));
-  const by = (p) => (p.old ? -Infinity : p.changes[span]?.percent ?? -Infinity);
-  const sorted = [...m.prices].sort((a, b) => by(b) - by(a));
-  const names = (test) => list(sorted.filter((p) => !p.old && p.changes[span] && test(tenth(p.changes[span].percent))).map((p) => p.name.toLowerCase()));
-  const parts = [[names((x) => x > 0), 'higher'], [names((x) => x < 0), 'lower'], [names((x) => x === 0), 'the same']].filter(([n]) => n).map(([n, word]) => word + ': ' + n);
+  // What cannot be compared comes last, whichever way it is sorted.
+  const by = (p) => (p.old ? null : p.changes[span]?.percent ?? null);
+  const turn = order.dir === 'asc' ? 1 : -1;
+  const sorted = [...m.prices].sort((a, b) => (order.by === 'name' ? a.name.localeCompare(b.name) * turn : by(a) === null || by(b) === null ? (by(a) === null) - (by(b) === null) : (by(a) - by(b)) * turn));
+  const compared = sorted.filter((p) => by(p) !== null);
+  const parts = [[(x) => x > 0, 'higher'], [(x) => x < 0, 'lower'], [(x) => x === 0, 'the same']].map(([test, word]) => [compared.filter((p) => test(tenth(p.changes[span].percent))).length, word]).filter(([n]) => n > 0).map(([n, word]) => count(n) + ' ' + word);
   $('market-said').textContent = !has ? 'No prices are loaded yet: run a sync from Data health.'
-    : parts.length > 0 ? 'Against ' + label + ' before, ' + parts.join('; ') + '.'
+    : parts.length > 0 ? 'Against ' + label + ' before: ' + list(parts) + ', of ' + count(m.prices.length) + (m.prices.length === 1 ? ' price.' : ' prices.')
     : ['w1', 'w2'].includes(span) && m.prices.some((p) => p.every === 'month') ? 'Monthly prices cannot be compared over ' + label + '.' : 'No recent price can be compared with that of ' + label + ' before.';
+  // The month most prices are of stands in the heading; a price of another day says its own.
+  const usual = (days) => { const n = new Map(); for (const d of days) n.set(d, (n.get(d) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null; };
+  const monthly = m.prices.filter((p) => p.every === 'month' && !p.old);
+  const headDay = usual(monthly.map((p) => p.day));
+  const headOf = Object.fromEntries(spans.map((s) => [s.key, usual(monthly.map((p) => p.changes[s.key]?.day).filter(Boolean))]));
   const isFollowed = (code) => data.commodities.some((c) => c.code === code);
   // The first two comparisons are shorter than a month.
   const rowOf = (p) => el('tr', {},
     el('th', { scope: 'row' }, p.name, p.label ? el('small', {}, p.label) : null),
     el('td', { className: 'n now' }, cents.format(p.value), el('small', {}, p.unit.replace(/^dollars per /, '$ per ')),
-      el('small', { className: p.old ? 'bad' : null }, (p.old ? 'Old price: ' : '') + (p.every === 'month' ? 'average of ' + monthText(p.day) : dayText(p.day)))),
+      p.every === 'month' && !p.old && p.day === headDay ? null : el('small', { className: p.old ? 'bad' : null }, (p.old ? 'Old price: ' : '') + (p.every === 'month' ? 'average of ' + monthText(p.day) : dayText(p.day)))),
     hasDaily && p.every === 'month' ? el('td', { colSpan: 2, className: 'note' }, 'Monthly price') : null,
     ...spans.slice(hasDaily && p.every === 'month' ? 2 : 0).map((s) => {
       const c = p.changes[s.key];
       return el('td', { className: 'n' + (s.key === span ? ' now' : '') }, c ? signed(c.percent) : 'not known', c ? el('small', {}, 'from ' + cents.format(c.value)) : null,
-        c ? el('small', {}, p.every === 'month' ? monthText(c.day) : shortDay.format(new Date(c.day + 'T12:00:00'))) : null);
+        c && !(p.every === 'month' && c.day === headOf[s.key]) ? el('small', {}, p.every === 'month' ? monthText(c.day) : shortDay.format(new Date(c.day + 'T12:00:00'))) : null);
     }),
     el('td', {}, monthsLine(p)), el('td', {}, groundOf(p.code)));
   // A commodity without a closer price keeps its place, with what the yearly figures say.
@@ -189,10 +195,21 @@ function drawMarket() {
       el('td', { colSpan: spans.length + 1, className: 'note' }, last ? 'Yearly price only (' + s.label + ', ' + last.year + (last.estimated ? ', estimated' : '') + ')' + (change ? ': ' + change + (change === 'no change' ? ' from ' : ' on ') + (last.year - 1) : '') + '.' : 'No price is known here.'),
       el('td', {}, groundOf(c.code)));
   });
+  const sortHead = (title, key, month) => {
+    const on = key === 'name' ? order.by === 'name' : order.by === 'span' && key === span;
+    const button = el('button', { type: 'button', className: 'sort' + (on ? ' on' : '') }, title, el('span', { ariaHidden: 'true' }, on ? (order.dir === 'asc' ? ' ▲' : ' ▼') : ' ↕'));
+    button.addEventListener('click', () => {
+      order = { by: key === 'name' ? 'name' : 'span', dir: on ? (order.dir === 'asc' ? 'desc' : 'asc') : key === 'name' ? 'asc' : 'desc' };
+      if (key !== 'name') span = key;
+      drawMarket();
+      $('market-table').querySelector('.sort.on').focus();
+    });
+    return el('th', { className: key === 'name' ? null : 'n', scope: 'col', ariaSort: on ? (order.dir === 'asc' ? 'ascending' : 'descending') : null }, has ? button : title, month ? el('small', {}, month) : null);
+  };
   const others = sorted.filter((p) => !isFollowed(p.code)).map(rowOf);
   $('market-table').replaceChildren(el('table', {},
-    el('thead', {}, el('tr', {}, el('th', {}, 'Mineral'), el('th', { className: 'n' }, 'Newest price'),
-      ...spans.map((s) => el('th', { className: 'n', ariaSort: has && s.key === span ? 'descending' : null }, 'Against ' + s.label + ' before')), el('th', {}, '6 months'), el('th', {}, 'Ranked ground'))),
+    el('thead', {}, el('tr', {}, sortHead('Mineral', 'name'), el('th', { className: 'n' }, 'Newest price', headDay ? el('small', {}, 'average of ' + monthText(headDay)) : null),
+      ...spans.map((s) => sortHead('Against ' + s.label + ' before', s.key, headOf[s.key] ? monthText(headOf[s.key]) : null)), el('th', {}, '6 months'), el('th', {}, 'Ranked ground'))),
     el('tbody', {}, ...sorted.filter((p) => isFollowed(p.code)).map(rowOf), ...yearly,
       ...(others.length > 0 ? [el('tr', {}, el('th', { colSpan: spans.length + 4 }, 'Not followed. The ground of one that is staked shows once you add it below')), ...others] : []))));
 
@@ -203,11 +220,13 @@ function drawMarket() {
     : name === 'daily' && shown && !r.ready ? 'No new daily prices are read: the token of the Central Bank of Chile is missing from the file .env. See docs/setup.md, "Daily metal prices".'
     : shown && r.readAt && days(r.readAt) > most ? 'The ' + name + ' prices were not read lately: run a sync from Data health.' : null)).filter(Boolean);
   const readOn = (r) => (r.readAt ? ', read on ' + dateFormat.format(new Date(r.readAt)) : '');
+  $('market-doubt').hidden = !hasDaily;
+  $('market-warning').hidden = warnings.length === 0;
+  $('market-warning').textContent = warnings.join(' ');
   $('market-note').replaceChildren(...[
-    warnings.length > 0 ? el('span', { className: 'bad' }, warnings.join(' ') + ' ') : null,
     hasMonthly ? el('span', {}, 'Monthly averages: ', el('a', { href: 'https://www.worldbank.org/en/research/commodity-markets', rel: 'noreferrer', target: '_blank' }, 'World Bank Commodity Price Data (The Pink Sheet)'), ', ',
       el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', rel: 'noreferrer', target: '_blank' }, 'CC BY 4.0'), readOn(m.monthly) + '; metals sold by the pound are converted from metric tons. A month is out in the first days of the next. ') : null,
-    hasDaily ? 'Daily prices: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named' + readOn(m.daily) + '. It can date a price to its next working day. ' : null,
+    hasDaily ? 'Daily prices: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named' + readOn(m.daily) + '. ' : null,
     'The changes are worked out here. Ranked ground counts the sections with evidence and likely open ground in a block with room for enough claims, as the map draws them; the link shows them. A price ranks nothing.'].filter(Boolean));
 }
 
@@ -377,7 +396,6 @@ function draw() {
     // The page works without the prices.
     [data, prices] = await Promise.all([ask('/api/commodities'), ask('/api/prices').catch(() => null)]);
     $('prices-all').addEventListener('change', drawPrices);
-    $('market-sort').addEventListener('change', () => { span = $('market-sort').value; drawMarket(); });
     draw();
   } catch (err) {
     $('prices').hidden = true;

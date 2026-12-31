@@ -1,4 +1,4 @@
-'use strict';
+import { unfoldingRow } from '/rows.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -16,11 +16,14 @@ const percent = (part, whole) => {
 const claims = (n) => count(n) + (n === 1 ? ' active claim' : ' active claims');
 
 // Source text is always set as text, never as markup.
-function el(tag, { className, scope } = {}, ...children) {
+function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (scope) node.scope = scope;
-  node.append(...children.filter((c) => c !== null && c !== undefined));
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name === 'className') node.className = value;
+    else node.setAttribute(name, value === true ? '' : value);
+  }
+  node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
 const fillTable = (id, rows) => $(id).tBodies[0].replaceChildren(...rows);
@@ -29,6 +32,17 @@ const RESULTS = {
   ok: 'Complete', warning: 'Complete, with warnings', failed: 'Failed',
   interrupted: 'Interrupted', running: 'Running',
 };
+// The page is read again every 15 seconds: a table is drawn again only when something in it changed, so the keyboard keeps its row.
+const drawn = new Map();
+function onChange(name, value, draw) {
+  const text = JSON.stringify(value);
+  if (drawn.get(name) === text) return;
+  drawn.set(name, text);
+  const at = document.activeElement?.closest('button.fold')?.getAttribute('aria-controls');
+  draw();
+  if (at && !document.activeElement?.closest('button.fold')) document.getElementById(at)?.previousElementSibling.querySelector('.fold')?.focus({ preventScroll: true });
+}
+const sentences = (message) => message.split(/(?<=\.) (?=[A-Z\d])/);
 const isBad = (status) => status === 'failed' || status === 'interrupted';
 
 function took(run) {
@@ -94,14 +108,32 @@ function drawBackup(add) {
   $('backup').textContent = at
     ? 'Last backup ' + dateTime(at) + ', ' + count(Math.round(bytes / 1e6)) + ' MB, in ' + folder + '.'
     : 'No backup in ' + folder + (error ? ' (' + error + ').' : '.');
-  if (health.scheduledFailure) add('The sync that Windows started on ' + dateTime(health.scheduledFailure.at) + ' failed.', 'The app goes on with the data it had. Windows tries again the next day, or use Run sync.', items, health.scheduledFailure.message);
+  // One that a later sync has made good is told calmly, and in full: it asks nothing of anybody.
+  const missed = health.scheduledFailure;
+  const later = missed && health.runs.find((r) => ['ok', 'warning'].includes(r.status) && new Date(r.started_at) > new Date(missed.at));
+  const isSettled = Boolean(later) && !(sync && sync.lastError) && !health.sources.some((s) => s.built && !s.often && (s.isDue || s.latest?.status === 'interrupted'));
+  const isAllWell = !health.sources.some((s) => s.built && (s.isDue || !s.latest || isBad(s.latest.status)));
+  $('settled').hidden = !isSettled;
+  $('settled').textContent = isSettled ? 'The sync that Windows started on ' + dateTime(missed.at) + ' failed, but a later one went through, last on ' + dateTime(later.finished_at) + '.' + (isAllWell ? ' Nothing is due, and there is nothing to do.' : '') + ' What went wrong then: ' + missed.message : '';
+  if (missed && !isSettled) add('The sync that Windows started on ' + dateTime(health.scheduledFailure.at) + ' failed.', 'The app goes on with the data it had. Windows tries again the next day, or use Run sync.', undefined, health.scheduledFailure.message);
   if (!at) add('There is no backup of the database.', 'Candidates, comments and companies cannot be synced again. Check that the drive is connected, then run: npm run backup');
   else if (Date.now() - new Date(at) > 3 * 24 * 3600 * 1000) add('The last backup is from ' + date(at) + '.', 'Check that the drive is connected, then run: npm run backup. The file backup.log in ' + folder + ' says what went wrong.');
 }
 
+const periodText = (label) => { const text = label.replace(/\d{4}-\d\d-\d\d/g, (day) => date(day + 'T12:00:00')); return text[0].toUpperCase() + text.slice(1); };
+
 // What the app found when it checked its own copy, after the last sync.
 function drawChecks() {
   const run = health.checks;
+  const figures = run?.figures;
+  $('figures').hidden = !figures;
+  $('checks-rest').textContent = figures ? figures.rest : '';
+  if (figures) {
+    $('checks').textContent = (run.status === 'ok' ? 'Passed ' : 'Checked, with warnings, ') + dateTime(run.finished_at) + '. The claims were copied on ' + date(figures.copied + 'T12:00:00') + '.';
+    fillTable('figures', figures.periods.map((p) => el('tr', {}, el('td', { className: p.isOff ? 'bad' : null }, periodText(p.label)), el('td', { className: 'n' }, count(p.here)), el('td', { className: 'n' }, count(p.blm)),
+      el('td', { className: 'n' + (p.isOff ? ' bad' : '') }, p.here === p.blm ? 'none' : (p.here > p.blm ? '+' : '−') + count(Math.abs(p.here - p.blm))))));
+    return;
+  }
   $('checks').textContent = !run ? 'Not checked yet. The app checks the copy after each sync.'
     : (run.status === 'ok' ? 'Passed ' : 'Checked, with warnings, ') + dateTime(run.finished_at) + '. ' + (run.message || '');
 }
@@ -129,7 +161,11 @@ function drawAttention() {
     // The warnings of the data in use, also when a later attempt failed.
     if (s.lastGood && s.lastGood.status === 'warning') {
       if (s.isRoutine) add(s.title + '.', s.lastGood.message, notes);
-      else add(s.title + ': warnings.', s.lastGood.message || '');
+      else if (s.code === 'copy_checks' && health.checks?.figures) {
+        const { periods, rest } = health.checks.figures;
+        const off = periods.filter((p) => p.isOff).map((p) => periodText(p.label) + ': ' + count(p.here) + ' here, ' + count(p.blm) + ' at BLM.');
+        add(s.title + ': warnings.', [...off, rest].join(' '));
+      } else add(s.title + ': warnings.', s.lastGood.message || '');
     }
   }
   const covered = health.states.filter((s) => s.covered);
@@ -173,16 +209,31 @@ function drawStates() {
       outside.map((s) => s.name + ' ' + count(s.open)).join(', ') + '.';
 }
 
+const openSources = new Set(); // the rows left open when the table is drawn again
+function sourceLines(s) {
+  const good = s.lastGood;
+  const lines = [];
+  if (s.latest && isBad(s.latest.status)) lines.push(el('p', { className: 'bad' }, 'Last try, ' + dateTime(s.latest.started_at) + ': ' + (!s.latest.message || s.latest.message === 'interrupted' ? 'cut off before it finished.' : s.latest.message)));
+  if (good) lines.push(el('p', {}, 'New: ' + (count(good.rows_new) || 'not counted') + '. Changed: ' + (count(good.rows_changed) || 'not counted') + '. Closed: ' + (count(good.rows_closed) || 'not counted') + '.'), good.message ? el('p', {}, good.message) : null);
+  else lines.push(el('p', {}, 'Never copied yet.'));
+  return lines.filter(Boolean);
+}
 function drawSources() {
-  fillTable('sources', health.sources.filter((s) => s.built).map((s) => {
+  // What went wrong first, then what is late, not loaded or has a warning that is no routine; the rest by name.
+  const isLate = (s) => s.isDue && !s.often && s.lastGood && !isBad(s.latest.status) && s.latest.status !== 'running';
+  const order = (s) => (s.latest && isBad(s.latest.status) ? 0 : isLate(s) ? 1 : !s.latest ? 2 : s.latest.status === 'warning' && !s.isRoutine ? 3 : 4);
+  const rows = health.sources.filter((s) => s.built).sort((a, b) => order(a) - order(b) || a.title.localeCompare(b.title));
+  fillTable('sources', rows.flatMap((s) => {
     const good = s.lastGood;
     const status = s.latest ? RESULTS[s.latest.status] : 'Not loaded yet';
     const overdue = s.isDue && !s.often && good && !isBad(s.latest.status) && s.latest.status !== 'running';
-    return el('tr', {},
-      el('td', {}, s.title),
+    return unfoldingRow(el, { id: s.code, columns: 4, label: 'Details of ' + s.title, open: openSources.has(s.code),
+      onTurn: (now) => { if (now) openSources.add(s.code); else openSources.delete(s.code); }, fill: (box) => box.replaceChildren(...sourceLines(s)),
+      cellsOf: (arrow) => [
+      el('td', {}, arrow, s.title),
       el('td', { className: overdue || (s.latest && isBad(s.latest.status)) ? 'bad' : '' }, overdue ? 'Overdue' : status),
       el('td', { className: 'when' }, good ? dateTime(good.finished_at) : ''),
-      ...['rows_read', 'rows_new', 'rows_changed', 'rows_closed'].map((k) => el('td', { className: 'n' }, count(good && good[k]))));
+      el('td', { className: 'n' }, count(good && good.rows_read))] });
   }));
   const built = health.sources.filter((s) => s.built);
   const wrong = built.filter((s) => s.latest && isBad(s.latest.status)).length;
@@ -195,15 +246,20 @@ function drawSources() {
   $('planned').querySelector('ul').replaceChildren(...planned.map((s) => el('li', {}, s.title)));
 }
 
+const openRuns = new Set();
 function drawRuns() {
   const wrong = health.runs.filter((r) => isBad(r.status)).length;
   $('runs-sum').textContent = 'the last ' + health.runs.length + ', ' + (wrong === 0 ? 'none failed' : wrong + ' failed or cut off');
-  fillTable('runs', health.runs.map((r) => el('tr', {},
-    el('td', { className: 'when' }, dateTime(r.started_at)),
-    el('td', {}, r.title),
-    el('td', { className: isBad(r.status) ? 'bad' : '' }, RESULTS[r.status]),
-    el('td', { className: 'n' }, took(r)),
-    el('td', {}, r.message === 'interrupted' ? 'Cut off before it finished: the app, the PC or the database stopped.' : r.message))));
+  // The first sentence of a sync that went well; a failure or a warning is there in full.
+  fillTable('runs', health.runs.flatMap((r) => {
+    const all = r.message === 'interrupted' ? ['Cut off before it finished: the app, the PC or the database stopped.'] : r.message ? (r.status === 'ok' ? sentences(r.message) : [r.message]) : [];
+    const cells = (arrow) => [
+      el('td', { className: 'when' }, arrow, dateTime(r.started_at)), el('td', {}, r.title), el('td', { className: isBad(r.status) ? 'bad' : '' }, RESULTS[r.status]), el('td', { className: 'n' }, took(r)),
+      el('td', {}, all[0], all.length > 1 ? el('span', { className: 'note' }, ' And ' + (all.length - 1) + ' more.') : null)];
+    return all.length < 2 ? [el('tr', { className: 'plain-row' }, ...cells(null))]
+      : unfoldingRow(el, { id: 'run-' + r.id, columns: 5, label: 'All that the sync of ' + r.title + ' said', open: openRuns.has(r.id), onTurn: (now) => { if (now) openRuns.add(r.id); else openRuns.delete(r.id); },
+        fill: (box) => box.replaceChildren(...all.slice(1).map((line) => el('p', {}, line))), cellsOf: cells });
+  }));
 }
 
 function draw() {
@@ -212,8 +268,8 @@ function draw() {
   drawAttention();
   drawChecks();
   drawStates();
-  drawSources();
-  drawRuns();
+  onChange('sources', health.sources, drawSources);
+  onChange('runs', health.runs, drawRuns);
   $('content').hidden = false;
 }
 

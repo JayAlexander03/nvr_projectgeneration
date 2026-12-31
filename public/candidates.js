@@ -240,6 +240,11 @@ function drawFacts(c) {
   const beside = c.cellList.filter((x) => x.now === 'part_claimed');
   if (beside.length > 0) body.push(el('p', { className: 'bad' }, plural(beside.length, 'cell is', 'cells are') + ' partly claimed: ' + beside.slice(0, 10).map(title).join('; ') + (beside.length > 10 ? ' and others' : '') +
     '. BLM names only the quarter section of the claims there. Check the county records for where they lie; the claims and their holders are listed below.'));
+  // Every doubt stands here, before the reasons, and is not said again below.
+  for (const g of platGroups(c.platChecks)) body.push(el('p', { className: 'bad' }, 'Check the Master Title Plat' + (g.share > 0 ? ', ' + g.most + percent(g.share) + ' of it' : '') + ': ' + g.why + ' It counts as open, and a claim there could be void (' + g.cases.join(', ') + ').'));
+  if (c.metalsDoubt && c.land.metals_only >= 0.001) body.push(el('p', { className: 'bad' }, percent(c.land.metals_only) + ' of it is closed except to metals and counted as open to ' + c.commodityName.toLowerCase() + '. ' + c.metalsDoubt));
+  if (c.holdingNote) body.push(el('p', { className: 'bad' }, c.holdingNote));
+  if (body.length > 0) body.unshift(el('h3', {}, 'Warnings'));
   body.push(el('h3', {}, 'Why this ground'), !c.scored ? note('Not ranked yet: run a sync from Data health.') : table(['', 'Now'], [
     row('Evidence of ' + c.commodityName.toLowerCase() + ' within ' + c.evidenceKm + ' km' + (c.sections.length > 1 ? ', best section' : ''), kinds(c.evidence, c.possible[c.commodity]?.rank) + (agree(c.evidence) ? ': ' + agree(c.evidence) : '')),
     row('Nearest claim entered in the last 12 months', nearOf(c)),
@@ -251,7 +256,6 @@ function drawFacts(c) {
       c.sections.map((s) => row(bare((s.township ? s.township + ' ' : '') + 'sec. ' + sectionText(s.label || s.id.slice(-3))), num(count(Math.round(s.acres))), agree(s.evidence) || 'none that counts', s.metres === null && !s.closeKnown ? 'no likely open ground' : near(s.metres)))));
   }
 
-  if (c.holdingNote) body.push(note(c.holdingNote));
   body.push(el('h3', {}, 'Land status'), c.surface.length === 0 ? note('No surface manager is on record.')
     : table(['Surface manager', 'Counts as', { text: 'Share', n: true }], c.surface.map((s) => row(AGENCIES[s.agency] || s.agency, s.agency === 'UND' && c.land.mineralsByPatents && c.land.private >= 0.001 ? 'Private where a land patent says so: possible, not recommended' : LAND[s.class], num(percent(s.share))))));
   body.push(c.designations.length === 0 ? note('No designation covers it.')
@@ -270,8 +274,6 @@ function drawFacts(c) {
   const effect = (w) => (w.effect === 'closes' ? 'Closed' : w.effect === 'closes_nonmetallic' ? (c.metalsDoubt ? 'Counted as open, not certain, to ' : c.isMetal ? 'Open to ' : 'Closed to ') + c.commodityName.toLowerCase() + ' (closed except to metals)' : 'Not decided: counts as closed');
   body.push(c.withdrawals.length === 0 ? note('No mapped withdrawal closes any of it.' + (c.unmapped.length > 0 ? ' One without an outline may: see the warning at the top.' : ''))
     : table(['Withdrawal', 'Effect', { text: 'Share', n: true }], c.withdrawals.slice(0, 20).map((w) => row((w.case_name || w.type_name || w.product_name || '(no name)') + ', ' + w.case_number, effect(w), num(percent(w.share))))));
-  for (const g of platGroups(c.platChecks)) body.push(note('Check the Master Title Plat' + (g.share > 0 ? ', ' + g.most + percent(g.share) + ' of it' : '') + ': ' + g.why + ' It counts as open, and a claim there could be void (' + g.cases.join(', ') + ').'));
-  if (c.metalsDoubt && c.land.metals_only >= 0.001) body.push(note(percent(c.land.metals_only) + ' of it is closed except to metals and counted as open to ' + c.commodityName.toLowerCase() + '. ' + c.metalsDoubt));
 
   body.push(el('h3', {}, 'Active claims on the outline'), c.claimsOn.length === 0 ? note('None, as BLM maps them.')
     : table(['Claim', 'Serial number', 'Type', 'Holder', 'Entered by BLM'], c.claimsOn.map((k) => row(k.name || '(no name)', k.serial, k.type || '', el('td', {}, k.holder || 'Not known', inferred(k.inferred)), el('td', { className: 'when' }, day(k.entered))))),
