@@ -82,7 +82,7 @@ const FILE = [HEAD,
 // S1 Small Co, L1 L2 Lone Staker, M1 masked, U1 nobody, G1 closed.
 test.beforeEach(async () => {
   await db.query(`TRUNCATE claims.claim, claims.claim_holder, claims.claim_owner, claims.claimant, claims.company,
-                  claims.company_review_dropped, app.alert_item, meta.sync_run RESTART IDENTITY CASCADE`);
+                  claims.company_review_dropped, app.activity, meta.sync_run RESTART IDENTITY CASCADE`);
   const big = await claimant('BIG MINE LLC', 'BIG MINE');
   const bigTwo = await claimant('BIG MINE INC', 'BIG MINE');
   const small = await claimant('SMALL CO');
@@ -276,7 +276,7 @@ test('a corrected file renames, moves and removes what it proposed, and nothing 
     [{ n: 'BIG MINE', c: 1, b: 'review_file' }, { n: 'LONE STAKER', c: 1, b: 'review_file' }, { n: 'SMALL CO', c: null, b: null }]);
 });
 
-test('a corrected ticker keeps the company, its alerts and the word of the owner', async () => {
+test('a corrected ticker keeps the company, its activity and the word of the owner', async () => {
   const file = (...lines) => [HEAD, ...lines].join('\n');
   const big = (ticker, parent = 'Big Gold plc') => 'BIG MINE,confirmed,' + parent + ',' + ticker + ',NYSE,2600,2026-12-26,yes,miner,,,';
   const small = (ticker, parent = 'Small Metals Ltd.') => 'SMALL CO,confirmed,' + parent + ',' + ticker + ',TSXV,5,2026-12-26,no,explorer,,,';
@@ -284,10 +284,7 @@ test('a corrected ticker keeps the company, its alerts and the word of the owner
   const id = async (name) => (await rows('SELECT id FROM claims.company WHERE name = $1', [name]))[0]?.id;
   const [bigId, smallId] = [await id('Big Gold plc'), await id('Small Metals Ltd.')];
   await db.query("UPDATE claims.company SET review_status = 'owner', is_tracked = false WHERE id = $1", [bigId]);
-  await db.query("INSERT INTO meta.sync_run (source_code, status) VALUES ('alerts', 'ok')");
-  await db.query("INSERT INTO app.alert (kind, sync_run_id, company_id, n, detail) SELECT 'company_stakes', max(id), $1, 1, '{}' FROM meta.sync_run", [smallId]);
-  const serial = (await rows("SELECT h.serial_number AS s FROM claims.claim_holder h JOIN claims.claimant a ON a.id = h.claimant_id WHERE a.name_norm = 'SMALL CO' AND h.is_current LIMIT 1"))[0].s;
-  await db.query("INSERT INTO app.alert_item (kind, item_id) VALUES ('claim_company', $1)", [serial + ':' + smallId]);
+  await db.query("INSERT INTO app.activity (kind, first_day, last_day, holder_kind, company_id) VALUES ('staking', '2026-12-01', '2026-12-01', 'company', $1)", [smallId]);
 
   // New tickers: the same rows, and the names stay plain.
   const r = await loadReviewFile(db, file(big('NEW'), small('SMX')));
@@ -297,11 +294,10 @@ test('a corrected ticker keeps the company, its alerts and the word of the owner
   // A new name and ticker for the same claimant keep the row too.
   await loadReviewFile(db, file(big('NEW'), small('TNY', 'Tiny Metals Ltd.')));
   assert.equal(await id('Tiny Metals Ltd.'), smallId);
-  // Taken over by a company that is there already: its alerts lead there, and its claims are not told of again.
+  // Taken over by a company that is there already: its activity leads there.
   const gone = await loadReviewFile(db, file(big('NEW'), 'SMALL CO,confirmed,Big Gold plc,NEW,NYSE,2600,2026-12-26,yes,miner,,,'));
   assert.deepEqual(gone.removed, ['Tiny Metals Ltd.']);
-  assert.deepEqual(await rows('SELECT company_id FROM app.alert'), [{ company_id: bigId }]);
-  assert.equal((await rows("SELECT 1 FROM app.alert_item WHERE item_id = $1", [serial + ':' + bigId])).length, 1);
+  assert.deepEqual(await rows('SELECT company_id FROM app.activity'), [{ company_id: bigId }]);
   // The owner's company loses a claimant to another: it stays, and that is said.
   const away = await loadReviewFile(db, file(big('OTH', 'Other plc'), 'SMALL CO,confirmed,Big Gold plc,NEW,NYSE,2600,2026-12-26,yes,miner,,,'));
   assert.deepEqual([away.movedFromOwner, away.added], [['Big Gold plc'], 1]);
@@ -310,7 +306,7 @@ test('a corrected ticker keeps the company, its alerts and the word of the owner
   assert.equal((await send('/api/companies/' + (await id('Other plc')), 'DELETE')).status, 200);
   const back = await loadReviewFile(db, file(big('OTX', 'Other plc'), 'SMALL CO,confirmed,Other plc,OTX,NYSE,2600,2026-12-26,yes,miner,,,'));
   assert.deepEqual([back.dropped, back.added, back.unlinked, await id('Other plc')], [1, 0, 1, undefined]);
-  await db.query("DELETE FROM app.alert");
+  await db.query("DELETE FROM app.activity");
 });
 
 test('working out the owners of some claims again matches working out all of them', async () => {

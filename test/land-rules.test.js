@@ -316,7 +316,7 @@ test('nothing is saved during a sync, and what was saved but not worked out is d
   assert.deepEqual(await stepsDue(db), []);
   await db.query("UPDATE meta.sync_run SET started_at = now() - interval '2 hours' WHERE source_code = 'land_rules'");
   await apply(change('designation', 'acec', 'open'));
-  assert.deepEqual(await stepsDue(db), ['rules', 'targets', 'candidates']);
+  assert.deepEqual(await stepsDue(db), ['rules', 'targets', 'candidates', 'alerts']);
   assert.equal((await send('/api/rules/preview', 'POST', { changes: [change('surface', 'BLM', 'closed')] })).status, 409);
   await work();
   assert.deepEqual((await rows('SELECT revision, applied, land_states, mineral_states FROM app.land_rule_state'))[0], { revision: 1, applied: 1, land_states: [], mineral_states: [] });

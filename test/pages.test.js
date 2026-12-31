@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
-const MENU = ['explorer', 'alerts', 'candidates', 'companies', 'commodities', 'rules', 'data-health'];
+const MENU = ['explorer', 'activity', 'candidates', 'companies', 'commodities', 'rules', 'data-health'];
 
 test('every page has the same menu and marks itself', () => {
   const pages = fs.readdirSync(PUBLIC).filter((f) => f.endsWith('.html') && fs.readFileSync(path.join(PUBLIC, f), 'utf8').includes('aria-label="Pages"')).map((f) => f.slice(0, -5));

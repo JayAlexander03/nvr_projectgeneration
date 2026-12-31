@@ -21,7 +21,7 @@ const { createCandidates } = require('./candidates');
 const { find } = require('./find');
 const { exportCandidate } = require('./export');
 const { createRules } = require('./rules-page');
-const { readAlerts, readGround, setDismissed, dismissMany, openCount } = require('./alerts');
+const { readActivity, exportActivity, readRow, setFiled, setAlertFiled, noteLook, newCount } = require('./activity');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -154,7 +154,7 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
   // The map library, from node_modules: nothing is fetched from outside.
   app.use('/vendor/maplibre-gl', express.static(path.join(MAPLIBRE, 'dist'), { immutable: true, maxAge: '7d' }));
 
-  // Two pages that became views of the Explorer: old links open the same thing there. A browser keeps the place after the #.
+  // A page that became a view of the Explorer: old links open the same thing there. A browser keeps the place after the #.
   const moved = (page, colour, rest) => app.get(page, (req, res) => {
     const kept = new URLSearchParams({ colour });
     const one = (name) => (typeof req.query[name] === 'string' ? req.query[name] : '');
@@ -162,8 +162,8 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     for (const [name, value] of Object.entries({ type, tier: one('tier'), ...rest(one) })) if (value) kept.set(name, value);
     res.redirect('/explorer.html?' + kept);
   });
-  moved('/activity.html', 'staking', (one) => ({ company: one('company'), name: one('name'), ...(one('when') === 'year' ? { year: one('year') } : { days: one('when') === 'alt' ? '365' : '90' }) }));
   moved('/falling-open.html', 'falling', (one) => ({ list: one('list') || 'closed', when: one('when') || 'recent', free: one('ground') === 'open' ? '1' : '', commodity: one('rank') === 'claims' ? '' : one('rank') }));
+  app.get('/alerts.html', (req, res) => res.redirect('/activity.html'));
 
   // ------------------------------------------------------------ Companies
 
@@ -320,33 +320,40 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     res.status(202).json(await rules.removeArea(whole(req.params.id)));
   });
 
-  // --------------------------------------------------------------- Alerts
+  // ------------------------------------------------------------- Activity
 
-  app.get('/api/alerts', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await readAlerts(db, req.query));
+  app.get('/api/activity', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readActivity(db, req.query));
   });
 
-  // What the ground of the alerts shown is worth now: ?ids=1,2,3.
-  app.get('/api/alerts/ground', async (req, res) => {
-    res.set('cache-control', 'no-store').json(await readGround(db, req.query));
+  // The number beside "Activity" in the bar of every page.
+  app.get('/api/activity/count', async (req, res) => {
+    res.set('cache-control', 'no-store').json({ fresh: await newCount(db) });
   });
 
-  // For the count beside "Alerts" in the bar of every page.
-  app.get('/api/alerts/count', async (req, res) => {
-    res.set('cache-control', 'no-store').json({ open: await openCount(db) });
+  app.get('/api/activity.csv', async (req, res) => {
+    const file = await exportActivity(db, req.query);
+    res.set({ 'cache-control': 'no-store', 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="' + file.name + '"' }).send(file.body);
   });
 
-  app.post('/api/alerts/dismiss', body, async (req, res) => {
-    res.json(await dismissMany(db, req.body));
+  app.post('/api/activity/look', body, async (req, res) => {
+    res.json(await noteLook(db, req.body));
   });
 
-  app.post('/api/alerts/:id/dismiss', async (req, res) => {
-    res.json(await setDismissed(db, whole(req.params.id), true));
+  // What a row unfolds to.
+  app.get('/api/activity/:id', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readRow(db, whole(req.params.id)));
   });
 
-  app.post('/api/alerts/:id/restore', async (req, res) => {
-    res.json(await setDismissed(db, whole(req.params.id), false));
-  });
+  for (const [word, filed] of [['file', true], ['restore', false]]) {
+    app.post('/api/activity/:id/' + word, async (req, res) => {
+      res.json(await setFiled(db, whole(req.params.id), filed));
+    });
+    // The alerts about candidates, above the table.
+    app.post('/api/activity/candidates/:id/' + word, async (req, res) => {
+      res.json(await setAlertFiled(db, whole(req.params.id), filed));
+    });
+  }
 
   // ---------------------------------------------------------- Data health
 

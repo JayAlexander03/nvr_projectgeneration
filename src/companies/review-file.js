@@ -123,7 +123,7 @@ function companiesProposed(rows) {
   return { companies: [...found.values()], ...notes };
 }
 
-// A company whose key the file changed (a new ticker, a new name) keeps its row, and with it its alerts and what the owner set.
+// A company whose key the file changed (a new ticker, a new name) keeps its row, and with it its activity and what the owner set.
 // First the one of the same name; then, for a company the owner never saved, the one its claimants were linked to.
 async function followKeys(db, proposed) {
   const keys = proposed.map((c) => c.key);
@@ -143,20 +143,6 @@ async function followKeys(db, proposed) {
     )).rows[0];
     if (old) await follow(old.id, c.key);
   }
-}
-
-// Alerts remember claims by serial number and company. What was told of a claimant's claims is not told again under its next company.
-async function carryAlerts(db, moved) {
-  await db.query(
-    `INSERT INTO app.alert_item (kind, item_id)
-     SELECT DISTINCT 'claim_company', h.serial_number || ':' || a.company_id
-       FROM (SELECT split_part(item_id, ':', 1) AS serial_number, split_part(item_id, ':', 2)::int AS company_id FROM app.alert_item WHERE kind = 'claim_company') i
-       JOIN claims.claim_holder h ON h.serial_number = i.serial_number AND h.is_current
-       JOIN claims.claimant a ON a.id = h.claimant_id AND a.company_id IS NOT NULL
-      WHERE NOT EXISTS (SELECT 1 FROM claims.company c WHERE c.id = i.company_id)
-         OR EXISTS (SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS m (claimant int, was int) WHERE m.claimant = a.id AND m.was = i.company_id)
-     ON CONFLICT DO NOTHING`, [JSON.stringify(moved)]
-  );
 }
 
 // Returns { companies, added, updated, kept, dropped, claimantsLinked, unlinked, removed, movedFromOwner, namesNotFound, repeated, undated, badFigures }.
@@ -233,9 +219,9 @@ async function loadReviewFile(db, csvText) {
       const now = new Map((await db.query('SELECT id, company_id FROM claims.claimant WHERE id = ANY ($1)', [before.map((b) => b.id)])).rows.map((r) => [r.id, r.company_id]));
       const moved = before.filter((b) => now.get(b.id) !== null && now.get(b.id) !== b.was);
       result.movedFromOwner = [...new Set(moved.filter((b) => b.status === 'owner').map((b) => b.name))];
-      // The alerts of a company that is about to go lead to the one that took over its claimants.
+      // The activity of a company that is about to go leads to the one that took over its claimants.
       await db.query(
-        `UPDATE app.alert SET company_id = m.new FROM (SELECT DISTINCT ON (was) was, new FROM jsonb_to_recordset($1::jsonb) AS t (was int, new int) ORDER BY was) m
+        `UPDATE app.activity SET company_id = m.new FROM (SELECT DISTINCT ON (was) was, new FROM jsonb_to_recordset($1::jsonb) AS t (was int, new int) ORDER BY was) m
           WHERE company_id = m.was AND NOT EXISTS (SELECT 1 FROM claims.claimant a WHERE a.company_id = m.was)
             AND EXISTS (SELECT 1 FROM claims.company c WHERE c.id = m.was AND c.review_status = 'provisional' AND c.review_key IS NOT NULL AND c.review_key <> ALL ($2))`,
         [JSON.stringify(moved.map((b) => ({ was: b.was, new: now.get(b.id) }))), wanted.map((c) => c.key)]
@@ -244,7 +230,6 @@ async function loadReviewFile(db, csvText) {
         `DELETE FROM claims.company c WHERE review_status = 'provisional' AND review_key IS NOT NULL AND review_key <> ALL ($1)
             AND NOT EXISTS (SELECT 1 FROM claims.claimant a WHERE a.company_id = c.id) RETURNING name`, [wanted.map((c) => c.key)]
       )).rows.map((r) => r.name);
-      await carryAlerts(db, moved.map((b) => ({ claimant: b.id, was: b.was })));
     }
     return result;
   });

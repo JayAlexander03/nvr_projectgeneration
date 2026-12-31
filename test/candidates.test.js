@@ -405,7 +405,7 @@ test('after a sync, new claims and closures mark the candidate and alert once', 
   await db.query("INSERT INTO claims.claim_owner (serial_number, holders, tier, claimant_id) VALUES ('NV9', 1, 'untracked', 1)");
   const run = await syncCandidates(db);
   assert.match(run.message, /2 candidates checked, 4 cells\. 2 overlap .* 1 alert raised/);
-  const { alerts } = (await send('/api/alerts?kind=candidate_conflict')).data;
+  const alerts = (await send('/api/activity')).data.candidates;
   assert.equal(alerts[0].candidateCommodity, 'au', 'the link to the map shows its commodity');
   assert.equal(alerts.length, 1, 'none for the rejected one');
   assert.deepEqual([alerts[0].candidateId, alerts[0].n, alerts[0].state, alerts[0].detail.name, alerts[0].detail.claimed, alerts[0].detail.closed], [id, 1, 'NV', 'Pequop North', 1, 0]);
@@ -428,7 +428,7 @@ test('after a sync, new claims and closures mark the candidate and alert once', 
   assert.equal((await send('/api/candidates/' + id, 'PUT', { cells: [cellId('SWNE'), cellId('SENW')] })).status, 200);
   assert.deepEqual((await rows('SELECT count(*)::int AS n FROM app.candidate_cell WHERE conflict IS NOT NULL AND candidate_id = $1', [id]))[0].n, 0);
   await send('/api/candidates/' + id, 'DELETE');
-  assert.equal((await send('/api/alerts?kind=candidate_conflict')).data.alerts.length, 2, 'alerts outlive the candidate');
+  assert.equal((await send('/api/activity')).data.candidates.length, 2, 'alerts outlive the candidate');
 });
 
 test('beside a claim whose place BLM only names, ground stays pickable, with the warning everywhere', async () => {

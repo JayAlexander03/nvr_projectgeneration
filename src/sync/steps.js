@@ -13,7 +13,7 @@ const { syncClaimsOnGrid } = require('./claims-on-grid');
 const { syncClosedClaims } = require('./closed-claims');
 const { syncPastClaims, syncPastGround } = require('./past-claims');
 const { syncOperations } = require('./operations');
-const { syncAlerts } = require('./alerts');
+const { syncActivity } = require('./activity');
 const { syncChecks } = require('./checks');
 const { syncMrds } = require('./mrds');
 const { syncCandidates } = require('./candidates');
@@ -151,8 +151,8 @@ const STEPS = {
     source: 'candidate_check', run: syncCandidates,
     after: ['claims', 'claims-on-grid', 'claim-owners', ...CLOSURES, ...ESTATE, 'rules'],
   },
-  // Reads only what the steps above stored.
-  alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans'], run: syncAlerts },
+  // The rows of the Activity page. Reads only what the steps above stored.
+  alerts: { source: 'alerts', after: [...HOLDERS, 'claim-owners', 'claims-on-grid', 'closed-claims', 'notices', 'plans', 'targets'], run: syncActivity },
   // The app checks its own copy: against BLM's counts, and the ranking of stakers against a second tally.
   checks: { source: 'copy_checks', after: ['claims', 'claim-owners'], run: syncChecks },
 };

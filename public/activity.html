@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <span class="brand">NV Resources</span>
+  <nav aria-label="Pages">
+    <a href="/explorer.html">Explorer</a>
+    <a href="/activity.html" aria-current="page">Activity</a>
+    <a href="/candidates.html">Candidates</a>
+    <a href="/companies.html">Companies</a>
+    <a href="/commodities.html">Commodities</a>
+    <a href="/rules.html" class="apart">Rules</a>
+    <a href="/data-health.html">Data health</a>
+  </nav>
+</header>
+
+<main class="activity">
+  <section class="status" aria-labelledby="headline">
+    <div>
+      <h1 id="headline">Activity</h1>
+      <p id="summary" role="status">Reading the activity.</p>
+      <p id="news" hidden></p>
+    </div>
+  </section>
+
+  <div id="content">
+  <section id="candidates" aria-labelledby="candidates-title" hidden>
+    <h2 id="candidates-title">Your candidates</h2>
+    <ul id="candidate-list" class="alert-list"></ul>
+  </section>
+
+  <form id="choices" autocomplete="off">
+    <div class="tabs" role="group" aria-label="Activity">
+      <button type="button" data-kind="all">All</button>
+      <button type="button" data-kind="staking">Staking</button>
+      <button type="button" data-kind="closed">Closed claims</button>
+      <button type="button" data-kind="cases">Notices and Plans</button>
+    </div>
+    <label>Period
+      <select id="days">
+        <option value="7">Last 7 days</option>
+        <option value="30">Last 30 days</option>
+        <option value="90">Last 90 days</option>
+      </select>
+    </label>
+    <label>State <select id="state"><option value="">All states</option></select></label>
+    <label>Commodity <select id="commodity"><option value="">All commodities</option></select></label>
+    <label>Smallest staking
+      <select id="least">
+        <option value="1">Any size</option>
+        <option value="5">5 claims</option>
+        <option value="10">10 claims</option>
+        <option value="20">20 claims</option>
+        <option value="50">50 claims</option>
+      </select>
+    </label>
+    <label class="find">Company or place <input id="q" type="search" placeholder="Barrick, T25N R8E, case number"></label>
+  </form>
+
+  <div id="above" class="count-line">
+    <p id="shown" role="status"></p>
+    <button id="clear" type="button" class="plain" hidden>Clear filters</button>
+    <label>Rows <select id="rows"><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="all">All</option></select></label>
+    <a id="export" href="/api/activity.csv">Export to a spreadsheet</a>
+  </div>
+  <p id="said" class="said" role="status"></p>
+  <div id="table" class="scroll"></div>
+  <button id="more" type="button" class="quiet" hidden>Show more</button>
+
+  <details id="archive">
+    <summary><span id="archive-title">Filed</span></summary>
+    <p class="note" id="archive-note"></p>
+    <label class="find">Company or place in the archive <input id="filed-q" type="search"></label>
+    <p id="filed-shown" role="status"></p>
+    <button id="filed-all" type="button" class="quiet" hidden>Show all filed rows</button>
+    <ul id="filed-candidates" class="alert-list"></ul>
+    <div id="filed-table" class="scroll"></div>
+    <button id="filed-more" type="button" class="quiet" hidden>Show more</button>
+  </details>
+  <details><summary>How this page works</summary><div id="about" class="note"></div></details>
+  </div>
+</main>
+<script type="module" src="/activity.js"></script>
+<script type="module" src="/activity-badge.js"></script>
+</body>
+</html>

@@ -71,8 +71,9 @@ exploration and land status reports), vrify.com (prospectivity).
 | `src/sync/closed-claims.js`, `src/falling-open.js`, `public/falling.js` | Step `closed-claims`, which copies BLM's closed claims and keeps them, and the Falling open view of the Explorer: closed claims and overdue payments |
 | `src/sync/operations.js` | Steps `notices` and `plans`: BLM's open Notices and Plans of Operations into `claims.operation`; Recent staking shows them (`src/staking.js`) |
 | `db/migrations/017_closed_claims.sql`, `018_operations.sql`, `019_operation_case_numbers.sql` | `claims.closed_claim` and `claims.township_closed`; more columns on `claims.operation`; 019 empties that table once so the cases are stored again under BLM's full case number |
-| `src/sync/alerts.js`, `src/alerts.js`, `public/alerts.html`, `public/alerts.js`, `public/alerts-badge.js` | Step `alerts`, run last, which raises the alerts; the Alerts page and its routes; the count beside "Alerts" in the bar of every page |
-| `db/migrations/020_alerts.sql`, `021_alert_memory.sql` | `app.alert` and `app.alert_item` (what the runs remember), and the alert settings |
+| `src/sync/activity.js`, `src/activity.js`, `src/stated.js`, `public/activity.html`, `public/activity.js`, `public/activity-badge.js` | Step `alerts`, run last, which works out the rows of the Activity page; that page and its routes; BLM's commodity names in plain words; the count of what is new beside "Activity" in the bar of every page |
+| `db/migrations/072_activity.sql` | `app.activity`, `app.activity_claim`, `app.activity_state`, and the settings `activity_file_days`, `activity_join_days`, `activity_least_claims`, `activity_follow_days` |
+| `db/migrations/020_alerts.sql`, `021_alert_memory.sql` | `app.alert`, now only for alerts about candidates, and `app.alert_item`, now only the memory of Notices and Plans; the older rows in both are left and no longer read |
 | `db/migrations/016_claim_township.sql` | `claims.claim_township`, one township per open claim, filled by the `claims-on-grid` step; and the index of 015 remade with the claim type |
 | `db/migrations/015_claim_monitor_index.sql` | An index so the ranking never reads the claim shapes |
 | `src/companies/review-file.js`, `scripts/load-company-review.js` | `npm run companies:load`: loads `docs/claimant-company-review.csv` as provisional companies and links the claimants it names. Safe to run again: it never changes what the owner set |
@@ -227,12 +228,12 @@ claimant names, so it belongs with Phase 2.
 | Claimant names | Company names shown; masked claimants shown as "Private Individuals" |
 | Claims no listing names | Show an inferred owner (from claims with the same name stem in the same township; a second method, by adjoining claims, is built but off), labelled inferred, until a source confirms |
 | Company ranking | By activity and by market capitalization; the geologist maintains the company and ticker table, prompted by the app. Private Individuals are shown as their own line, outside the ranking. Rankings group by parent company once linked, else by normalised name |
-| Activity window | Last 90 days by default, 12 months as a toggle. These recent windows, and alerts, count by the date BLM entered the claim (owner, 25 December 2026): by location date the last 90 days hold 1,105 claims, by BLM's entry date 18,752 |
+| Activity window | Last 90 days by default, 12 months as a toggle. These recent windows, and the Activity page, count by the date BLM entered the claim (owner, 25 December 2026): by location date the last 90 days hold 1,105 claims, by BLM's entry date 18,752 |
 | Activity history | The time slider and history use each claim's location date, so past years show from day one. Every view says which date it uses |
 | Company table | Starts from `docs/claimant-company-review.csv`, loaded as provisional and tracked; the owner corrects it in the app, and a reload never undoes the owner (owner, 25 December 2026) |
 | Market capitalization | Typed by hand with its date, starting from the review file. Yahoo Finance has no official API and is not open data; SEC EDGAR is open but gives shares, not price, and only for SEC filers; free tiers of commercial feeds were not tested for Toronto, Vancouver or Sydney listings. A feed can be added later: the owner would open a free account and the app be tested on 20 tickers (25 December 2026) |
 | Falling open | Two lists kept apart: "Closed by BLM", from BLM's closed-claims layer, dated "about" by its last-modified date; and "Payment overdue, may lapse", from the listings. Both worded as likely (owner, 25 December 2026) |
-| Alerts | In-app only. Four triggers (owner, 25 December 2026): a tracked company stakes; a burst of new claims in one township; ground falls open; a Notice or Plan of Operations is new or leaves BLM's list. Everything in the 11 states, no watch list. An alert stays until dismissed |
+| Activity page | Replaces the alerts (owner, 31 December 2026). A table, newest BLM date first. One row per staking: touching claims of one holder that BLM entered within a week of the first. No threshold of claims; those of no tracked company show from 5 claims until asked for all. Filed 90 days after the BLM date, or by hand; never deleted. In-app only, everything in the 11 states |
 | Deposit types | Not modelled |
 | Known deposits | The USGS list gives an own mark, and an own colour to likely open ground within 5 km of a deposit with a documented resource. The score and the rule that no list of districts or deposits feeds it stay (owner, 26 December 2026) |
 | Lode and placer | The two kinds of claim are drawn, counted and named apart, and mine records say which they are where the source does (owner, 26 December 2026). Gold and other minerals of placers count |
@@ -547,7 +548,7 @@ Step 2 of Phase 2, built, reviewed by three independent readers and checked in t
 - Checked against the real data by a reviewer's own SQL: all 3,069 stakers, the totals, ten profiles and all 605,411 claim owners agree. Of the 18,752 claims BLM entered in the last 90 days, 4,657 have no holder known yet.
 - Not done: no link from a claim on this page to the Explorer (the Explorer takes no address for a claim yet); tiers are not coloured on the Explorer map; market capitalization is typed one company at a time.
 
-### Alerts, 25 December 2026
+### Alerts, 25 December 2026 (replaced by the Activity page on 31 December 2026)
 
 Step 6 of Phase 2, built, reviewed twice by independent readers and checked in the browser.
 
@@ -1173,7 +1174,7 @@ Step 2 of the same recommendations. The owner agreed to both, knowing that the f
 - **A link from the Commodities page** turns the filter off, since its number counts all evidence.
 - Known, from before: one township (NV210470N0450E0) has sections but no outline of its own, so zoomed out it has no colour.
 
-### Alerts that help to choose, and closeness on the cards, 29 December 2026
+### Alerts that help to choose, and closeness on the cards, 29 December 2026 (the alerts part is now in the Activity page)
 
 Step 3 of the same recommendations.
 
@@ -1282,6 +1283,24 @@ The owner's choice, fifth of the list from the usability review.
 - **The Geochemistry line of the report** reads "township figure 52 of 100, not evidence".
 - Left as they are: orange and blue mean other things in Ranked ground than in Recent staking, whose colours are the owner's choice.
 
+### The Activity page, 31 December 2026 (migration 072)
+
+The owner asked for a tracker in place of the Alerts page: a table to read at a glance, by date, filed instead of dismissed.
+
+- **Rows** (`app.activity`): a staking; the claims closed in one township on one day, where under 10% of their ground has an active claim; a Notice or Plan new to BLM's list, or gone from it. The date is BLM's: when it entered the claims or the case, or closed the claims.
+- **A staking** is the touching claims (50 m) of one holder that BLM entered within `activity_join_days` (7) of the **first** one. BLM keys a block over several days: Manhattan Gulch's 871 claims, staked on 2 to 4 September, were entered on 9 days in several townships, 21 rows by day and township and 4 by this rule. Where no holder is named, the name of the claims without its number stands in, as in Recent staking. Claims without any shape go together by township; one with no shape, name or place stays a row of its own.
+- **Worked out again on each run**, for rows up to `activity_follow_days` (365) old, since a holder is named weeks later. A row keeps its number, and so whether it is filed: the new group takes the row that held most of its claims (`matchRows`). A claim that closes stays in its row: the steps before place active claims only, so `app.activity_claim` keeps its township, and its placement where BLM gives no shape.
+- **Filed** is worked out when read: `filed` is null (by date), true (by the owner) or false (brought back after its time). A filed row that gains claims comes back, unless its date is past; rows that join stay filed only when the owner filed each of them; one that only gets a name, or arrives filed, stays filed and the top of the page says so (`late_at`).
+- **New** is counted from the last visit (`app.activity_state`); opening the page again within the hour is the same visit, so its marks stay.
+- **Commodities**: stated, from BLM's case, or nearby, with at least two kinds of evidence on likely open ground within 1 km, stored at each sync for the filter. The row unfolds to the ground as it is now.
+- **History**: the first run goes back 90 days and a week, and a week before the oldest claims of the old alerts where that is further (20 August 2026 on the owner's data). Claims that had closed by then are missing from stakings.
+- **Closed claims**: the former holder is the one last listed when the claim was active, or else BLM's records of March 2025. A last listing that hides the name wins over those records.
+- **Alerts about candidates** stay above the table until the owner files them.
+- **During a sync** File and Bring back answer at once that a sync is working on the page (409), since the step holds the rows for about a minute.
+- **Checked** by a second working-out of every staking and closing from the base tables: the same rows. The review's findings are fixed and tested (`test/activity-page.test.js`).
+- Routes: `GET /api/activity`, `/api/activity.csv`, `/api/activity/count`, `/api/activity/:id`; `POST /api/activity/look`, `/api/activity/:id/file` and `/restore`, the same under `/api/activity/candidates/:id`. `/alerts.html` leads here; `/activity.html` no longer leads to Recent staking.
+- The step follows `targets` too, for the commodities nearby.
+
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 
 - **Free to copy, as vectors**: Nevada 1:250,000 (USGS Data Series 249, `pubs.usgs.gov/ds/2007/249/downloads/249.zip`, 184 MB; about 1.75 times the areas of the present map in a test box); Washington 1:100,000 (69 MB); Oregon OGDC-8 (119 MB); parts of Idaho, Montana and eastern Washington (USGS OFR 2005-1235, 73 MB).
@@ -1343,7 +1362,7 @@ The owner's choice, fifth of the list from the usability review.
 - [ ] Defaults of Phase 3 to confirm or change: the number of records for a full score, 100 weighted claims for full staking, thorium left out of rare earths, and section scores kept without history.
 - [x] Availability (Phase 3): kept apart from prospectivity in `app.cell_land` (migration 023); placed claims count by their whole section.
 - [x] Explorer: claims coloured by claimant, and an optional layer for the withdrawals in force that do not close land (section 10, "Open items worked through").
-- [ ] Alerts are built (section 10). The thresholds are settings the owner may change: 20 claims make a burst (`alert_burst_claims`), within 14 days (`alert_burst_days`); one newly closed claim on likely open ground makes an alert (`alert_open_min_claims`). After a few weekly runs, say whether the list is too long or too short.
+- [ ] Activity page (section 10). After a few weekly runs, say whether the first view, 30 days and stakings from 5 claims, is too long or too short (`activity_least_claims`).
 - [x] Withdrawal cases that close land but have no shape (105 on 25 December 2026): not placed, but named in the report of the townships they mention (section 10, "Open items worked through").
 - [x] Areas of Critical Environmental Concern: the owner confirmed on 24 December 2026 that all stay excluded. Excluding all is the cautious default; many remain legally open, and 5,749 claims have been made in them since 2024.
 - [ ] Wilderness Study Areas are open by the owner's decision although their surface limits are stricter than most ACECs. Flagged to the owner; no change requested.

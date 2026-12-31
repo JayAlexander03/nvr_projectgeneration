@@ -191,7 +191,7 @@ test('a report from a year opens on one of the claims, not the middle of the tow
   for (const serial of ['a3', 'nothing']) assert.deepEqual((await send('/api/explorer/located/' + serial)).data, { place: null }); // no shape, or no such claim
 });
 
-test('links to the old Activity and Falling open pages open the same thing on the Explorer', async () => {
+test('links to the old Falling open page open the same thing on the Explorer, and those to Alerts lead to Activity', async () => {
   const to = async (path) => {
     const reply = await fetch(base + path, { redirect: 'manual' });
     assert.equal(reply.status, 302, path);
@@ -199,10 +199,9 @@ test('links to the old Activity and Falling open pages open the same thing on th
     assert.equal(url.pathname, '/explorer.html');
     return Object.fromEntries(url.searchParams);
   };
-  assert.deepEqual(await to('/activity.html'), { colour: 'staking', days: '90' });
-  assert.deepEqual(await to('/activity.html?when=alt&company=12'), { colour: 'staking', days: '365', company: '12' });
-  assert.deepEqual(await to('/activity.html?when=year&year=2012&type=mill%20site&tier=large&name=A%26B'), { colour: 'staking', type: 'site', tier: 'large', name: 'A&B', year: '2012' });
+  assert.deepEqual(await to('/falling-open.html?type=mill%20site&tier=large'), { colour: 'falling', type: 'site', tier: 'large', list: 'closed', when: 'recent' });
   assert.deepEqual(await to('/falling-open.html'), { colour: 'falling', list: 'closed', when: 'recent' });
   assert.deepEqual(await to('/falling-open.html?when=alt&ground=open&rank=ag'), { colour: 'falling', list: 'closed', when: 'alt', free: '1', commodity: 'ag' });
   assert.deepEqual(await to('/falling-open.html?list=overdue&rank=claims'), { colour: 'falling', list: 'overdue', when: 'recent' });
+  assert.equal((await fetch(base + '/alerts.html', { redirect: 'manual' })).headers.get('location'), '/activity.html');
 });

@@ -164,7 +164,7 @@ const state = {
   strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : USUAL.strength, // how strong the geophysics picture is, in percent
 };
 // What a link from another page set holds for this visit only: the owner's own setting is kept, until it is changed here.
-const LINKED = ['rank', 'days', 'least', 'near', 'top', 'operations', 'span', 'fallingList', 'fallingWhen', 'fallingFree'];
+const LINKED = ['rank', 'days', 'least', 'near', 'top', 'operations', 'earlier', 'span', 'fallingList', 'fallingWhen', 'fallingFree'];
 let linked = {}; // setting -> { was, now }
 const underLink = (set) => {
   const before = LINKED.map((key) => [key, state[key]]);
@@ -2057,7 +2057,7 @@ function startOutline() {
   const q = new URLSearchParams(location.search);
   const wanted = q.get('outline');
   // The number that links here counts evidence.
-  // From an alert: only the ground near its claims, with the room it speaks of.
+  // From a row of Activity: only the ground near its claims, with the room it speaks of.
   const near = [1, 2, 3, 4].includes(Number(q.get('near'))) ? Number(q.get('near')) : 0;
   underLink(() => {
     if (q.get('colour') === 'ranked') Object.assign(state, { colour: 'ranked', rank: 'evidence', near, top: false, ...(near && setup.staking.periods.includes(Number(q.get('days'))) ? { days: Number(q.get('days')) } : {}), ...(/^[1-9]\d{0,3}$/.test(q.get('least') ?? '') ? { least: Number(q.get('least')) } : {}) });
@@ -2075,7 +2075,7 @@ function startOutline() {
   else if (/^\d{1,9}$/.test(wanted ?? '')) outline.change(Number(wanted));
 }
 
-// Links from Alerts, Companies and the old Activity and Falling open pages: which claims to show in those two views.
+// Links from Activity, Companies and the old Falling open page: which claims to show in those two views.
 function readLink(q) {
   if (!['staking', 'falling'].includes(q.get('colour'))) return;
   const year = Number(q.get('year'));
@@ -2087,6 +2087,7 @@ function readLink(q) {
   if (q.get('colour') === 'falling') Object.assign(state, { fallingList: LISTS.includes(q.get('list')) ? q.get('list') : 'closed', fallingWhen: WHENS.includes(q.get('when')) ? q.get('when') : 'recent', fallingFree: q.get('free') === '1' });
   else if (setup.staking.periods.includes(Number(q.get('days')))) state.days = Number(q.get('days'));
   if (q.get('operations') === '1') state.operations = true;
+  if (q.get('earlier') === '1') state.earlier = true;
   const [company, name] = [Number(q.get('company')) || null, q.get('name')];
   if (q.get('colour') !== 'staking' || (!company && !name)) return;
   // The name follows; until it is read the number alone picks the claims.

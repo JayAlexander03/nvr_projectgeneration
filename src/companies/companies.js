@@ -13,6 +13,7 @@ const { getSetting, LOCK_KEY } = require('../sync/run');
 const { nameKey } = require('./review-file');
 const { followClaims, PERIODS } = require('../sync/targets');
 const { followGroups } = require('../sync/staking-groups');
+const { followActivity } = require('../sync/activity');
 const { rebuildStakingPart, markChanged } = require('../sync/scores');
 const { rebuildClaimOwners } = require('../sync/claim-owners');
 
@@ -309,6 +310,7 @@ function createCompanies(pool) {
         );
         if (weighs.rowCount > 0) { await rebuildStakingPart(db); await followClaims(db, claimantIds); }
         await followGroups(db, claimantIds);
+        await followActivity(db, claimantIds);
         // The map can colour every claim by tier, old ones too, so its tiles are drawn anew.
         await markChanged(db);
       }

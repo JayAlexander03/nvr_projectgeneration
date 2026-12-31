@@ -155,7 +155,16 @@ A quarter-quarter section, or a lot, as BLM draws it; approximate where BLM has 
 Candidate, Reviewing, then Project or Rejected. Changed manually. Comments can be added.
 
 **Activity**
-New claims, Notices and Plans of Operations. On the map it is the Explorer view Recent staking: by the day BLM entered a claim, or by the years it was located in.
+What happened on the ground, by BLM's date: stakings, closed claims, Notices and Plans of Operations. The Activity page lists it in rows; on the map it is the view Recent staking.
+
+**Staking (a row)**
+The touching claims of one holder that BLM entered within a week of the first one. Another area, or a later week, is another row.
+
+**Filed**
+Moved to the archive below the Activity table: by itself 90 days after its BLM date, or by the owner. It can be brought back; nothing is deleted.
+
+**Stated and nearby**
+The two ways the Activity page names a commodity. Stated: BLM's Notice or Plan names it. Nearby: at least two kinds of evidence for it on likely open ground within 1 km. BLM does not say what a claim is staked for.
 
 **Falling open**
 Ground that has lost its claim, or may soon: claims BLM closed lately, and active claims past their payment date. A view of the Explorer. Whether the ground is likely open is told apart from it, by dark stripes on that ground and by the report.
