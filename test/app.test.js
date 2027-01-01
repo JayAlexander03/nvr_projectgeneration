@@ -100,8 +100,8 @@ test('claims are placed on the grid after everything they are placed from', asyn
 test('inferred owners run after the claims and every listing', async () => {
   const order = await stepsToRun(pool);
   const at = order.indexOf('inferred-owners');
-  const inputs = order.filter((name) => name === 'claims' || name.startsWith('names-'));
-  assert.equal(inputs.length, 11);
+  const inputs = order.filter((name) => name === 'claims' || /^(blm-)?names-/.test(name));
+  assert.equal(inputs.length, 13);
   assert.ok(inputs.every((name) => order.indexOf(name) < at));
 });
 
@@ -112,7 +112,7 @@ test('weekly sources fall due after 7 days, state boundaries never do', async ()
   const due = async (now) => (await schedule(pool, now)).filter((s) => s.isDue).map((s) => s.name);
   assert.deepEqual(await due(), []);
   // The claims are due, and with them what is worked out from them.
-  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'past-ground', 'availability', 'cell-minerals', 'prospectivity', 'targets', 'staking', 'candidates', 'alerts', 'checks']);
+  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'blm-names-ak', 'blm-names-nm', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'past-ground', 'availability', 'cell-minerals', 'prospectivity', 'targets', 'staking', 'candidates', 'alerts', 'checks']);
 });
 
 test('a derived step is due whenever a step it is worked out from is due', async () => {

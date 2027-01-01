@@ -5,6 +5,9 @@
 // A listing has one row per claim, claimant and piece of a section, so a claim
 // is many rows. Holders and sections are never deleted: one that drops out of
 // the listing is marked as no longer current.
+//
+// Two BLM state offices publish claimants too (BLM_LAYERS). Theirs only name
+// active claims that no listing names, and give no section and no payment date.
 'use strict';
 
 const { inTransaction } = require('../db');
@@ -22,6 +25,12 @@ const FIELDS = [
   'County', 'MTRS', 'Subdivision',
 ];
 const SERIAL = /^[A-Z0-9]+$/;
+
+// The layers of BLM's own offices, with each field under the name the listings give it.
+const BLM_LAYERS = {
+  blm_names_ak: { Serial_Number: 'CSE_NR', Claimant: 'CUST_NM', LocDate: 'Location_Date' },
+  blm_names_nm: { Serial_Number: 'CLAIM_SER_NUM', Claimant: 'CLAIMANT_NAME' },
+};
 // Share of listed rows that may disappear while the layer is being read.
 const MAX_VANISHED_SHARE = 0.005;
 
@@ -219,6 +228,54 @@ function toRow({ properties: p, geometry }, { maskText, date }) {
   };
 }
 
+// A person written after the company: 'AMM LLC DUNN RANDY A' -> 'AMM LLC'. One word is part of the name: 'GOLD INC DOLPHIN'.
+const SUFFIXES = [...LEGAL_SUFFIX].join('|');
+const CONTACT = new RegExp('^(.*\\S\\s(?:' + SUFFIXES + ')\\.?),?\\s+(?!(?:OF|AND)\\b|&)[^\\s()]+\\s+[^()]+$', 'i');
+// 'HERNANDEZ MANUEL ET AL' -> 'HERNANDEZ MANUEL'; 'COEUR ALASKA INC ATTN LAND DEPARTMENT' -> 'COEUR ALASKA INC'.
+const plainName = (value) => clean(String(clean(value) ?? '').replace(/\s+/g, ' ')
+  .replace(/\s+(?:ATTN\b|C\/O\b|P\.? ?O\.? BOX\b).*$/i, '')
+  .replace(/[\s,]+(?:ET ?AL|ETC)\.?$/i, '').replace(/\s+THE$/i, '')
+  .replace(CONTACT, (whole, company) => (new RegExp('\\b(?:' + SUFFIXES + ')\\b', 'i').test(whole.slice(company.length)) ? whole : company)));
+
+// Words that only the name of an organisation has.
+const ORGANISATION = new RegExp('\\b(?:' + [
+  ...LEGAL_SUFFIX, 'FLP', 'TRUST', 'PARTNERSHIP', 'PARTNERS', 'JV', 'VENTURES?', 'MINES', 'MINING', 'MINERALS?', 'METALS?', 'GOLDMINES?',
+  'PLACERS', 'RESOURCES?', 'EXPLORATIONS?', 'DEVELOPMENTS?', 'ENTERPRISES?', 'HOLDINGS?', 'INDUSTRIES', 'SERVICES', 'PROPERTIES', 'PROJECTS?',
+  'ASSOCIATION', 'ASSOCIATES', 'SOCIETY', 'CLUB', 'UNIVERSITY', 'PROSPECTORS', 'CARBONATES', 'GEOMATICS', 'URANIUM', 'LITHIUM', 'RARE EARTHS?',
+].join('|') + ')\\b', 'i');
+
+// BLM shows the names of people only to those who sign in, and the listings mask them, but these layers do not.
+// So a name is kept when it is plainly an organisation's, or when a listing or BLM's records of March 2025 give it, which
+// mask people too; any other becomes Private Individuals.
+function asListing(feature, fields, { known, maskText }) {
+  const p = feature.properties;
+  const row = Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, p[field]]));
+  const name = plainName(row.Claimant);
+  const isShown = name === null || ORGANISATION.test(name.replace(/\./g, '')) || known.has(normalizeName(name));
+  // The first day of 1900 stands for no date.
+  const located = dateFromMs(row.LocDate) === '1900-01-01' ? null : row.LocDate;
+  return { properties: { ...row, Claimant: isShown ? name : maskText, LocDate: located }, geometry: null };
+}
+
+// Leaves in the stage only what BLM's own layer adds: active claims that no listing names.
+// Returns how many claims the layer holds and how many of them have a claimant.
+async function keepUnlisted(db, sourceCode) {
+  const held = (
+    await db.query(
+      `SELECT count(DISTINCT serial_number)::int AS claims,
+              count(DISTINCT serial_number) FILTER (WHERE name_raw IS NOT NULL)::int AS named FROM listing_stage`
+    )
+  ).rows[0];
+  await db.query(
+    `DELETE FROM listing_stage s
+      WHERE NOT EXISTS (SELECT 1 FROM claims.claim c WHERE c.serial_number = s.serial_number AND c.is_open)
+         OR EXISTS (SELECT 1 FROM claims.claim_holder h
+                     WHERE h.serial_number = s.serial_number AND h.basis = 'source' AND h.is_current AND h.source_code <> $1)`,
+    [sourceCode]
+  );
+  return held;
+}
+
 async function createStage(db) {
   await db.query('DROP TABLE IF EXISTS pg_temp.listing_stage, pg_temp.listing_claim, pg_temp.listing_holder, pg_temp.listing_section');
   await db.query(
@@ -308,7 +365,8 @@ async function mergeClaimants(db) {
 }
 
 // A holder already stored under another source is left to that source while
-// it is current there, so two services can never undo each other's work.
+// it is current there, so two services can never undo each other's work. Only
+// what came from BLM's own layers a listing takes over: they give no payment date.
 // A date or county the listing stops giving keeps its stored value.
 // `endMissing` is false when the listing was not read in full: a holder that
 // was not seen may be on a row that could not be read.
@@ -342,13 +400,13 @@ async function mergeHolders(db, sourceCode, date, { endMissing }) {
             next_payment_due = coalesce(EXCLUDED.next_payment_due, h.next_payment_due),
             county = coalesce(EXCLUDED.county, h.county),
             last_seen = EXCLUDED.last_seen, is_current = true
-      WHERE (NOT h.is_current OR h.source_code IS NOT DISTINCT FROM EXCLUDED.source_code)
+      WHERE (NOT h.is_current OR h.source_code IS NOT DISTINCT FROM EXCLUDED.source_code OR h.source_code = ANY ($3))
         AND (h.is_current, h.source_code, h.location_date, h.next_payment_due, h.county, h.last_seen)
             IS DISTINCT FROM
             (true, EXCLUDED.source_code, coalesce(EXCLUDED.location_date, h.location_date),
              coalesce(EXCLUDED.next_payment_due, h.next_payment_due), coalesce(EXCLUDED.county, h.county),
              EXCLUDED.last_seen)`,
-    [sourceCode, date]
+    [sourceCode, date, Object.keys(BLM_LAYERS)]
   );
   const ended = endMissing
     ? await db.query(
@@ -408,7 +466,8 @@ async function mergeSections(db, sourceCode, date, { endMissing }) {
 
 // A sync of one listing service: syncClaimants('claims_nv')(db, arcgis, options).
 function syncClaimants(sourceCode) {
-  if (!SOURCES.includes(sourceCode)) throw new Error(sourceCode + ' is not a claim listing source');
+  const layer = BLM_LAYERS[sourceCode];
+  if (!layer && !SOURCES.includes(sourceCode)) throw new Error(sourceCode + ' is not a claim listing source');
   return (db, arcgis, { date = today(), onProgress = () => {} } = {}) =>
     recordSync(db, sourceCode, async (source, runId, { finish, progress }) => {
       const maskText = await getSetting(db, 'masked_claimant_text');
@@ -445,6 +504,9 @@ function syncClaimants(sourceCode) {
         }
       };
 
+      const known = layer && new Set(
+        (await db.query('SELECT name_norm FROM claims.claimant WHERE customer_id IS NOT NULL AND NOT is_masked UNION SELECT name_norm FROM claims.past_party')).rows.map((r) => r.name_norm)
+      );
       const url = HAS_LAYER_ID.test(source.url) ? source.url : await arcgis.findLayer(source.url, LAYER_NAME);
       await createStage(db);
       let staged = 0;
@@ -453,8 +515,8 @@ function syncClaimants(sourceCode) {
       let futureDates = 0;
       let badPayments = 0;
       const { expected, read, vanished } = await arcgis.readLayer(url, {
-        fields: FIELDS,
-        returnGeometry: true, // points only, so pages stay small
+        fields: layer ? Object.values(layer) : FIELDS,
+        returnGeometry: !layer, // points only, so pages stay small
         onStart: async (total) => {
           stopIfTooFew(total, lastGood ? lastGood.rows_read : 0, 'rows');
           listed = total;
@@ -463,7 +525,7 @@ function syncClaimants(sourceCode) {
         },
         onPage: async (features) => {
           const rows = features
-            .map((f) => toRow(f, { maskText, date }))
+            .map((f) => toRow(layer ? asListing(f, layer, { known, maskText }) : f, { maskText, date }))
             .filter((r) => r.serial_number && SERIAL.test(r.serial_number));
           for (const r of rows) {
             if (r.futureDate) futureDates += 1;
@@ -485,9 +547,18 @@ function syncClaimants(sourceCode) {
       stopIfTooFew(usable, lastGood ? lastGood.rows_read : 0, 'usable rows');
       await db.query('CREATE INDEX ON listing_stage (serial_number)');
       await db.query('ANALYZE listing_stage');
+      let held = null;
+      if (layer) {
+        held = await keepUnlisted(db, sourceCode);
+        // A claimant column that came back empty, in whole or in part, must not end the holders.
+        if (held.named < held.claims * (1 - maxDropPercent / 100)) {
+          throw new Error('stopped: only ' + held.named + ' of ' + held.claims + ' claims have a claimant. Nothing was changed.');
+        }
+      }
       await summarizeStage(db);
       const claims = (await db.query('SELECT count(*)::int AS n FROM listing_claim')).rows[0].n;
-      stopIfTooFew(claims, claimsBefore, 'claims');
+      // What BLM's own layers add shrinks as the listings catch up.
+      if (!layer) stopIfTooFew(claims, claimsBefore, 'claims');
 
       // Rows that could not be read may hold holders and sections that are
       // still listed, so a run with any of them ends nothing.
@@ -505,7 +576,7 @@ function syncClaimants(sourceCode) {
         const newClaimants = await mergeClaimants(db);
         // A listing whose claimant column came back empty must not end every holder.
         const holdersListed = (await db.query('SELECT count(*)::int AS n FROM listing_holder')).rows[0].n;
-        stopIfTooFew(holdersListed, holdersBefore, 'holders');
+        if (!layer) stopIfTooFew(holdersListed, holdersBefore, 'holders');
         const holders = await mergeHolders(db, sourceCode, date, { endMissing });
         const sections = await mergeSections(db, sourceCode, date, { endMissing });
         const gaps = (
@@ -520,7 +591,9 @@ function syncClaimants(sourceCode) {
                FROM listing_claim c`
           )
         ).rows[0];
-        const notes = [
+        const notes = layer ? [
+          count(held.claims) + ' claims, of which ' + count(claims) + ' are active and named by no listing. They have ' + count(holders.listed) + ' holders.',
+        ] : [
           count(claims) + ' claims, ' + count(holders.listed) + ' holders, ' +
           count(sections.listed) + ' section rows.',
         ];
@@ -531,8 +604,8 @@ function syncClaimants(sourceCode) {
           notes.push(count(sections.new) + ' section rows added, ' + count(sections.ended) + ' ended.');
         }
         if (gaps.no_claimant > 0) notes.push(count(gaps.no_claimant) + ' claims list no claimant.');
-        if (gaps.no_section > 0) notes.push(count(gaps.no_section) + ' claims list no section.');
-        if (gaps.no_point > 0) notes.push(count(gaps.no_point) + ' claims have no point.');
+        if (!layer && gaps.no_section > 0) notes.push(count(gaps.no_section) + ' claims list no section.');
+        if (!layer && gaps.no_point > 0) notes.push(count(gaps.no_point) + ' claims have no point.');
         if (sections.moved > 0) notes.push(count(sections.moved) + ' section rows changed their point.');
         if (gaps.no_date > 0) notes.push(count(gaps.no_date) + ' claims have no location date.');
         if (futureDates > 0) notes.push(count(futureDates) + ' rows had a location date in the future, which was not stored.');
@@ -561,4 +634,4 @@ function syncClaimants(sourceCode) {
     });
 }
 
-module.exports = { syncClaimants, SOURCES, normalizeName, cleanCustomerId, parseDateText, quartersOf, quarterQuartersOf };
+module.exports = { syncClaimants, SOURCES, BLM_LAYERS, normalizeName, cleanCustomerId, parseDateText, quartersOf, quarterQuartersOf };

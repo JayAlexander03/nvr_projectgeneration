@@ -3,7 +3,7 @@
 
 const { syncStates } = require('./states');
 const { syncOpenClaims } = require('./open-claims');
-const { SOURCES: LISTINGS, syncClaimants } = require('./claimants');
+const { SOURCES: LISTINGS, BLM_LAYERS, syncClaimants } = require('./claimants');
 const { syncInferredOwners } = require('./inferred-owners');
 const { syncClaimOwners } = require('./claim-owners');
 const { syncGrid } = require('./grid');
@@ -47,8 +47,8 @@ const { readToken } = require('../bcentral');
 // is worked out from: it is due whenever one of them is, whatever its own age.
 // `days` is for a source that is read more often than the rest, and `ready` says
 // whether one that needs an account has what it needs; until then it is left out.
-const HOLDERS = ['claims', ...LISTINGS.map((source) => source.replace('claims_', 'names-').replaceAll('_', '-'))];
 const stepName = (source) => source.replaceAll('_', '-');
+const HOLDERS = ['claims', ...LISTINGS.map((source) => stepName(source.replace('claims_', 'names-'))), ...Object.keys(BLM_LAYERS).map(stepName)];
 const MINES = MINE_SOURCES.map(stepName); // mines-usmin, mines-id ... mines-or
 const ESTATE = Object.keys(ESTATE_SOURCES).map(stepName); // minerals-co ... minerals-or-wa
 const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'forest-rivers', 'rivers', 'las-vegas', 'acquired-land', 'surface'];
@@ -60,6 +60,9 @@ const STEPS = {
   ...Object.fromEntries(LISTINGS.map((source) => [
     source.replace('claims_', 'names-').replaceAll('_', '-'), { source, run: syncClaimants(source) },
   ])),
+  // BLM's own claimants, for the active claims that no listing names: after the claims and the listings of that state.
+  'blm-names-ak': { source: 'blm_names_ak', after: ['claims'], run: syncClaimants('blm_names_ak') },
+  'blm-names-nm': { source: 'blm_names_nm', after: ['claims', 'names-nm'], run: syncClaimants('blm_names_nm') },
   // Reads only what the claims and names steps stored, so it follows them all.
   'inferred-owners': { source: 'claims_inferred', after: HOLDERS, run: syncInferredOwners },
   // Who holds each claim and at what tier: after every listed and inferred holder is known.

@@ -313,7 +313,7 @@ and MRDS.
 ### Rules for every remote service
 
 - **Read only.** Never call an edit operation. At least one CLAIMS service allows anonymous edits; that is a reason for sanity checks, not a facility to use.
-- **Do not scrape `reports.blm.gov`.** It blocks automated access. It is the manual fallback only.
+- **Do not scrape `reports.blm.gov`.** It answers a program, but its robots file bars programs from `/report/`, where the reports are (read 1 January 2027); `mlrs.blm.gov` bars its case pages too. It is the manual fallback only.
 - ArcGIS services cap each request at 2,000 rows. Page with `resultOffset` and `resultRecordCount`, ordered by object id.
 - Resolve CLAIMS layers **by name**, not by id: ids differ per state (1, 4, 7, 10, 13, 16, 19, 22, 25).
 - Keep a dated copy of everything; stop a sync when a source loses more than 10% of its rows (`meta.setting`).
@@ -336,7 +336,8 @@ and MRDS.
 
 ### Claimant names (Nevada Division of Minerals)
 
-No BLM map service carries claimant names. They come from claim-listing
+No national BLM map service carries claimant names; two state offices do (next
+heading). The rest come from claim-listing
 services published by the Nevada Division of Minerals, which builds them from
 BLM's public "Serial Number Index" report.
 
@@ -365,6 +366,22 @@ BLM's public "Serial Number Index" report.
 - Nevada stores `Date_Of_Location`, `Next_Pmt_Due_Date` and `Acres` as text (M/D/YYYY). Use `LocDate`.
 - Idaho contains a location date in 2027. Reject future dates.
 - Per-state `*_BLM_Notices_and_Plans` services also exist, with `Customer_Name_` and `Commodity`, and include closed cases.
+
+### Claimant names from BLM's own offices (added 1 January 2027)
+
+| Step | Source | Gives | Limits |
+| --- | --- | --- | --- |
+| `blm-names-ak` | BLM Alaska, `BLM_AK_Federal_Mining_Claims`, layer 0: 10,181 active claims | Claimant, location date of most | New claims 4 to 6 weeks late |
+| `blm-names-nm` | BLM New Mexico, `BLM_NM_Mining_Claims___Poly`: 15,254 claims | Claimant | Cut at 50 characters, no dates; newest claims of about 8 December 2026 |
+
+- They only fill active claims that no listing names, so a listing always wins and no claim gets two spellings of one holder. First load: 10,174 claims in Alaska, 175 in New Mexico.
+- **Both name people, whom BLM's reports and the listings mask.** A name is kept when it holds a word only an organisation has, or when a listing or the records of March 2025 show it; any other becomes Private Individuals (1,273 and 61 claims). The word list is `ORGANISATION` in `src/sync/claimants.js`.
+- Alaska is outside the 11 states: its claims count on the Companies page and in the search, and are not on the map, in Activity or in any ranking of ground. Companies marks a staker with most of its claims out there "outside the map".
+- Not stored, as nothing uses them: disposition date (Alaska) and lead file (New Mexico).
+
+**Searched and not found, 1 January 2027: a claimant for the other states.** Every layer of `nlsdbpubgis.blm.gov` (both directories), `natl`, `natlprograms` and `natlplss` was read, which covers all BLM addresses in `docs/Services.docx`. Notices, plans, rights-of-way, coal and other cases have a customer field (`CUST_NM_SEC`); the mining claim layers do not, and their `LOC_DT` is empty on all 4.4 million records. Other BLM state offices, state surveys, ArcGIS Online and county recorders gave nothing fresher than the listings. Not ruled out: BLM Arizona's `minerals` folder, which needs a token. Ways left: importing a report a person exported, or asking blm_mlrs@blm.gov for a regular extract.
+
+**Where CLAIMS gets its names** (read 1 January 2027 on its own map page): the claims are queried from BLM's public report "PUB MC Serial Number Index" and joined to the sections. It names no service; how the report is downloaded is not said. Anyone can run that report and export it; its columns are those the listing syncs read.
 
 ### Land status
 

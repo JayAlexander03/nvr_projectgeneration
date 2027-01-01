@@ -127,10 +127,19 @@ test('ranks stakers by company or name, with Private Individuals apart', async (
   assert.equal(big.identityNote, 'confirmed');
   assert.deepEqual([big.key, big.ticker, big.marketCapUsd, big.marketCapAsof, big.reviewStatus, big.names],
     ['c' + big.companyId, 'BIG', 2500000000, '2026-12-24', 'provisional', 1]);
-  assert.deepEqual(data.private, { name: 'Private Individuals', open: 1, recent: 1, alt: 1 });
+  assert.deepEqual(data.private, { name: 'Private Individuals', open: 1, recent: 1, alt: 1, outside: 0 });
   const t = data.totals;
   assert.deepEqual([t.open, t.recent, t.alt, t.unheldOpen, t.unheldRecent], [8, 4, 7, 1, 1]);
   assert.match(t.recentSince, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test('tells which claims lie outside the states of the map', async () => {
+  await db.query("UPDATE claims.claim SET geo_state = 'AK' WHERE serial_number IN ('B3', 'L1')");
+  await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('claim_owners', 'ok', now())"); // the ranking is remembered until the next sync
+  const { stakers } = (await send('/api/companies')).data;
+  assert.deepEqual(stakers.map((s) => [s.name, s.open, s.outside]).sort(), [['Big Gold Corporation', 3, 1], ['LONE STAKER', 2, 1], ['Small Metals Ltd.', 2, 0]]);
+  assert.deepEqual((await send('/api/companies/staker?name=LONE%20STAKER')).data.outside, ['AK']);
+  assert.deepEqual((await send('/api/companies/staker?company=' + stakers.find((s) => s.name === 'Small Metals Ltd.').companyId)).data.outside, []);
 });
 
 test('gives the profile of a company and of an untracked name', async () => {

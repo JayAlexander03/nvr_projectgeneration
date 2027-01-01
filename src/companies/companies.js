@@ -22,6 +22,7 @@ const STAKER = `CASE WHEN a.is_masked THEN 'p' WHEN a.company_id IS NOT NULL THE
 const ENTERED = "(c.blm_created AT TIME ZONE 'UTC')::date";
 const { CLAIMS_DAY } = require('../claims-day');
 const { readStakings, readStakingClaims } = require('../activity');
+const { STATES } = require('../falling-open'); // those the map and Activity cover; this page counts claims anywhere
 
 const COMPANY_COLUMNS = `co.id, co.name, co.ticker, co.exchange, co.market_cap_usd::float8 AS "marketCapUsd",
   to_char(co.market_cap_asof, 'YYYY-MM-DD') AS "marketCapAsof", co.is_private AS "isPrivate", co.is_tracked AS "isTracked",
@@ -53,7 +54,8 @@ async function readStakers(db) {
        )
        SELECT staker, count(*)::int AS open,
               count(*) FILTER (WHERE ${ENTERED} >= ${CLAIMS_DAY} - $1::int)::int AS recent,
-              count(*) FILTER (WHERE ${ENTERED} >= ${CLAIMS_DAY} - $2::int)::int AS alt
+              count(*) FILTER (WHERE ${ENTERED} >= ${CLAIMS_DAY} - $2::int)::int AS alt,
+              count(*) FILTER (WHERE c.geo_state IS NOT NULL AND c.geo_state <> ALL (${STATES}))::int AS outside
          FROM held JOIN claims.claim c USING (serial_number)
         WHERE c.is_open GROUP BY staker`,
       [w.days, w.altDays]
@@ -62,7 +64,7 @@ async function readStakers(db) {
   const tally = new Map(tallies.map((t) => [t.staker, t]));
   const counts = (key) => {
     const t = tally.get(key);
-    return { open: t ? t.open : 0, recent: t ? t.recent : 0, alt: t ? t.alt : 0 };
+    return { open: t ? t.open : 0, recent: t ? t.recent : 0, alt: t ? t.alt : 0, outside: t ? t.outside : 0 };
   };
 
   const companies = (
@@ -167,6 +169,7 @@ async function readProfile(db, filter, params) {
   const sum = (field) => states.reduce((total, s) => total + s[field], 0);
   return {
     days: w.days, altDays: w.altDays, claimants, states, years, latest,
+    outside: (await db.query(`SELECT coalesce(array_agg(s), '{}') AS list FROM unnest($1::text[]) AS s WHERE s <> ALL (${STATES})`, [states.map((s) => s.state).filter(Boolean)])).rows[0].list,
     totals: { open: sum('open'), recent: sum('recent'), alt: sum('alt'), inferred: sum('inferred') },
   };
 }

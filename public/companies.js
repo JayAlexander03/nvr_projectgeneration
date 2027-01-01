@@ -149,6 +149,9 @@ let ranked = [];
 
 const doubtTag = (s) => (doubtOf(s) ? el('span', { className: 'tag doubt', title: 'The research file is not sure of this company: ' + s.identityNote.replaceAll('_', ' ') + '. Saving it on its page confirms it.' }, doubtOf(s)) : null);
 
+// Claims in Alaska, say, count here but are not on the map or in Activity.
+const outsideTag = (s) => (s.outside * 2 > s.open ? el('span', { className: 'tag', title: count(s.outside) + ' of its ' + claims(s.open) + ' are outside the 11 western states, so they are not on the map or in Activity.' }, 'outside the map') : null);
+
 function headCells() {
   const heads = [['Rank', null, 'n'], ['Staker', 'name'], ['Tier', 'tier'], ['Market capitalization', 'cap', 'n'],
     ['New claims, ' + ranking.days + ' days', 'recent', 'n'], ['New claims, ' + (ranking.altDays === 365 ? '12 months' : ranking.altDays + ' days'), 'alt', 'n'], ['Active claims', 'open', 'n']];
@@ -181,6 +184,7 @@ function drawRanking() {
     cell([
       el('a', { href: stakerUrl(s) }, s.name),
       doubtTag(s),
+      outsideTag(s),
       s.ruled ? el('span', { className: 'tag', title: 'You looked: it has no parent company' }, 'no parent') : null,
       s.ticker ? el('small', {}, s.ticker + (s.exchange ? ', ' + s.exchange : '')) : null,
       s.companyId && s.isPrivate && !s.ticker ? el('small', {}, 'Private') : null,
@@ -266,8 +270,9 @@ function drawStakings(p) {
   $('newest').open = rows.length === 0;
   if (!found || found.since === null) return;
   const least = rows.reduce((n, r) => n + r.n, 0);
-  $('stakings-note').textContent = rows.length === 0 ? 'None filed under this name since ' + date(found.since) + '. Claims held with others can stand under the other holder' + (p.totals.recent > 0 ? '; the newest claims are below.' : '.')
-    : plural(rows.length, 'staking') + ' of ' + plural(least, 'claim') + ' since ' + date(found.since) + ', as on the Activity page: claims that touch, entered by BLM within some days of each other. Claims held with others can stand under the other holder.';
+  const outside = p.outside?.length > 0 ? ' Claims outside the 11 western states (' + p.outside.join(', ') + ') are never among them.' : '';
+  $('stakings-note').textContent = rows.length === 0 ? 'None filed under this name since ' + date(found.since) + '. Claims held with others can stand under the other holder' + (p.totals.recent > 0 ? '; the newest claims are below.' : '.') + outside
+    : plural(rows.length, 'staking') + ' of ' + plural(least, 'claim') + ' since ' + date(found.since) + ', as on the Activity page: claims that touch, entered by BLM within some days of each other. Claims held with others can stand under the other holder.' + outside;
   if (rows.length === 0) { $('stakings').replaceChildren(); return; }
   const party = p.kind === 'company' ? '&company=' + p.company.id : '&name=' + encodeURIComponent(p.name);
   const line = (r) => {
