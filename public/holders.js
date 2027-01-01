@@ -13,11 +13,12 @@ export function byHolder(claims) {
       owners.get(key).spelled.add(h.name);
     }
     const id = [...owners.keys()].sort().join(' + ');
-    const g = groups.get(id) ?? { owners: [...owners.values()], claims: [], shared: 0, sharedWith: null, inferred: 0, placed: 0, here: 0 };
+    const g = groups.get(id) ?? { owners: [...owners.values()], claims: [], shared: 0, sharedWith: null, inferred: 0, byOwner: 0, placed: 0, here: 0 };
     for (const o of g.owners) for (const name of owners.get(o.key).spelled) o.spelled.add(name);
     const hidden = named.length > 0 ? c.holders.find((h) => h.masked) : null;
     if (hidden) { g.shared += 1; g.sharedWith = hidden.name; }
     if (c.holders.some((h) => h.inferred)) g.inferred += 1;
+    if (c.holders.some((h) => h.byOwner)) g.byOwner += 1;
     if (c.basis) g.placed += 1;
     if (c.at_point) g.here += 1;
     g.claims.push(c);

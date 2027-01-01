@@ -224,7 +224,7 @@ export function groupCard(tools, g, zoomTo) {
         : g.inferred > 0 ? 'For ' + plural(g.inferred, 'claim') + ' the holder is worked out from the claim names.' : null;
   const profile = g.kind === 'company' ? '/companies.html?company=' + g.companyId : g.kind === 'claimant' ? '/companies.html?name=' + encodeURIComponent(g.name) : null;
   return el('section', { className: 'staker' },
-    el('h3', {}, nameOf(g, g.masked).replace(' (probable)', ''), g.kind !== 'unknown' && g.kind !== 'private' && g.inferred === g.claims ? tag('probable', 'Worked out from the names of the claims') : null, g.kind === 'company' && !g.isTracked ? tag('not tracked', 'You set it so on its page') : null),
+    el('h3', {}, nameOf(g, g.masked).replace(' (probable)', ''), g.kind !== 'unknown' && g.kind !== 'private' && g.inferred === g.claims ? tag('probable', 'Worked out from the names of the claims, or named by you') : null, g.kind === 'company' && !g.isTracked ? tag('not tracked', 'You set it so on its page') : null),
     el('p', {}, plural(g.claims, 'claim') + ' entered by BLM ' + between(g, date) + ': ' + (g.types.length === 1 ? (g.claims === 1 ? '' : 'all ') + g.types[0].type : g.types.map((t) => count(t.n) + ' ' + t.type).join(', ')) + '.'),
     about ? el('p', { className: 'note' }, about) : null,
     profile ? el('p', { className: 'links' }, g.website ? site(el, g.website) : g.kind === 'company' ? el('a', { href: profile + '#website' }, 'Add its website') : null,

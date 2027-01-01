@@ -13,7 +13,8 @@ const { getSetting, LOCK_KEY } = require('../sync/run');
 const { nameKey } = require('./review-file');
 const { followClaims, PERIODS } = require('../sync/targets');
 const { followGroups } = require('../sync/staking-groups');
-const { followActivity } = require('../sync/activity');
+const { followActivity, settleStakings } = require('../sync/activity');
+const { readNamings, nameClaims, undoNaming, namingFields } = require('../namings');
 const { rebuildStakingPart, markChanged } = require('../sync/scores');
 const { rebuildClaimOwners } = require('../sync/claim-owners');
 
@@ -129,12 +130,12 @@ async function readProfile(db, filter, params) {
     )
   ).rows;
   const held = `WITH held AS (
-       SELECT h.serial_number, min(h.location_date) AS located, bool_and(h.basis = 'inferred') AS inferred
+       SELECT h.serial_number, min(h.location_date) AS located, bool_and(h.basis = 'inferred') AS inferred, coalesce(bool_or(h.inferred_method IN ('confirmed', 'batch')), false) AS by_owner
          FROM claims.claim_holder h
         WHERE h.claimant_id IN (SELECT a.id FROM claims.claimant a WHERE ${filter}) AND ${CURRENT}
         GROUP BY h.serial_number
      ), mine AS (
-       SELECT c.serial_number, c.claim_name, c.claim_type, c.geo_state, ${ENTERED} AS entered, held.located, held.inferred
+       SELECT c.serial_number, c.claim_name, c.claim_type, c.geo_state, ${ENTERED} AS entered, held.located, held.inferred, held.by_owner
          FROM held JOIN claims.claim c USING (serial_number) WHERE c.is_open
      )`;
   const next = params.length + 1;
@@ -161,7 +162,7 @@ async function readProfile(db, filter, params) {
     await db.query(
       `${held}
        SELECT serial_number AS serial, claim_name AS name, claim_type AS type, geo_state AS state,
-              to_char(entered, 'YYYY-MM-DD') AS entered, to_char(located, 'YYYY-MM-DD') AS located, inferred
+              to_char(entered, 'YYYY-MM-DD') AS entered, to_char(located, 'YYYY-MM-DD') AS located, inferred, by_owner AS "byOwner"
          FROM mine ORDER BY entered DESC NULLS LAST, serial_number DESC LIMIT 25`,
       params
     )
@@ -179,7 +180,7 @@ async function readCompany(db, id) {
   if (!company) return null;
   const { largeUsd } = await windows(db);
   const profile = await readProfile(db, 'a.company_id = $1 AND NOT a.is_masked', [id]);
-  return { kind: 'company', company: { ...company, tier: tierOf(company, largeUsd) }, largeUsd, ...profile, stakings: await readStakings(db, { companyId: id }) };
+  return { kind: 'company', company: { ...company, tier: tierOf(company, largeUsd) }, largeUsd, ...profile, stakings: await readStakings(db, { companyId: id }), namings: await readNamings(db, 'a.company_id = $1 AND NOT a.is_masked', [id]) };
 }
 
 async function readName(db, name) {
@@ -192,7 +193,7 @@ async function readName(db, name) {
   ).rows[0];
   if (!known) return null;
   const profile = await readProfile(db, 'a.name_norm = $1 AND a.company_id IS NULL AND NOT a.is_masked', [name]);
-  return { kind: 'name', name, ruled: known.ruled === true, ...profile, stakings: await readStakings(db, { name }) };
+  return { kind: 'name', name, ruled: known.ruled === true, ...profile, stakings: await readStakings(db, { name }), namings: await readNamings(db, 'a.name_norm = $1 AND a.company_id IS NULL AND NOT a.is_masked', [name]) };
 }
 
 // ------------------------------------------------------------------ edits
@@ -291,7 +292,8 @@ function createCompanies(pool) {
   }
 
   // One edit: a single connection, one transaction, never beside a sync, and
-  // the claims of the claimants it touched get their owner worked out again.
+  // the claims of the claimants it touched get their owner worked out again,
+  // or only the claims it says (`serials`).
   async function edit(work) {
     const db = await pool.connect();
     try {
@@ -303,18 +305,18 @@ function createCompanies(pool) {
         locked = (await db.query('SELECT pg_try_advisory_xact_lock($1) AS ok', [LOCK_KEY])).rows[0].ok;
       }
       if (!locked) throw refuse(409, 'A sync is running. Try again when it has finished.');
-      const { result, claimantIds } = await work(db);
-      if (claimantIds.length > 0) {
-        await rebuildClaimOwners(db, { claimantIds });
+      const { result, claimantIds = null, serials = null, names = [] } = await work(db);
+      if ((serials ?? claimantIds).length > 0) {
+        await rebuildClaimOwners(db, { claimantIds, serials });
         // A tier weighs in the closeness to recent claims, through recent claims only.
         const weighs = await db.query(
-          `SELECT 1 FROM claims.claim_holder h JOIN claims.claim c USING (serial_number)
-            WHERE h.claimant_id = ANY ($1) AND ${CURRENT} AND c.is_open AND ${ENTERED} >= ${CLAIMS_DAY} - $2::int LIMIT 1`,
-          [claimantIds, Math.max(Number(await getSetting(db, 'activity_window_days')), ...PERIODS)]
+          `SELECT 1 FROM claims.claim c ${serials ? 'WHERE c.serial_number = ANY ($1)' : `JOIN claims.claim_holder h USING (serial_number)
+            WHERE h.claimant_id = ANY ($1) AND ${CURRENT}`} AND c.is_open AND ${ENTERED} >= ${CLAIMS_DAY} - $2::int LIMIT 1`,
+          [serials ?? claimantIds, Math.max(Number(await getSetting(db, 'activity_window_days')), ...PERIODS)]
         );
-        if (weighs.rowCount > 0) { await rebuildStakingPart(db); await followClaims(db, claimantIds); }
-        await followGroups(db, claimantIds);
-        await followActivity(db, claimantIds);
+        if (weighs.rowCount > 0) { await rebuildStakingPart(db); await followClaims(db, claimantIds, serials); }
+        await followGroups(db, claimantIds, serials);
+        if (serials) await settleStakings(db, serials, names); else await followActivity(db, claimantIds);
         // The map can colour every claim by tier, old ones too, so its tiles are drawn anew.
         await markChanged(db);
       }
@@ -422,6 +424,9 @@ function createCompanies(pool) {
     name: (name) => readName(pool, name),
     stakingClaims: (id) => readStakingClaims(pool, id),
     addCompany, saveCompany, deleteCompany, tagName,
+    namings: () => readNamings(pool),
+    nameClaims: async (body) => { const fields = namingFields(body); return edit((db) => nameClaims(db, fields)); },
+    undoNaming: async (id) => edit((db) => undoNaming(db, companyId(id))),
   };
 }
 

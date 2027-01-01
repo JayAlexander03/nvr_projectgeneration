@@ -2,6 +2,7 @@
 import { atBlm } from '/blm.js';
 import { AGENCIES } from '/answer.js';
 import { unfoldingRow } from '/rows.js';
+import { namingPanel } from '/naming.js';
 
 const $ = (id) => document.getElementById(id);
 const count = (n) => new Intl.NumberFormat('en-US').format(n);
@@ -40,7 +41,7 @@ const send = (url, body) => ask(url, { method: 'POST', headers: { 'x-nvr-app': '
 
 // ---------------------------------------------------------------- choices
 
-const USUAL = { kind: 'all', days: '30', state: '', commodity: '', least: '5', rows: '25', sort: 'date', dir: 'desc' };
+const USUAL = { kind: 'all', days: '30', holder: '', state: '', commodity: '', least: '5', rows: '25', sort: 'date', dir: 'desc' };
 const KEEP = 'nvr.activity'; // remembered between visits; the text searched for and "new only" are not
 const kept = () => { try { return JSON.parse(localStorage.getItem(KEEP)) ?? {}; } catch { return {}; } };
 const state = { ...USUAL, ...Object.fromEntries(Object.entries(kept()).filter(([key, value]) => key in USUAL && typeof value === 'string')), q: '', onlyNew: false, filedQ: '', filedNew: false };
@@ -52,7 +53,7 @@ const keep = () => { if (state.onlyNew) return; try { localStorage.setItem(KEEP,
 const STEPS = ['25', '50', '100', 'all'];
 const nextStep = (rows) => STEPS[Math.min(STEPS.indexOf(String(rows)) + 1, STEPS.length - 1)];
 const activeQuery = (rows) => new URLSearchParams({ days: state.days, kind: state.kind, least: state.least, sort: state.sort, dir: state.dir, rows,
-  ...(state.state && { state: state.state }), ...(state.commodity && { commodity: state.commodity }), ...(state.q && { q: state.q }), ...(state.onlyNew && { new: '1' }) });
+  ...(state.holder && { holder: state.holder }), ...(state.state && { state: state.state }), ...(state.commodity && { commodity: state.commodity }), ...(state.q && { q: state.q }), ...(state.onlyNew && { new: '1' }) });
 const filedQuery = () => new URLSearchParams({ show: 'filed', least: '1', rows: limits.filed, ...(state.filedQ && { q: state.filedQ }), ...(state.filedNew && { new: '1' }) });
 
 // ------------------------------------------------------------------- links
@@ -91,10 +92,11 @@ function dayCell(r) {
   const sameMonth = r.firstDay.slice(0, 7) === r.lastDay.slice(0, 7);
   return (sameMonth ? String(Number(r.firstDay.slice(8))) : shortDay.format(utc(r.firstDay))) + '–' + last;
 }
+const differs = (r) => (r.differs ? el('span', { className: 'tag doubt', title: 'You named another holder than the listing does' }, 'not as you named it') : null);
 function holderCell(r) {
-  if (!isKnown(r)) return [el('span', { className: 'quiet-text' }, r.holderKind === 'private' ? 'Name hidden by BLM' : r.kind === 'staking' ? 'Not known yet' : 'Not given'), r.holderKind === 'unknown' && r.holder ? el('span', { className: 'sub' }, 'claims named ' + r.holder) : null];
-  const note = r.inferred > 0 ? 'inferred' : r.kind === 'closed' ? 'former holder' : null;
-  return [link(holderLink(r), r.holder), note ? el('span', { className: 'sub' }, note) : null];
+  if (!isKnown(r)) return [el('span', { className: 'quiet-text' }, r.holderKind === 'private' ? (r.isNamed && r.inferred > 0 ? 'Private, named by you' : 'Name hidden by BLM') : r.kind === 'staking' ? 'Not known yet' : 'Not given'), r.holderKind === 'unknown' && r.holder ? el('span', { className: 'sub' }, 'claims named ' + r.holder) : null, differs(r)];
+  const note = r.inferred > 0 ? (r.isNamed ? 'named by you' : 'inferred') : r.kind === 'closed' ? 'former holder' : null;
+  return [link(holderLink(r), r.holder), note ? el('span', { className: 'sub' }, note) : null, differs(r)];
 }
 function placeCell(r) {
   const [first, ...others] = r.detail.places;
@@ -135,8 +137,8 @@ function facts(r) {
     lines.push(plural(r.n, 'claim') + ' entered by BLM ' + when + (where ? ', in ' + where : '') + '.');
     if (d.locatedFrom) lines.push('Staked on the ground ' + (d.locatedFrom === d.locatedTo ? 'on ' + long(d.locatedFrom) : 'from ' + long(d.locatedFrom) + ' to ' + long(d.locatedTo)) + '.');
     if (d.unplaced > 0) lines.push((d.unplaced === r.n ? 'The township is' : plural(d.unplaced, 'claim') + ' whose township is') + ' not known yet.');
-    if (r.inferred > 0) lines.push('The holder is inferred from claims of the same name nearby' + (r.inferred < r.n ? ' for ' + count(r.inferred) + ' of them' : '') + '; no listing names it yet.');
-    if (r.holderKind === 'unknown') lines.push('No listing names the holder yet; it takes some weeks. This row fills in the name when one does.');
+    if (r.inferred > 0 && !r.isNamed) lines.push('The holder is inferred from claims of the same name nearby' + (r.inferred < r.n ? ' for ' + count(r.inferred) + ' of them' : '') + '; no listing names it yet.');
+    if (r.holderKind === 'unknown') lines.push('No listing names the holder yet; it takes some weeks. This row fills in the name when one does, or when you name it below.');
     if (r.holderKind === 'private') lines.push('BLM hides the names of private individuals.');
   } else if (r.kind === 'closed') {
     lines.push(plural(r.n, 'claim') + ' closed by BLM about ' + long(r.lastDay) + ', in ' + where + (d.acres ? ' (' + plural(d.acres, 'acre') + ' on record)' : '') + '. No active claim covered that ground then, or only an edge of it (under 10%).');
@@ -168,6 +170,7 @@ function groundLines(r, more) {
 }
 const unfolded = new Set(); // rows left open when the table is drawn again
 const known = new Map(); // what they unfolded to, while the page is open
+const panels = new Map(); // the form of each, kept as it is: what was typed in one outlasts a new drawing of the table
 async function fill(box, r) {
   box.replaceChildren(...facts(r));
   if (r.kind === 'operation_gone') return;
@@ -175,8 +178,38 @@ async function fill(box, r) {
   box.append(waiting);
   try {
     if (!known.has(r.id)) known.set(r.id, await ask('/api/activity/' + r.id));
-    waiting.replaceWith(...groundLines(r, known.get(r.id)));
+    const more = known.get(r.id);
+    if (more.naming && !panels.has(r.id)) panels.set(r.id, namingPanel({ el, atBlm, count, plural, long, ask, save: saveName, undo: undoName }, r.id, more.naming));
+    const panel = panels.get(r.id);
+    waiting.replaceWith(...groundLines(r, more), ...(panel ? [panel] : []));
   } catch (err) { waiting.className = 'bad'; waiting.textContent = 'The ground there could not be read: ' + err.message; }
+}
+
+// What was named or undone changes other rows too, so all are read again.
+async function named(message, isOver) {
+  for (const [id, panel] of panels) if (!panel?.dataset.typed || isOver(id)) panels.delete(id);
+  known.clear();
+  await refresh();
+  said(typeof message === 'function' ? message() : message);
+  $('said').focus();
+}
+async function saveName(body) {
+  const [id] = body.activityIds;
+  let claims;
+  try { ({ claims } = await send('/api/namings', body)); } catch (err) {
+    // Its row can have left the table meanwhile, and the form with it.
+    if (!panels.get(id)?.isConnected) said('Not named. ' + err.message, true);
+    throw err;
+  }
+  await named(() => plural(claims, 'claim') + ' named' + (body.isPrivate ? ' as held by a private individual' : ': ' + body.name) + '. A listing that names the holder takes over. Undo it in the row' + (latest?.rows.some((r) => r.id === id) ? '.' : ', under Holder: Named by you.'), (other) => body.activityIds.includes(other));
+}
+async function undoName(n, button) {
+  if (!confirm('Undo the name you gave to ' + plural(n.claims, 'claim') + '?')) return;
+  button.disabled = true;
+  try {
+    await ask('/api/namings/' + n.id, { method: 'DELETE', headers: { 'x-nvr-app': '1' } });
+    await named('Undone.', (id) => known.get(id)?.naming?.named.some((x) => x.id === n.id));
+  } catch (err) { button.disabled = false; said(err.message, true); $('said').focus(); }
 }
 
 // ------------------------------------------------------------------ tables
@@ -221,14 +254,14 @@ let latest = null;
 let asked = 0;
 let filedAsked = 0;
 const said = (message, bad = false) => { $('said').textContent = message; $('said').className = 'said' + (bad ? ' bad' : ''); };
-const isFiltered = () => state.kind !== 'all' || state.state || state.commodity || state.q || state.onlyNew || state.least !== USUAL.least;
+const isFiltered = () => state.kind !== 'all' || state.holder || state.state || state.commodity || state.q || state.onlyNew || state.least !== USUAL.least;
 
 function drawChoices({ states, commodities } = latest) {
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', String(b.dataset.kind === state.kind));
   const fill = (id, all, values) => $(id).replaceChildren(el('option', { value: '' }, all), ...[...new Set([...values, ...(state[id] ? [state[id]] : [])])].sort().map((v) => el('option', { value: v }, v)));
   fill('state', 'All states', states);
   fill('commodity', 'All commodities', commodities);
-  for (const id of ['days', 'state', 'commodity', 'least', 'rows']) $(id).value = state[id];
+  for (const id of ['days', 'holder', 'state', 'commodity', 'least', 'rows']) $(id).value = state[id];
 }
 
 function draw() {
@@ -318,7 +351,7 @@ async function file(url, isFiling, id = null) {
 
 $('said').tabIndex = -1;
 for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => { state.kind = b.dataset.kind; changed(); });
-for (const id of ['days', 'state', 'commodity', 'least', 'rows']) $(id).addEventListener('change', () => { state[id] = $(id).value; changed(); });
+for (const id of ['days', 'holder', 'state', 'commodity', 'least', 'rows']) $(id).addEventListener('change', () => { state[id] = $(id).value; changed(); });
 function searches(id, key, then) {
   let timer;
   $(id).addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { state[key] = $(id).value.trim(); then(); }, 250); });
@@ -337,7 +370,17 @@ $('more').addEventListener('click', () => { limits.active = nextStep(limits.acti
 $('filed-more').addEventListener('click', () => { limits.filed = nextStep(limits.filed); refreshFiled(); });
 $('archive').addEventListener('toggle', () => { if ($('archive').open) refreshFiled(); });
 
+// A link can ask for some rows: ?holder=unknown&days=90&least=1&sort=claims, or ?q=NV106...&open=1 for the row of one claim, unfolded.
+// Such a view is passing: what was remembered stays until a choice is made.
+const wanted = new URLSearchParams(location.search);
+if ([...wanted.keys()].length > 0) {
+  Object.assign(state, USUAL);
+  const offered = { days: ['7', '30', '90'], holder: ['unknown', 'inferred', 'named', 'differs'], least: ['1', '5', '10', '20', '50'], sort: ['date', 'activity', 'company', 'claims'] };
+  for (const [key, values] of Object.entries(offered)) if (values.includes(wanted.get(key))) state[key] = wanted.get(key);
+  state.q = $('q').value = (wanted.get('q') ?? '').slice(0, 100);
+}
 drawChoices({ states: [], commodities: [] }); // as remembered, also when the first reading fails
 await refresh(true);
+if (wanted.get('open') === '1' && latest?.rows.length > 0) $('table').querySelector('.fold')?.click();
 // Seen: what is new is counted from here at the next visit. The marks of this one stay.
 if (latest?.built) send('/api/activity/look', { upTo: latest.readAt }).then(({ fresh }) => document.dispatchEvent(new CustomEvent('activity-seen', { detail: { fresh } }))).catch(() => {});

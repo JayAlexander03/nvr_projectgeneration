@@ -234,8 +234,8 @@ test('reports what lies on the section clicked', async () => {
   assert.deepEqual(place.shapelessWithdrawals.map((w) => w.plat_effect), [null, 'closes'], 'open, but listed with its warning');
   assert.deepEqual(place.claims.map((c) => [c.serial_number, c.at_point, Math.round(c.share * 100)]), [['NV1', true, 25], ['NV2', false, 25]]);
   assert.deepEqual(place.claims[0].holders, [
-    { name: 'BAR MINING LLC', masked: false, inferred: false, companyId: null, company: null, norm: 'BAR MINING' },
-    { name: 'Private Individuals', masked: true, inferred: false, companyId: null, company: null, norm: null },
+    { name: 'BAR MINING LLC', masked: false, inferred: false, confirmed: false, byOwner: false, companyId: null, company: null, norm: 'BAR MINING' },
+    { name: 'Private Individuals', masked: true, inferred: false, confirmed: false, byOwner: false, companyId: null, company: null, norm: null },
   ]);
   assert.equal(place.claims[0].location_date, '2020-03-01');
   assert.deepEqual(place.placedClaims.map((c) => [c.serial_number, c.quarters, c.basis, c.reading, c.holders[0].inferred]),

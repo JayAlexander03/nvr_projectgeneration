@@ -226,9 +226,11 @@ async function storeOpen(db, states) {
 
 // Distances are measured on a map that is true to within a hundredth (EPSG:5070). Call it in a transaction.
 // `claimantIds`: only the ground in reach of their recent claims.
-async function rebuildClose(db, claimantIds = null) {
+// `serials`: only around those claims, after an edit of them.
+async function rebuildClose(db, claimantIds = null, serials = null) {
+  const scope = serials ?? claimantIds;
   // After an edit of a company the rest keeps its day, so its ground does too.
-  const { day } = (await db.query(`SELECT coalesce(${claimantIds === null ? 'NULL' : '(SELECT as_of FROM app.close_state)'}, ${CLAIMS_DAY})::text AS day`)).rows[0];
+  const { day } = (await db.query(`SELECT coalesce(${scope === null ? 'NULL' : '(SELECT as_of FROM app.close_state)'}, ${CLAIMS_DAY})::text AS day`)).rows[0];
   const w = {};
   for (const tier of ['large', 'tracked', 'untracked', 'private', 'unknown']) w[tier] = Number(await getSetting(db, 'tier_weight_' + tier));
   await db.query('DROP TABLE IF EXISTS pg_temp.lately, pg_temp.ground');
@@ -247,21 +249,21 @@ async function rebuildClose(db, claimantIds = null) {
   );
   await db.query('CREATE INDEX ON lately USING gist (g)');
   await db.query('ANALYZE lately');
-  if (claimantIds === null) await db.query('CREATE TEMP TABLE ground AS SELECT section_id, part, ST_Transform(geom, 5070) AS g FROM app.section_open');
+  if (scope === null) await db.query('CREATE TEMP TABLE ground AS SELECT section_id, part, ST_Transform(geom, 5070) AS g FROM app.section_open');
   else {
     await db.query(
       `CREATE TEMP TABLE ground AS
        WITH theirs AS MATERIALIZED (
          SELECT DISTINCT ST_Transform(coalesce(c.geom, p.geom), 5070) AS g FROM claims.claim c
            LEFT JOIN claims.claim_placement p ON c.geom IS NULL AND p.serial_number = c.serial_number
-          WHERE c.serial_number IN (SELECT serial_number FROM claims.claim_holder WHERE claimant_id = ANY ($1)) AND c.is_open AND c.blm_created >= ($3::date - $2::int)::timestamp AT TIME ZONE 'UTC' AND coalesce(c.geom, p.geom) IS NOT NULL)
+          WHERE ${serials ? 'c.serial_number = ANY ($1)' : 'c.serial_number IN (SELECT serial_number FROM claims.claim_holder WHERE claimant_id = ANY ($1))'} AND c.is_open AND c.blm_created >= ($3::date - $2::int)::timestamp AT TIME ZONE 'UTC' AND coalesce(c.geom, p.geom) IS NOT NULL)
        SELECT DISTINCT ON (o.section_id, o.part) o.section_id, o.part, ST_Transform(o.geom, 5070) AS g
          FROM theirs t JOIN app.section_open o ON o.geom && ST_Transform(ST_Expand(t.g, ${REACH + 500}), 4326)`,
-      [claimantIds, Math.max(...PERIODS), day]
+      [scope, Math.max(...PERIODS), day]
     );
   }
   await db.query('DELETE FROM app.section_close k USING ground g WHERE k.section_id = g.section_id AND k.part = g.part');
-  if (claimantIds === null) {
+  if (scope === null) {
     await db.query('DELETE FROM app.section_close');
     await db.query('INSERT INTO app.close_state (as_of) VALUES ($1) ON CONFLICT (one) DO UPDATE SET as_of = EXCLUDED.as_of', [day]);
   }
@@ -439,9 +441,9 @@ const syncTargets = (db, arcgis, { onProgress = () => {} } = {}) => recordSync(d
 });
 
 // After the size of a company changed: it weighs in the closeness.
-async function followClaims(db, claimantIds = null) {
+async function followClaims(db, claimantIds = null, serials = null) {
   if (!(await isBuilt(db))) return;
-  await rebuildClose(db, claimantIds);
+  await rebuildClose(db, claimantIds, serials);
   await rebuildBlocks(db);
 }
 

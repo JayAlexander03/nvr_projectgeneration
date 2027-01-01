@@ -7,10 +7,14 @@ const { isBuilt } = require('./sync/targets');
 const { getSetting } = require('./sync/run');
 const { CLAIMS_DAY } = require('./claims-day');
 const { OPEN_BELOW, OPEN_FROM_ACRES } = require('./falling-open');
+const { readNaming, DIFFERS } = require('./namings');
 
 const refuse = (message, status = 400) => Object.assign(new Error(message), { status });
 const PERIODS = [7, 30, 90];
 const KINDS = { staking: ['staking'], closed: ['closed'], cases: ['operation_new', 'operation_gone'] };
+// Stakings by what is known of the holder: nobody, one the app inferred, one the owner named, or a listing that says otherwise than the owner.
+const NAMED = (and = 'true') => `EXISTS (SELECT 1 FROM app.activity_claim km JOIN claims.claim_naming_claim k USING (serial_number) WHERE km.activity_id = a.id AND km.kind = 'staking' AND ${and})`;
+const HOLDERS = { unknown: "a.holder_kind = 'unknown'", inferred: `a.inferred > 0 AND NOT ${NAMED()}`, named: NAMED(), differs: NAMED(DIFFERS) };
 const DAY = (column) => `to_char(${column}, 'YYYY-MM-DD')`;
 const KNOWN = "a.holder_kind IN ('company', 'claimant', 'other')";
 // Each sort, and what decides between equals. What has no number or name comes last either way.
@@ -40,7 +44,7 @@ function readChoices(query) {
   const limit = pick('rows', ['25', '50', '100', 'all'], '25');
   const sort = pick('sort', Object.keys(SORTS), 'date');
   return {
-    filed: pick('show', ['active', 'filed'], 'active') === 'filed', days: Number(pick('days', PERIODS.map(String), '30')), kind: pick('kind', ['all', ...Object.keys(KINDS)], 'all'), state,
+    filed: pick('show', ['active', 'filed'], 'active') === 'filed', days: Number(pick('days', PERIODS.map(String), '30')), kind: pick('kind', ['all', ...Object.keys(KINDS)], 'all'), holder: pick('holder', ['', ...Object.keys(HOLDERS)], ''), state,
     commodity: one('commodity'), text: one('q')?.slice(0, 100) ?? null, least: least === '' ? null : Number(least), onlyNew: one('new') === '1', isVisit: one('visit') === '1',
     sort, dir: pick('dir', ['asc', 'desc'], ['date', 'claims'].includes(sort) ? 'desc' : 'asc'), limit: limit === 'all' ? MOST_ROWS : Number(limit),
   };
@@ -54,6 +58,7 @@ function conditions(c, about, skip = []) {
   // The longest period is everything not filed, also what the owner brought back.
   if (!c.filed && c.days < Math.max(...PERIODS)) where.push(`a.last_day > $1::date - ${p(c.days)}::int`);
   if (c.kind !== 'all') where.push(`a.kind = ANY (${p(KINDS[c.kind])})`);
+  if (c.holder) where.push(`(a.kind = 'staking' AND ${HOLDERS[c.holder]})`);
   if (c.state) where.push(`(a.geo_state = ${p(c.state)} OR EXISTS (SELECT 1 FROM jsonb_array_elements(a.detail->'places') x WHERE left(x->>'plss', 2) = $${params.length}))`);
   if (c.commodity) where.push(`${p(c.commodity)} = ANY (a.commodities)`);
   if (c.onlyNew) where.push(`a.news_at > ${p(about.marksFrom)}`);
@@ -85,7 +90,8 @@ const COLUMNS = `a.id::float8 AS id, a.kind, ${DAY('a.first_day')} AS "firstDay"
   coalesce(a.nearby, '[]') AS nearby, a.detail || jsonb_build_object('places', (SELECT coalesce(jsonb_agg(jsonb_build_object('n', (x.p->>'n')::int, 'label', ${townshipName('w.label')}, 'state', w.state,
      'lon', round(ST_X(ST_PointOnSurface(w.geom))::numeric, 4), 'lat', round(ST_Y(ST_PointOnSurface(w.geom))::numeric, 4)) ORDER BY x.nr), '[]')
      FROM jsonb_array_elements(a.detail->'places') WITH ORDINALITY AS x (p, nr) JOIN land.township w ON w.plss_id = x.p->>'plss')) AS detail,
-  coalesce(a.news_at > $3, false) AS "isNew", coalesce(a.late_at > $3, false) AS "isLate", ${FILED} AS filed`;
+  coalesce(a.news_at > $3, false) AS "isNew", coalesce(a.late_at > $3, false) AS "isLate", ${FILED} AS filed,
+  a.kind = 'staking' AND ${NAMED()} AS "isNamed", a.kind = 'staking' AND ${NAMED(DIFFERS)} AS differs`;
 
 async function readRows(db, c, about) {
   const { where, params } = conditions(c, about);
@@ -141,9 +147,9 @@ async function readStakingClaims(db, id) {
   if ((await db.query("SELECT 1 FROM app.activity WHERE id = $1 AND kind = 'staking'", [id])).rows.length === 0) return null;
   return (await db.query(
     `SELECT c.serial_number AS serial, c.claim_name AS name, c.claim_type AS type, c.geo_state AS state, NOT c.is_open AS closed,
-            to_char(c.blm_created AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS entered, ${DAY('h.located')} AS located, coalesce(h.inferred, false) AS inferred
+            to_char(c.blm_created AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS entered, ${DAY('h.located')} AS located, coalesce(h.inferred, false) AS inferred, coalesce(h.by_owner, false) AS "byOwner"
        FROM app.activity_claim m JOIN claims.claim c USING (serial_number)
-       LEFT JOIN LATERAL (SELECT min(x.location_date) AS located, bool_and(x.basis = 'inferred') AS inferred
+       LEFT JOIN LATERAL (SELECT min(x.location_date) AS located, bool_and(x.basis = 'inferred') AS inferred, bool_or(x.inferred_method IN ('confirmed', 'batch')) AS by_owner
                             FROM claims.claim_holder x WHERE x.serial_number = m.serial_number AND x.is_current) h ON true
       WHERE m.activity_id = $1 ORDER BY c.blm_created DESC NULLS LAST, c.serial_number DESC`, [id])).rows;
 }
@@ -222,7 +228,7 @@ async function readRow(db, id) {
   )).rows[0];
   const { ranked, least, possible, ground } = await groundOf(db, [id]);
   for (const e of ground[id]?.evidence ?? []) e.of = possible[e.code] ?? 3;
-  return { ...claims, ranked, least, ground: ground[id] ?? null };
+  return { ...claims, ranked, least, ground: ground[id] ?? null, naming: row.kind === 'staking' ? await readNaming(db, id) : null };
 }
 
 // ------------------------------------------------- what the ground is worth now

@@ -1,7 +1,7 @@
 // Gives a probable owner to active claims that no listing names yet, stored in
 // claims.claim_holder with basis 'inferred'.
 //
-// Two methods, the stronger first:
+// What the owner named on the Activity page goes before all (src/namings.js). Then two methods, the stronger first:
 //   name_stem   other claims with the same name stem ('WR 191' -> 'WR') in the
 //               same township have a listed owner, and nearly all agree
 //   neighbours  the claims whose footprints adjoin this one nearly all have
@@ -60,7 +60,7 @@ async function prepare(db) {
   await db.query('CREATE TEMP TABLE infer_winner (grp text PRIMARY KEY, claimant_id integer, support integer, compared integer)');
   await db.query(
     `CREATE TEMP TABLE infer_result (serial_number text PRIMARY KEY, claimant_id integer NOT NULL,
-                                     method text NOT NULL, support integer NOT NULL, compared integer NOT NULL)`
+                                     method text NOT NULL, support integer, compared integer)`
   );
 }
 
@@ -85,6 +85,15 @@ async function countBallot(db) {
   await db.query('ANALYZE infer_winner');
 }
 
+// A claim the owner looked up at BLM, and the others of its batch. Not asked again of the claims around it: a prefix alone is no proof.
+async function takeNamings(db) {
+  await db.query(
+    `INSERT INTO infer_result
+     SELECT k.serial_number, n.claimant_id, CASE WHEN k.is_checked THEN 'confirmed' ELSE 'batch' END, NULL, NULL
+       FROM claims.claim_naming_claim k JOIN claims.claim_naming n ON n.id = k.naming_id JOIN infer_claim u USING (serial_number) WHERE NOT u.known`
+  );
+}
+
 async function inferFromNameStem(db, { minShare, minSupport }) {
   await db.query(
     `INSERT INTO infer_ballot
@@ -97,7 +106,8 @@ async function inferFromNameStem(db, { minShare, minSupport }) {
     `INSERT INTO infer_result
      SELECT u.serial_number, w.claimant_id, 'name_stem', w.support, w.compared
        FROM infer_claim u JOIN infer_winner w ON w.grp = u.township || '|' || u.stem
-      WHERE NOT u.known AND w.support >= $2 AND w.support * 100 >= w.compared * $1::numeric`,
+      WHERE NOT u.known AND w.support >= $2 AND w.support * 100 >= w.compared * $1::numeric
+        AND NOT EXISTS (SELECT 1 FROM infer_result r WHERE r.serial_number = u.serial_number)`,
     [minShare, minSupport]
   );
 }
@@ -170,12 +180,14 @@ function syncInferredOwners(db, arcgis, { date = today() } = {}) {
     if (claims.open === 0) throw new Error('load the active claims first: npm run sync -- claims');
     if (claims.known === 0) throw new Error('load the claimant names first: no active claim has a listed holder');
 
+    await takeNamings(db);
     await inferFromNameStem(db, { minShare, minSupport: stemSupport });
     if (neighbourSupport > 0) await inferFromNeighbours(db, { minShare, minSupport: neighbourSupport });
     const found = (
       await db.query(
         `SELECT count(*) FILTER (WHERE method = 'name_stem')::int AS by_name,
-                count(*) FILTER (WHERE method = 'neighbours')::int AS by_neighbours FROM infer_result`
+                count(*) FILTER (WHERE method = 'neighbours')::int AS by_neighbours,
+                count(*) FILTER (WHERE method IN ('confirmed', 'batch'))::int AS by_owner FROM infer_result`
       )
     ).rows[0];
     const unnamed = claims.open - claims.known;
@@ -183,9 +195,9 @@ function syncInferredOwners(db, arcgis, { date = today() } = {}) {
     const result = await inTransaction(db, async () => {
       const merged = await mergeResult(db, date);
       const notes = [
-        count(unnamed) + ' active claims have no listed holder: ' + count(found.by_name) +
+        count(unnamed) + ' active claims have no listed holder: ' + (found.by_owner > 0 ? count(found.by_owner) + ' named by you, ' : '') + count(found.by_name) +
         ' inferred from the claim name, ' + count(found.by_neighbours) + ' from adjoining claims, ' +
-        count(unnamed - found.by_name - found.by_neighbours) + ' left unknown.',
+        count(unnamed - found.by_owner - found.by_name - found.by_neighbours) + ' left unknown.',
       ];
       if (merged.returned > 0) notes.push(count(merged.returned) + ' earlier inferences apply again.');
       const outcome = {

@@ -383,6 +383,17 @@ BLM's public "Serial Number Index" report.
 
 **Where CLAIMS gets its names** (read 1 January 2027 on its own map page): the claims are queried from BLM's public report "PUB MC Serial Number Index" and joined to the sections. It names no service; how the report is downloaded is not said. Anyone can run that report and export it; its columns are those the listing syncs read.
 
+### Naming claims by hand (added 1 January 2027)
+
+The owner looks one claim of a staking up at BLM and names its holder in the row on the Activity page (Holder: Not known yet, or Inferred, to check). Code: `src/namings.js`, `public/naming.js`, migration 074.
+
+- **The claim looked up is confirmed, the rest of its staking is inferred from it.** Tested on 123,000 claims with a listed holder: one claim spoke rightly for its batch (same name stem, within 25 km, entered at most 14 days apart) in 99.7% of cases. Other rows of the batch are offered with it.
+- **A prefix met later is only a suggestion**, never a name: an earlier claim's prefix gave the right holder 80% of the time within 25 km and 60% in the state. The holders listed within 10 km are shown as clues.
+- **A listing always takes over.** Holders are kept with basis `inferred`, method `confirmed` or `batch`; the step `inferred-owners` gives them again at each sync. Where a listing disagrees, the row says "not as you named it" (Holder: Listed otherwise).
+- **Nothing is overwritten:** a name given before is undone first, in its row or under Names you gave on Companies. Undoing returns to what the app had inferred.
+- A save works out the closeness again, as a tag on a company does: about 35 seconds for the largest batch (593 claims). It is refused while a sync runs.
+- **Left out:** claims older than the Activity page (about 20,000 without a holder) and those outside the 11 states.
+
 ### Land status
 
 | Source | Finding | Consequence |

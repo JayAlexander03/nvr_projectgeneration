@@ -122,7 +122,7 @@ export function fallingBlock({ el, tag, table, row, block, part, plural, date },
   return block('Falling open',
     overdue.total === 0 ? null : part('Payment overdue, may lapse',
       ...listOf(['Claim', 'Payment was due', 'Holder'], overdue, (c) => [date(c.due),
-        el('td', {}, c.holder || 'Not known', c.inferred ? tag('inferred', 'Probable owner, from claims with the same name nearby. No listing names the holder yet.') : null)]),
+        el('td', {}, c.holder || 'Not known', c.inferred ? tag('inferred', 'Probable owner, from claims with the same name nearby or from a name you gave. No listing names the holder yet.') : null)]),
       el('p', { className: 'note' }, 'By the state listings' + (listedOn ? ', copied ' + date(listedOn) : '') + ', which can be weeks behind a payment. The claims are still active.')),
     closed.total === 0 ? null : part('Closed lately',
       ...listOf(['Claim', 'Closed about', 'Its ground now', 'Last holder listed'], closed, (c) => [

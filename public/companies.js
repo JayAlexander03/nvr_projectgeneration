@@ -1,4 +1,5 @@
 import { atBlm } from '/blm.js';
+import { namedLines } from '/naming.js';
 import { unfoldingRow, shortTable } from '/rows.js';
 import { TIERS, SORTS, doubtOf, rankStakers, stakersCsv, SHOWS } from '/stakers.js';
 
@@ -172,8 +173,8 @@ function headCells() {
 function drawRanking() {
   const d = ranking;
   const t = d.totals;
-  $('summary').textContent = claims(t.open) + '. BLM entered ' + count(t.recent) + ' of them in ' + span(d.days) + ' before the last copy (since ' + date(t.recentSince) + ') and ' + count(t.alt) + ' in ' + span(d.altDays) +
-    ' (since ' + date(t.altSince) + '). No holder is known yet for ' + count(t.unheldRecent) + ' and ' + count(t.unheldAlt) + ' of those.';
+  $('summary').replaceChildren(claims(t.open) + '. BLM entered ' + count(t.recent) + ' of them in ' + span(d.days) + ' before the last copy (since ' + date(t.recentSince) + ') and ' + count(t.alt) + ' in ' + span(d.altDays) +
+    ' (since ' + date(t.altSince) + '). No holder is known yet for ' + count(t.unheldRecent) + ' and ' + count(t.unheldAlt) + ' of those. ', ...(t.unheldRecent > 0 ? [el('a', { href: '/activity.html?holder=unknown&days=90&sort=claims' }, 'Name them on Activity')] : []));
   for (const [show, text] of [['review', 'Companies to check'], ['doubt', 'Companies in doubt']]) document.querySelector('#show option[value="' + show + '"]').textContent = text + ' (' + count(d.stakers.filter(SHOWS[show]).length) + ')';
 
   ranked = rankStakers(d.stakers, view);
@@ -251,6 +252,7 @@ async function showRanking() {
 
   drawRanking();
   $('ranking').hidden = false;
+  drawNamings((await ask('/api/namings')).namings, false);
   followHash();
   addEventListener('hashchange', followHash);
 }
@@ -258,7 +260,7 @@ async function showRanking() {
 // -------------------------------------------------------------- profile
 
 const claimRow = (c) => el('tr', {},
-  cell([atBlm(el, c.serial), c.closed ? el('span', { className: 'tag' }, 'closed since') : null]), cell([c.name || '', c.inferred ? el('span', { className: 'tag', title: 'No listing names a holder yet; inferred from neighbouring claims' }, 'holder inferred') : null]),
+  cell([atBlm(el, c.serial), c.closed ? el('span', { className: 'tag' }, 'closed since') : null]), cell([c.name || '', c.byOwner ? el('span', { className: 'tag', title: 'You gave this name on the Activity page. No listing names a holder yet' }, 'named by you') : c.inferred ? el('span', { className: 'tag', title: 'No listing names a holder yet; inferred from neighbouring claims' }, 'holder inferred') : null]),
   cell(c.type || ''), cell(c.state || ''), cell(date(c.entered), 'when'), cell(date(c.located), 'when'));
 const claimTable = (rows) => el('table', { 'aria-label': 'Claims' }, el('thead', {}, el('tr', {}, ...['Serial number', 'Claim', 'Type', 'State', 'Entered by BLM', 'Located'].map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, ...rows));
 
@@ -337,7 +339,21 @@ function drawCommon(p) {
 
   $('latest').replaceChildren(claimTable(p.latest.map(claimRow)));
   drawStakings(p);
+  drawNamings(p.namings ?? [], p.kind === 'name' && p.namings?.length === 1 && p.totals.open === p.totals.inferred && !p.claimants.some((a) => a.customerIds.length > 0));
   return claims(t.open) + ', ' + count(t.recent) + ' entered by BLM in ' + span(p.days) + ' and ' + count(t.alt) + ' in ' + span(p.altDays) + '.';
+}
+
+// Names the owner gave on the Activity page, each with its way back.
+function drawNamings(list, goes) {
+  $('namings-section').hidden = list.length === 0;
+  $('namings-figure').textContent = plural(list.length, 'time') + (list.some((n) => n.differs > 0) ? '; a listing says otherwise for some' : '');
+  const undo = (n, button) => {
+    if (!confirm('Undo the name you gave to ' + plural(n.claims, 'claim') + '?')) return;
+    button.disabled = true;
+    // A name only the owner gave goes with its last claims, and its page with it.
+    ask('/api/namings/' + n.id, 'DELETE').then(() => leaveSaying('Undone.', goes ? '/companies.html' : undefined)).catch((err) => { button.disabled = false; $('namings-said').textContent = err.message; });
+  };
+  $('namings').replaceChildren(...namedLines({ el, atBlm, plural, count, long: date, undo }, list));
 }
 
 function drawClaimants(p, unlink) {

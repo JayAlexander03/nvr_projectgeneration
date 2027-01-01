@@ -230,7 +230,13 @@ async function addClosings(db, { first, start, day, states }) {
     `INSERT INTO app.activity_claim (activity_id, serial_number, kind) SELECT a.id, c.serial_number, 'closed' FROM act_closed c JOIN app.activity a ON a.kind = 'closed' AND a.plss_id = c.plss_id AND a.last_day = c.closed
      ON CONFLICT (activity_id, serial_number) DO UPDATE SET is_over = false`
   );
-  // The totals of the rows touched, and who held most of the claims: as listed when the app last saw them active, or else in BLM's records of March 2025.
+  await noteFormerHolders(db, ids);
+  await db.query('DROP TABLE act_closed');
+  return { found: ids.length, shapeless };
+}
+
+// The totals of some rows of closed claims, and who held most of the claims: as listed when the app last saw them active, or else in BLM's records of March 2025.
+async function noteFormerHolders(db, ids) {
   await db.query(
     `WITH held AS MATERIALIZED (
        SELECT m.activity_id, m.serial_number, CASE WHEN l.name_norm IS NULL THEN p.name_norm WHEN NOT l.is_masked THEN l.name_norm END AS name, coalesce(l.is_masked, false) AS hidden FROM app.activity_claim m
@@ -251,8 +257,6 @@ async function addClosings(db, { first, start, day, states }) {
       WHERE a.id = s.activity_id`,
     [ids]
   );
-  await db.query('DROP TABLE act_closed');
-  return { found: ids.length, shapeless };
 }
 
 // Notices and Plans of Operations: new to BLM's list, and gone from it. app.alert_item holds the cases already seen.
@@ -384,4 +388,28 @@ async function followActivity(db, claimantIds) {
   await db.query(LINK_NAMES + ' AND l.name_norm IN (SELECT name_norm FROM claims.claimant WHERE id = ANY ($1))', [claimantIds]);
 }
 
-module.exports = { syncActivity, buildActivity, followActivity, cutStakings, matchRows };
+// After the owner named the holder of some claims, or undid it: the stakings they are in say who holds most of their claims now, by the same
+// rules as at a sync. Rows that carry one of `names` are linked as they are now. Blocks that have become one holder's are joined by the next sync.
+async function settleStakings(db, serials, names) {
+  await db.query(
+    `WITH member AS MATERIALIZED (
+       SELECT m.activity_id, c.is_open, bool_or(c.is_open) OVER (PARTITION BY m.activity_id) AS lives, coalesce(o.is_inferred, false) AS inferred, x.kind, CASE WHEN x.kind = 'company' THEN co.id END AS company_id,
+              CASE x.kind WHEN 'company' THEN co.name WHEN 'claimant' THEN a.name_norm ELSE ${stemSql('c.claim_name')} END AS name
+         FROM app.activity_claim m JOIN claims.claim c USING (serial_number) LEFT JOIN claims.claim_owner o USING (serial_number)
+         -- One that closed has no owner any more: the last one known counts.
+         LEFT JOIN LATERAL (SELECT h.claimant_id FROM claims.claim_holder h WHERE NOT c.is_open AND h.serial_number = c.serial_number AND h.basis IN ('source', 'inferred') ORDER BY h.basis DESC, h.last_seen DESC, h.claimant_id LIMIT 1) last ON true
+         LEFT JOIN claims.claimant a ON a.id = coalesce(o.claimant_id, last.claimant_id) LEFT JOIN claims.company co ON co.id = a.company_id AND NOT a.is_masked
+         CROSS JOIN LATERAL (SELECT CASE WHEN a.id IS NULL THEN 'unknown' WHEN a.is_masked THEN 'private' WHEN co.id IS NOT NULL THEN 'company' ELSE 'claimant' END AS kind) x
+        WHERE m.activity_id IN (SELECT activity_id FROM app.activity_claim WHERE kind = 'staking' AND serial_number = ANY ($1))
+     ), most AS (
+       SELECT DISTINCT ON (activity_id) activity_id, kind, company_id, name FROM member WHERE is_open OR NOT lives GROUP BY 1, 2, 3, 4 ORDER BY activity_id, count(*) DESC, kind, company_id, name
+     )
+     UPDATE app.activity a SET holder_kind = v.kind, company_id = v.company_id, holder = v.name, inferred = (SELECT count(*) FROM member b WHERE b.activity_id = a.id AND b.inferred)
+       FROM most v WHERE v.activity_id = a.id AND a.kind = 'staking'`, [serials]
+  );
+  const closings = (await db.query("SELECT DISTINCT activity_id::float8 AS id FROM app.activity_claim WHERE kind = 'closed' AND serial_number = ANY ($1)", [serials])).rows.map((r) => r.id);
+  if (closings.length > 0) { await noteFormerHolders(db, closings); await db.query(LINK_NAMES + ' AND a.id = ANY ($1)', [closings]); }
+  if (names.length > 0) await db.query(LINK_NAMES + ' AND l.name_norm = ANY ($1)', [names]);
+}
+
+module.exports = { syncActivity, buildActivity, followActivity, settleStakings, cutStakings, matchRows };

@@ -155,7 +155,7 @@ const num = (text) => el('td', { className: 'n' }, text);
 const table = (head, rows) => el('div', { className: 'scroll' }, el('table', {},
   el('thead', {}, el('tr', {}, ...head.map((h) => el('th', { scope: 'col', className: h.n ? 'n' : null }, h.text ?? h)))), el('tbody', {}, ...rows)));
 const note = (text) => el('p', { className: 'note' }, text);
-const inferred = (yes) => (yes ? el('span', { className: 'tag', title: 'Probable owner, from claims with the same name nearby. No listing names the holder yet.' }, 'inferred') : null);
+const inferred = (yes) => (yes ? el('span', { className: 'tag', title: 'Probable owner, from claims with the same name nearby or from a name you gave. No listing names the holder yet.' }, 'inferred') : null);
 const said = (text, bad = false) => { $('said').textContent = text; $('said').className = 'said' + (bad ? ' bad' : ''); };
 
 // One change at a time; the list and the detail are read again after it.

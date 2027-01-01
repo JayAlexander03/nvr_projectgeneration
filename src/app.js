@@ -22,6 +22,7 @@ const { find } = require('./find');
 const { exportCandidate } = require('./export');
 const { createRules } = require('./rules-page');
 const { readActivity, exportActivity, readRow, setFiled, setAlertFiled, noteLook, newCount } = require('./activity');
+const { findNames } = require('./namings');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -205,6 +206,23 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
 
   app.put('/api/claimants/company', body, async (req, res) => {
     res.json(await companies.tagName(req.body));
+  });
+
+  // Names the owner gives to claims no listing names: picked from ?q=, given on the Activity page, undone there or under Companies.
+  app.get('/api/claimants', async (req, res) => {
+    res.set('cache-control', 'no-store').json({ names: await findNames(db, req.query.q) });
+  });
+
+  app.get('/api/namings', async (req, res) => {
+    res.set('cache-control', 'no-store').json({ namings: await companies.namings() });
+  });
+
+  app.post('/api/namings', body, async (req, res) => {
+    res.status(201).json(await companies.nameClaims(req.body));
+  });
+
+  app.delete('/api/namings/:id', async (req, res) => {
+    res.json(await companies.undoNaming(whole(req.params.id)));
   });
 
   // ---------------------------------------------------------- Commodities

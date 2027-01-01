@@ -567,3 +567,15 @@ main.candidates .actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-
 #evidence-form .check input { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; }
 #detail-facts p.bad { margin: 0 0 8px; }
 .at-blm { white-space: nowrap; }
+.naming { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--wood); }
+.naming form { display: grid; gap: 8px; justify-items: start; }
+.naming h4, .naming p { margin: 0; }
+.naming .sample { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; }
+.naming .picks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.naming .picks button { min-height: 30px; padding: 0 10px; }
+.naming .who-holds { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: end; }
+.naming input[type=text] { min-width: min(340px, 80vw); }
+.naming input[type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0 4px 0 0; vertical-align: middle; }
+.naming fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 4px; }
+.naming .undo, #namings .undo { min-height: 0; padding: 0; text-decoration: underline; width: auto; }
+.name-it { margin-left: 8px; white-space: nowrap; }

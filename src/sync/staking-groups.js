@@ -19,8 +19,9 @@ const say = (n) => Number(n).toLocaleString('en-US');
 const isBuilt = async (db) => (await db.query('SELECT EXISTS (SELECT 1 FROM app.staking_state) AS yes')).rows[0].yes;
 
 // Call it inside a transaction. With `claimantIds`, only the stakers their claims belonged to or now belong to are done again.
-async function rebuildGroups(db, { claimantIds = null } = {}) {
-  const asOf = claimantIds ? (await db.query("SELECT to_char(as_of, 'YYYY-MM-DD') AS day FROM app.staking_state")).rows[0].day : (
+async function rebuildGroups(db, { claimantIds = null, serials = null } = {}) {
+  const scope = serials ?? claimantIds;
+  const asOf = scope ? (await db.query("SELECT to_char(as_of, 'YYYY-MM-DD') AS day FROM app.staking_state")).rows[0].day : (
     await db.query(
       `SELECT to_char(${CLAIMS_DAY}, 'YYYY-MM-DD') AS day`
     )
@@ -40,14 +41,14 @@ async function rebuildGroups(db, { claimantIds = null } = {}) {
           AND c.blm_created >= ($1::date - $2::int)::timestamp AT TIME ZONE 'UTC' AND coalesce(c.geom, p.geom) IS NOT NULL) x) y`,
     [asOf, Math.max(...PERIODS)]
   );
-  if (claimantIds) {
+  if (scope) {
     await db.query('DROP TABLE IF EXISTS pg_temp.touched');
     await db.query(
       `CREATE TEMP TABLE touched AS
-       WITH theirs AS MATERIALIZED (SELECT DISTINCT serial_number FROM claims.claim_holder WHERE claimant_id = ANY ($1))
+       WITH theirs AS MATERIALIZED (${serials ? 'SELECT unnest($1::text[]) AS serial_number' : 'SELECT DISTINCT serial_number FROM claims.claim_holder WHERE claimant_id = ANY ($1)'})
        SELECT kind, company_id, name FROM staked WHERE serial_number IN (SELECT serial_number FROM theirs)
        UNION SELECT g.kind, g.company_id, g.name FROM app.staking_group g, unnest(g.serials) AS n WHERE n IN (SELECT serial_number FROM theirs)`,
-      [claimantIds]
+      [scope]
     );
     const same = (x) => `EXISTS (SELECT 1 FROM touched t WHERE t.kind = ${x}.kind AND t.company_id IS NOT DISTINCT FROM ${x}.company_id AND t.name IS NOT DISTINCT FROM ${x}.name)`;
     await db.query(`DELETE FROM app.staking_group g WHERE ${same('g')}`);
@@ -90,13 +91,13 @@ async function rebuildGroups(db, { claimantIds = null } = {}) {
 
 // After an edit of a company, once the owners of its claims are worked out. Nothing to do before the first sync, or
 // where none of the claims is recent: counted from the day of the groups, not from today.
-async function followGroups(db, claimantIds) {
+async function followGroups(db, claimantIds, serials = null) {
   const { rowCount } = await db.query(
     `SELECT 1 FROM app.staking_state s JOIN claims.claim c ON c.is_open AND c.blm_created >= (s.as_of - $2::int)::timestamp AT TIME ZONE 'UTC'
-       JOIN claims.claim_holder h USING (serial_number) WHERE h.claimant_id = ANY ($1) LIMIT 1`,
-    [claimantIds, Math.max(...PERIODS)]
+       ${serials ? 'WHERE c.serial_number = ANY ($1)' : 'JOIN claims.claim_holder h USING (serial_number) WHERE h.claimant_id = ANY ($1)'} LIMIT 1`,
+    [serials ?? claimantIds, Math.max(...PERIODS)]
   );
-  if (rowCount > 0) await rebuildGroups(db, { claimantIds });
+  if (rowCount > 0) await rebuildGroups(db, { claimantIds, serials });
 }
 
 function syncStakingGroups(db) {

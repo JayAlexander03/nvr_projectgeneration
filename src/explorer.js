@@ -1,6 +1,7 @@
 // What the Explorer page asks for besides tiles, read from the local database only.
 'use strict';
 
+const { CLAIMS_DAY } = require('./claims-day');
 const { getSetting } = require('./sync/run');
 const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
 const { isBuilt } = require('./sync/targets');
@@ -96,7 +97,7 @@ const HOLDERS = `
   SELECT h.serial_number,
          jsonb_agg(jsonb_build_object(
            'name', CASE WHEN a.is_masked THEN (SELECT value FROM meta.setting WHERE key = 'masked_claimant_label') ELSE a.name_raw END,
-           'masked', a.is_masked, 'inferred', h.basis = 'inferred',
+           'masked', a.is_masked, 'inferred', h.basis = 'inferred', 'confirmed', coalesce(h.inferred_method = 'confirmed', false), 'byOwner', coalesce(h.inferred_method IN ('confirmed', 'batch'), false),
            'companyId', CASE WHEN NOT a.is_masked THEN co.id END, 'company', CASE WHEN NOT a.is_masked THEN co.name END, 'norm', CASE WHEN NOT a.is_masked THEN a.name_norm END)
            ORDER BY a.is_masked, a.name_raw) AS holders,
          min(h.location_date)::text AS location_date
@@ -108,10 +109,16 @@ async function withHolders(db, claims) {
   if (claims.length === 0) return claims;
   const { rows } = await db.query(HOLDERS, [claims.map((c) => c.serial_number)]);
   const bySerial = new Map(rows.map((r) => [r.serial_number, r]));
+  // Those whose holder can be named in a row of the Activity page that is not filed.
+  const onActivity = new Set((await db.query(
+    `SELECT m.serial_number FROM app.activity_claim m JOIN app.activity a ON a.id = m.activity_id
+      WHERE m.kind = 'staking' AND m.serial_number = ANY ($1) AND NOT coalesce(a.filed, a.last_day < ${CLAIMS_DAY} - (SELECT value::int FROM meta.setting WHERE key = 'activity_file_days'))`, [claims.map((c) => c.serial_number)]
+  )).rows.map((r) => r.serial_number));
   return claims.map((c) => ({
     ...c,
     holders: bySerial.get(c.serial_number)?.holders ?? [],
     location_date: bySerial.get(c.serial_number)?.location_date ?? null,
+    can_name: onActivity.has(c.serial_number) && (bySerial.get(c.serial_number)?.holders ?? []).every((h) => h.inferred),
   }));
 }
 

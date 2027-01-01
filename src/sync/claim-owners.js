@@ -30,13 +30,14 @@ const count = (n) => Number(n).toLocaleString('en-US');
 
 // Rebuilds claims.claim_owner. Call it inside a transaction.
 // With `claimantIds`, only the claims those claimants hold are worked out
-// again: enough after a company or a claimant's link was edited.
-async function rebuildClaimOwners(db, { claimantIds = null } = {}) {
+// again: enough after a company or a claimant's link was edited. With `serials`, only those claims.
+async function rebuildClaimOwners(db, { claimantIds = null, serials = null } = {}) {
   const large = Number(await getSetting(db, 'large_company_usd'));
-  const only = claimantIds
+  const scope = serials ?? claimantIds;
+  const only = serials ? 'serial_number = ANY($3::text[])' : claimantIds
     ? 'serial_number IN (SELECT serial_number FROM claims.claim_holder WHERE claimant_id = ANY($3::int[]))'
     : 'true';
-  if (!claimantIds) {
+  if (!scope) {
     // A new spelling or customer number of a name the owner has ruled on takes
     // the same ruling: that company, or none.
     await db.query(
@@ -55,7 +56,7 @@ async function rebuildClaimOwners(db, { claimantIds = null } = {}) {
         WHERE a.name_norm = known.name_norm AND a.company_basis IS NULL AND NOT a.is_masked`
     );
   }
-  await db.query('DELETE FROM claims.claim_owner WHERE ' + only.replace('$3', '$1'), claimantIds ? [claimantIds] : []);
+  await db.query('DELETE FROM claims.claim_owner WHERE ' + only.replace('$3', '$1'), scope ? [scope] : []);
   await db.query(
     `INSERT INTO claims.claim_owner (serial_number, location_date, next_payment_due, holders, is_inferred,
                                      has_masked, claimant_id, company_id, tier)
@@ -85,9 +86,9 @@ async function rebuildClaimOwners(db, { claimantIds = null } = {}) {
             (p.lead->>0)::int, (p.lead->>1)::int, p.lead->>2
        FROM claims.claim c LEFT JOIN per_claim p USING (serial_number)
       WHERE ${only.replace('serial_number', 'c.serial_number')}`,
-    claimantIds ? [large, TIERS, claimantIds] : [large, TIERS]
+    scope ? [large, TIERS, scope] : [large, TIERS]
   );
-  if (claimantIds) return null;
+  if (scope) return null;
   const tally = (
     await db.query(
       `SELECT count(*)::int AS claims, count(*) FILTER (WHERE o.holders = 0)::int AS unheld,

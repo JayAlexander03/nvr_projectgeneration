@@ -1274,10 +1274,12 @@ const basisText = (w) => (w.effect_basis === 'case' ? 'decided for this case'
   : w.effect_basis === 'segregation' ? 'by its segregation, ' + (w.mineral_segregation || '')
   : w.effect_basis === 'type' ? 'by its type' : w.effect_basis === 'rule' ? 'by your setting on the Rules page' : '');
 
+// To the row of its staking on the Activity page, where the owner can name the holder.
+const nameIt = (claim) => (claim.can_name ? el('a', { className: 'name-it', href: '/activity.html?days=90&least=1&open=1&q=' + encodeURIComponent(claim.serial_number) }, claim.holders.length === 0 ? 'Name it' : claim.holders.some((h) => h.byOwner) ? 'Change' : 'Check it') : null);
 function holderCell(claim) {
-  if (claim.holders.length === 0) return el('td', { className: 'note' }, 'Not known');
+  if (claim.holders.length === 0) return el('td', { className: 'note' }, 'Not known', nameIt(claim));
   const names = claim.holders.map((h) => h.name).join(', ');
-  return el('td', {}, names, claim.holders.some((h) => h.inferred) ? tag('inferred', INFERRED) : null);
+  return el('td', {}, names, claim.holders.some((h) => h.confirmed) ? tag('confirmed by you', 'You looked it up at BLM. No listing names the holder yet.') : claim.holders.some((h) => h.byOwner) ? tag('named by you', NAMED) : claim.holders.some((h) => h.inferred) ? tag('inferred', INFERRED) : null, nameIt(claim));
 }
 
 // How many of each kind: '12 lode, 3 placer'.
@@ -1312,6 +1314,7 @@ const ownerNames = (g) => (g.owners.length === 0 ? [el('span', { className: 'not
   const page = o.companyId ? 'company=' + o.companyId : o.norm ? 'name=' + encodeURIComponent(o.norm) : null;
   return [i > 0 ? ', ' : null, page ? el('a', { href: '/companies.html?' + page }, o.name) : o.name];
 }));
+const NAMED = 'From a claim of the same staking that you looked up at BLM. No listing names the holder yet.';
 const INFERRED = 'Probable owner, from claims with the same name nearby. No listing names the holder yet.';
 
 // One line per holder, the largest first; each unfolds to its claims.
@@ -1322,12 +1325,14 @@ function holderTable(groups, allPlaced) {
     const some = (k, text) => (k === 0 ? null : (n === 1 ? '' : k === n ? 'all ' : count(k) + ' ') + text);
     const about = [kindsOf(g.claims), allPlaced ? null : some(g.placed, 'without a shape, placed here'), g.shared > 0 ? some(g.shared, 'shared with ' + g.sharedWith) : null, g.undated > 0 && g.undated < n ? count(g.undated) + ' without a location date' : null].filter(Boolean).join('; ');
     // Names listed one by one where they differ within the line.
-    const differ = g.shared > 0 || (g.inferred > 0 && g.inferred < n) || g.owners.some((o) => o.spelled.length > 0);
+    const differ = g.shared > 0 || (g.inferred > 0 && g.inferred < n) || g.owners.some((o) => o.spelled.length > 0) || g.byOwner > 0;
+    const toName = g.claims.find((c) => c.can_name);
     return unfoldingRow(el, {
       id: 'holder-' + i, columns: HEAD.length, label: 'The claims of ' + (g.owners.map((o) => o.name).join(', ') || 'holders not known'),
       cellsOf: (arrow) => [
         el('td', { className: 'holder' }, arrow, ...ownerNames(g), g.here > 0 ? tag('here', g.here === 1 ? 'One of these claims covers the point you clicked' : count(g.here) + ' of these claims cover the point you clicked') : null,
-          g.inferred > 0 ? tag(g.inferred === n ? 'inferred' : count(g.inferred) + ' inferred', INFERRED) : null,
+          g.byOwner > 0 ? tag(g.byOwner === n ? 'named by you' : count(g.byOwner) + ' named by you', NAMED) : null,
+          g.inferred > g.byOwner ? tag(g.inferred === n && g.byOwner === 0 ? 'inferred' : count(g.inferred - g.byOwner) + ' inferred', INFERRED) : null, toName ? nameIt(toName) : null,
           ...g.owners.filter((o) => o.spelled.length > 0).map((o) => el('span', { className: 'sub' }, 'as ' + o.spelled.join(', '))), el('span', { className: 'sub' }, about)),
         num(count(n)), el('td', { className: 'when' }, ...(g.from ? [date(g.from), g.to !== g.from ? el('span', { className: 'sub' }, 'to ' + date(g.to)) : null] : [g.owners.length > 0 && g.inferred < n ? 'Not given' : 'Not listed yet']))],
       fill: (box) => { if (!box.firstChild) box.append(claimTable(g.claims, differ)); },

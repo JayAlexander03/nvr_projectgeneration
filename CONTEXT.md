@@ -16,6 +16,9 @@ How the app shows a claimant whose name the source has masked.
 **Inferred owner**
 A probable claimant assigned to a claim no listing names, taken from claims with the same name stem in the same township. Shown as inferred until a source confirms the holder.
 
+**Naming**
+The owner's word on who holds the claims of a staking, after looking one of them up at BLM: that claim is confirmed by the owner, the others are inferred from it. A listing takes over.
+
 **Past holder**
 Who held a claim that has closed: the claimant BLM had for it in March 2025, or in a later listing. Shown by the view "Closed claims by company". Never says who holds active claims, and closed never says the ground is open.
 
