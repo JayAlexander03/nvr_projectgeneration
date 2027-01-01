@@ -2,6 +2,7 @@
 // with who staked them. The newest step of the entered ones comes as groups from src/sync/staking-groups.js: claims of one holder that
 // touch. The rest is a dot per township and step, and from zoom 10 the claims themselves.
 
+import { atBlm } from '/blm.js';
 import { COLOR } from '/colours.js';
 
 export const PERIODS = [30, 90, 180, 365];
@@ -232,7 +233,7 @@ export function groupCard(tools, g, zoomTo) {
     g.others.groups > 0 ? el('p', { className: 'note' }, 'Elsewhere within ' + periodText(g.days) + ': ' + plural(g.others.claims, 'more claim') + ' in ' + plural(g.others.groups, 'group') + '.') : null,
     g.operations.length > 0 ? el('div', {}, el('h4', {}, 'Notices and Plans here' + (g.operations[0].total > g.operations.length ? ', the ' + g.operations.length + ' newest of ' + g.operations[0].total : '')), operationRows(tools, g.operations)) : null,
     el('details', {}, el('summary', {}, g.claims > g.list.length ? 'The ' + g.list.length + ' newest of ' + plural(g.claims, 'claim') : 'The claims, the newest first'),
-      ...shortTable(el, (rows) => table(['Claim', 'Entered', 'Located'], rows), g.list.map((c) => row(el('td', {}, c.name || '(no name)', el('br'), el('span', { className: 'note' }, c.serial + (c.placed ? ', no shape: on the section named for it' : ''))), date(c.entered), c.located ? date(c.located) : 'Not listed yet')), FIRST_CLAIMS, 'Show all ' + plural(g.list.length, 'claim') + (g.claims > g.list.length ? ' listed' : ''))));
+      ...shortTable(el, (rows) => table(['Claim', 'Entered', 'Located'], rows), g.list.map((c) => row(el('td', {}, c.name || '(no name)', el('br'), el('span', { className: 'note' }, atBlm(el, c.serial), c.placed ? ', no shape: on the section named for it' : '')), date(c.entered), c.located ? date(c.located) : 'Not listed yet')), FIRST_CLAIMS, 'Show all ' + plural(g.list.length, 'claim') + (g.claims > g.list.length ? ' listed' : ''))));
 }
 
 export function operationCard({ el, date, count }, p) {

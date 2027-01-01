@@ -1,3 +1,4 @@
+import { atBlm } from '/blm.js';
 import { unfoldingRow, shortTable } from '/rows.js';
 import { TIERS, SORTS, doubtOf, rankStakers, stakersCsv, SHOWS } from '/stakers.js';
 
@@ -257,7 +258,7 @@ async function showRanking() {
 // -------------------------------------------------------------- profile
 
 const claimRow = (c) => el('tr', {},
-  cell([c.serial, c.closed ? el('span', { className: 'tag' }, 'closed since') : null]), cell([c.name || '', c.inferred ? el('span', { className: 'tag', title: 'No listing names a holder yet; inferred from neighbouring claims' }, 'holder inferred') : null]),
+  cell([atBlm(el, c.serial), c.closed ? el('span', { className: 'tag' }, 'closed since') : null]), cell([c.name || '', c.inferred ? el('span', { className: 'tag', title: 'No listing names a holder yet; inferred from neighbouring claims' }, 'holder inferred') : null]),
   cell(c.type || ''), cell(c.state || ''), cell(date(c.entered), 'when'), cell(date(c.located), 'when'));
 const claimTable = (rows) => el('table', { 'aria-label': 'Claims' }, el('thead', {}, el('tr', {}, ...['Serial number', 'Claim', 'Type', 'State', 'Entered by BLM', 'Located'].map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, ...rows));
 

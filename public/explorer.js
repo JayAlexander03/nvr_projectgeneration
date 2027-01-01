@@ -1,6 +1,7 @@
 // The Explorer map. Every data layer comes from this PC's database through
 // /tiles; only the background is fetched from OpenStreetMap.
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
+import { atBlm } from '/blm.js';
 import { cellLayers, createOutline } from '/outline.js';
 import { platDoubt, platGroups, mayCloseTo } from '/plat.js';
 import { CLOSURES, COMMON, USUAL, backToUsual, isOnAtFirst, offers, ticksOf } from '/views.js';
@@ -1299,7 +1300,7 @@ function claimTable(claims, holders = true) {
     key === '' ? null : el('p', { className: 'note' }, (from.size > 1 ? count(some.length) + ' placed on ' : 'Placed on ') + key + ':'),
     table(['Claim', 'Serial number', 'Type', ...(holders ? ['Holder'] : []), 'Located'], some.map((c) => row(
       el('td', {}, c.claim_name || '(no name)', c.at_point ? tag('here', 'Covers the point you clicked') : null, c.basis ? el('span', { className: 'note' }, ' · ' + placedOn(c)) : null),
-      c.serial_number,
+      atBlm(el, c.serial_number),
       el('td', {}, c.claim_type ? el('span', { className: 'claim-kind ' + c.claim_type.replace(' ', '-') }, c.claim_type) : ''),
       ...(holders ? [holderCell(c)] : []),
       el('td', { className: 'when' }, c.location_date ? date(c.location_date) : ''),
@@ -1978,6 +1979,7 @@ async function openClaim(c, more) {
     const claim = c.closed ? { ...c, west: c.west ?? null } : await ask('/api/explorer/claims/' + encodeURIComponent(c.serial_number));
     const name = (c.claim_name ? c.claim_name + ', ' : '') + 'claim ' + c.serial_number;
     if (mine !== latestOpen) return;
+    more = [' ', atBlm(el, c.serial_number, 'Open at BLM'), ...more];
     if (claim.west === null) { leaveReport(); sayFound(name + (claim.is_open ? '' : ', is closed and') + ' has no shape and names no section the app could find, so it cannot be shown on the map.', ...more); return; }
     sayFound(name + (claim.placed ? ' has no shape of its own. It is shown on the section named for it.' : !claim.is_open ? ' is closed' + (c.closed ? ', since about ' + date(c.closed) : '') + '. This is where it was.' : '.'), ...more);
     map.fitBounds([[claim.west, claim.south], [claim.east, claim.north]], { padding: 80, maxZoom: 14, animate: false });

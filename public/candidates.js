@@ -1,5 +1,6 @@
 // The Candidates page: saved outlines by status, and everything known about one.
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
+import { atBlm } from '/blm.js';
 import { platGroups } from '/plat.js';
 import { COLOR } from '/colours.js';
 import { AGENCIES, kindsText } from '/answer.js';
@@ -276,7 +277,7 @@ function drawFacts(c) {
     : table(['Withdrawal', 'Effect', { text: 'Share', n: true }], c.withdrawals.slice(0, 20).map((w) => row((w.case_name || w.type_name || w.product_name || '(no name)') + ', ' + w.case_number, effect(w), num(percent(w.share))))));
 
   body.push(el('h3', {}, 'Active claims on the outline'), c.claimsOn.length === 0 ? note('None, as BLM maps them.')
-    : table(['Claim', 'Serial number', 'Type', 'Holder', 'Entered by BLM'], c.claimsOn.map((k) => row(k.name || '(no name)', k.serial, k.type || '', el('td', {}, k.holder || 'Not known', inferred(k.inferred)), el('td', { className: 'when' }, day(k.entered))))),
+    : table(['Claim', 'Serial number', 'Type', 'Holder', 'Entered by BLM'], c.claimsOn.map((k) => row(k.name || '(no name)', atBlm(el, k.serial), k.type || '', el('td', {}, k.holder || 'Not known', inferred(k.inferred)), el('td', { className: 'when' }, day(k.entered))))),
     c.claimsOnTotal > c.claimsOn.length ? note('The newest ' + c.claimsOn.length + ' of ' + count(c.claimsOnTotal) + ' are listed.') : null);
 
   const n = c.neighbours;

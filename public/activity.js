@@ -1,4 +1,5 @@
 // The Activity page: what happened on the ground, one row each, the newest BLM date first; and the archive below it.
+import { atBlm } from '/blm.js';
 import { AGENCIES } from '/answer.js';
 import { unfoldingRow } from '/rows.js';
 
@@ -114,7 +115,7 @@ function commodityCell(r) {
 const acres = (n) => 'about ' + plural(Math.max(1, Math.round(n)), 'acre');
 function claimLine(c) {
   const why = [c.manager ? AGENCIES[c.manager] || c.manager : null, c.area || (c.area === '' ? 'a closed area' : null), !c.manager && c.area === null && c.withdrawn ? 'withdrawn land' : null].filter(Boolean).join(', ');
-  return el('li', {}, el('a', { href: '/explorer.html?colour=falling&when=' + (daysBack(c.closed) > 80 ? 'all' : 'alt') + '&place=' + c.lon + ',' + c.lat }, c.name || 'Claim without a name'), ' ' + c.serial + ': ' +
+  return el('li', {}, el('a', { href: '/explorer.html?colour=falling&when=' + (daysBack(c.closed) > 80 ? 'all' : 'alt') + '&place=' + c.lon + ',' + c.lat }, c.name || 'Claim without a name'), ' ', atBlm(el, c.serial), ': ' +
     (c.free + c.partly === 0 ? 'its ground is not open' + (why ? ' (' + why + ')' : '') + '.'
       : 'BLM maps it on ' + plural(Math.round(c.acres), 'acre') + ', ' + (c.free > 0 ? acres(c.free) + ' of them likely open' : 'none under no claim') +
         (c.partly > 0 ? (c.free > 0 ? ' and ' : ', but ') + acres(c.partly) + ' left beside active claims: check the county records' : '') + '.'));
@@ -150,7 +151,7 @@ function facts(r) {
 }
 function groundLines(r, more) {
   const lines = [];
-  if (more.some.length > 0) lines.push(el('p', {}, 'Claims: ' + more.some.map((c) => (c.name || 'no name') + ' (' + c.serial + ')').join(', ') + (r.n > more.some.length ? ' and ' + count(r.n - more.some.length) + ' more' : '') + '.'));
+  if (more.some.length > 0) lines.push(el('p', {}, 'Claims: ', ...more.some.flatMap((c, i) => [(i > 0 ? ', ' : '') + (c.name || 'no name') + ' (', atBlm(el, c.serial), ')']), (r.n > more.some.length ? ' and ' + count(r.n - more.some.length) + ' more' : '') + '.'));
   if (more.closed > 0) lines.push(el('p', {}, count(more.closed) + ' of them ' + (more.closed === 1 ? 'has' : 'have') + ' closed since.'));
   const g = more.ground;
   if (!g) return lines;

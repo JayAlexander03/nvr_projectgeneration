@@ -1,6 +1,7 @@
 // Falling open on the Explorer map: the ground of claims BLM closed lately, coloured by whether active claims lie on it now,
 // or the active claims whose payment is overdue. Zoomed out, a colour per township from /api/explorer/falling.
 
+import { atBlm } from '/blm.js';
 import { OPEN_STRIPES, holdsFor, partlyPaint } from '/lands.js';
 
 // Not "claimed again": most claims are drawn as their whole quarter section, and most of these were there before.
@@ -111,7 +112,7 @@ const GROUND_NOW = { free: 'No active claim', partly: 'Active claims on part', c
 export function fallingBlock({ el, tag, table, row, block, part, plural, date }, found, { outline, listedOn }) {
   const { closed, overdue } = found;
   if (closed.total + overdue.total === 0) return block('Falling open', el('p', { className: 'note' }, 'No claim here closed lately, and none is overdue.'));
-  const name = (c) => el('td', {}, c.name || '(no name)', el('br'), el('span', { className: 'note' }, c.serial + (c.type ? ', ' + c.type : '')));
+  const name = (c) => el('td', {}, c.name || '(no name)', el('br'), el('span', { className: 'note' }, atBlm(el, c.serial), c.type ? ', ' + c.type : ''));
   // The first few claims, the others under a line to open.
   const listOf = (heads, list, cells) => {
     const rows = list.claims.map((c) => row(name(c), ...cells(c)));

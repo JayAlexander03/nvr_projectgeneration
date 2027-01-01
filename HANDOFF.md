@@ -313,7 +313,7 @@ and MRDS.
 ### Rules for every remote service
 
 - **Read only.** Never call an edit operation. At least one CLAIMS service allows anonymous edits; that is a reason for sanity checks, not a facility to use.
-- **Do not scrape `reports.blm.gov`.** It answers a program, but its robots file bars programs from `/report/`, where the reports are (read 1 January 2027); `mlrs.blm.gov` bars its case pages too. It is the manual fallback only.
+- **Do not scrape `reports.blm.gov`.** It answers a program, but its robots file bars programs from `/report/`, where the reports are (read 1 January 2027); `mlrs.blm.gov` bars its case pages too. It is the manual fallback only. Each claim the app lists links to its page there (`public/blm.js`); the page opens in the geologist's own browser and first shows a notice of monitoring to accept. The app itself never reads it.
 - ArcGIS services cap each request at 2,000 rows. Page with `resultOffset` and `resultRecordCount`, ordered by object id.
 - Resolve CLAIMS layers **by name**, not by id: ids differ per state (1, 4, 7, 10, 13, 16, 19, 22, 25).
 - Keep a dated copy of everything; stop a sync when a source loses more than 10% of its rows (`meta.setting`).
