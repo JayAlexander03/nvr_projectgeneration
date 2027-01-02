@@ -17,6 +17,13 @@ test('the heading of the evidence form follows the settings', () => {
   assert.equal(evidence({ sediment: 'evidence', concentrate: 'evidence' }, []), 'Rock, soil, stream sediment and concentrates count; no mineral records count');
 });
 
+test('the Rules page counts what was decided before it, not only the settings made on it', () => {
+  assert.equal(words.decisionsText(0, 0), 'You have no setting of your own: every layer counts as the app reads it.');
+  assert.equal(words.decisionsText(0, 11), '11 layers and cases count as you decided earlier, marked "Your choice". Everything else counts as the app reads it.');
+  assert.equal(words.decisionsText(2, 1), '2 settings of your own in force, and 1 layer or case counts as you decided earlier, marked "Your choice". Everything else counts as the app reads it.');
+  assert.equal(words.decisionsText(1, 0), '1 setting of your own in force.');
+});
+
 const NOW = new Date('2027-01-05T12:00:00Z');
 const source = (code, more = {}) => ({ code, title: code, built: true, often: false, isDue: false, due: '2027-01-08T00:00:00Z', latest: { status: 'ok' }, lastGood: { status: 'ok' }, ...more });
 const claims = (more) => source('blm_claims_open', more);

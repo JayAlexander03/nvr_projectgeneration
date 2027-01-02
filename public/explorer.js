@@ -4,7 +4,7 @@ import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { atBlm } from '/blm.js';
 import { cellLayers, createOutline } from '/outline.js';
 import { platDoubt, platGroups, mayCloseTo } from '/plat.js';
-import { CLOSURES, COMMON, MARK, USUAL, backToUsual, isOnAtFirst, nearOf, offers, panelKey, ticksOf } from '/views.js';
+import { CLOSURES, COMMON, MARK, USUAL, backToUsual, isOnAtFirst, nearOf, offers, panelKey, periodsOf, ticksOf } from '/views.js';
 import { createStaking, emptyPoints, groupCard, operationCard, periodText, spanText, stakingFills, stakingMarks } from '/staking.js';
 import { EDGES, MANAGERS, createLands, landAreas, landGround, landManagers, managerPaint, paleOf } from '/lands.js';
 import { COLOR, broken, hatched, onPaper, rgbOf } from '/colours.js';
@@ -153,10 +153,12 @@ const firstColour = (() => {
 const state = {
   // The ticks: `layers` of what every view has, `ticks` of each view by itself. Ticks from before that hold for every view.
   layers: { ...saved.layers }, ...ticksOf(saved), panels: { ...saved.panels }, commodity: saved.commodity || null, colour: firstColour, claimColour: saved.claimColour === 'tier' ? 'tier' : 'kind',
-  // Of ranked ground: the ranking, its period, the least room for claims, how near to new claims evidence must lie (4 touching to 1 up to 5 km, 0 anywhere), the other commodities ticked, two extras, and only ground with every kind of evidence.
-  also: Array.isArray(saved.also) ? saved.also : [], rank: saved.rank === 'close' ? 'close' : 'evidence', days: [30, 90, 180, 365].includes(saved.days) ? saved.days : USUAL.days,
+  // `days`, the period of ranked ground, and `step`, the length of a step of recent staking. A report goes by that of its view.
+  ...periodsOf(saved),
+  // Of ranked ground: the ranking, the least room for claims, how near to new claims evidence must lie (4 touching to 1 up to 5 km, 0 anywhere), the other commodities ticked, two extras, and only ground with every kind of evidence.
+  also: Array.isArray(saved.also) ? saved.also : [], rank: saved.rank === 'close' ? 'close' : 'evidence',
   least: Number.isInteger(saved.least) && saved.least > 0 ? saved.least : null, near: nearOf(saved), carried: Boolean(saved.carried), shut: Boolean(saved.shut), top: Boolean(saved.top),
-  // Of recent staking, where the period is the length of a step: Notices and Plans of Operations, and those entered before it.
+  // Of recent staking: Notices and Plans of Operations, and those entered before it.
   operations: saved.operations !== false, earlier: Boolean(saved.earlier),
   older: saved.older !== false, span: [1, 3, 5, 10].includes(saved.span) ? saved.span : 1, // the claims beyond the last step, and how many years of located ones
   year: null, who: null, type: '', tier: '', // of recent staking and falling open, never kept: the last year located, and the claims to leave (a company or claimant, a type, a group of holders)
@@ -167,7 +169,7 @@ const state = {
   strength: saved.strength >= 10 && saved.strength <= 100 ? saved.strength : USUAL.strength, // how strong the geophysics picture is, in percent
 };
 // What a link from another page set holds for this visit only: the owner's own setting is kept, until it is changed here.
-const LINKED = ['rank', 'days', 'least', 'near', 'top', 'operations', 'earlier', 'span', 'fallingList', 'fallingWhen', 'fallingFree'];
+const LINKED = ['rank', 'days', 'step', 'least', 'near', 'top', 'operations', 'earlier', 'span', 'fallingList', 'fallingWhen', 'fallingFree'];
 let linked = {}; // setting -> { was, now }
 const underLink = (set) => {
   const before = LINKED.map((key) => [key, state[key]]);
@@ -180,7 +182,7 @@ const remember = () => {
   if (setup) drawUsual();
   for (const key of Object.keys(linked)) if (state[key] !== linked[key].now) delete linked[key];
   try {
-    localStorage.setItem('nvr.explorer', JSON.stringify({ mark: MARK, layers: state.layers, ticks: state.ticks, overlays: state.overlays, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, least: state.least, near: state.near, carried: state.carried, shut: state.shut, top: state.top, operations: state.operations, earlier: state.earlier, older: state.older, span: state.span, fallingList: state.fallingList, fallingWhen: state.fallingWhen, fallingFree: state.fallingFree, onlyOpen: state.onlyOpen, years: state.years, pastHidden: state.pastHidden, media: state.media, strength: state.strength, ...own() }));
+    localStorage.setItem('nvr.explorer', JSON.stringify({ mark: MARK, layers: state.layers, ticks: state.ticks, overlays: state.overlays, panels: state.panels, commodity: state.commodity, claimColour: state.claimColour, also: state.also, rank: state.rank, days: state.days, step: state.step, least: state.least, near: state.near, carried: state.carried, shut: state.shut, top: state.top, operations: state.operations, earlier: state.earlier, older: state.older, span: state.span, fallingList: state.fallingList, fallingWhen: state.fallingWhen, fallingFree: state.fallingFree, onlyOpen: state.onlyOpen, years: state.years, pastHidden: state.pastHidden, media: state.media, strength: state.strength, ...own() }));
     sessionStorage.setItem('nvr.explorer.colour', state.colour);
   } catch { /* private window */ }
 };
@@ -630,8 +632,8 @@ function changes() {
   const shown = (id, value) => [...$(id).options].find((o) => o.value === String(value)).textContent;
   const close = state.rank === 'close';
   const main = {
-    ranked: [close ? 'ranked by closeness' : state.near === USUAL.near ? null : isNearOnly() ? 'only ground ' + NEAR_WORDS[state.near] + ' new claims' : 'evidence far from new claims too', state.days !== USUAL.days ? 'claims of the ' + lastText() : null],
-    staking: [state.year ? 'claims located in ' + spanText(state.year, state.span) : state.days !== USUAL.days ? 'a colour for every ' + periodText(state.days) : null],
+    ranked: [close ? 'ranked by closeness' : state.near === USUAL.near ? null : isNearOnly() ? 'only ground ' + NEAR_WORDS[state.near] + ' new claims' : 'evidence far from new claims too', state.days !== USUAL.days ? 'claims of the ' + lastText(state.days) : null],
+    staking: [state.year ? 'claims located in ' + spanText(state.year, state.span) : state.step !== USUAL.step ? 'a colour for every ' + periodText(state.step) : null],
     falling: [state.fallingList !== USUAL.fallingList ? 'claims with a payment overdue' : state.fallingWhen !== USUAL.fallingWhen ? 'closed: ' + shown('falling-when', state.fallingWhen).replace(/^[A-Z]/, (x) => x.toLowerCase()) : null],
     lands: [state.onlyOpen ? 'only ground likely open' : null],
     past: [state.years !== USUAL.years ? 'closed ' + yearsText(state.years) : null],
@@ -738,14 +740,14 @@ const firstEnd = () => setup.staking.firstYear + state.span - 1;
 const endYear = (year) => Math.min(setup.staking.thisYear, Math.max(firstEnd(), year));
 // Listings run months behind: in the first half of a year the year before says more.
 const usualYear = () => endYear(new Date(Date.parse(setup.staking.asOf) - 180 * 86400000).getUTCFullYear());
-const lastText = () => 'last ' + periodText(state.days).replace(/^1 /, '');
+const lastText = (days) => 'last ' + periodText(days).replace(/^1 /, '');
 function showYears(year) {
   $('year-says').textContent = state.span === 1 ? 'The year' : 'The years';
   $('year-shown').textContent = spanText(year, state.span);
   $('staking-year').setAttribute('aria-valuetext', spanText(year, state.span));
 }
 function applyStaking() {
-  $('staking-days').value = String(state.days);
+  $('staking-days').value = String(state.step);
   $('staking-span').value = String(state.span);
   $('staking-by').value = state.year ? 'located' : 'entered';
   $('entered-box').hidden = Boolean(state.year);
@@ -756,18 +758,18 @@ function applyStaking() {
   }
   $('older').checked = state.older;
   $('older-box').hidden = Boolean(state.year);
-  $('busiest-title').textContent = 'Busiest in view, ' + (state.year ? spanText(state.year, state.span) : lastText());
+  $('busiest-title').textContent = 'Busiest in view, ' + (state.year ? spanText(state.year, state.span) : lastText(state.step));
   $('operations').checked = state.operations;
   $('operations-key').hidden = !state.operations;
   $('earlier').checked = state.earlier;
   $('earlier').disabled = !state.operations;
   if (!staking) return;
-  $('staking-key').replaceChildren(...staking.steps(state).map(({ colour, text }) => {
+  $('staking-key').replaceChildren(...staking.steps({ ...state, days: state.step }).map(({ colour, text }) => {
     const swatch = el('span', { className: 'swatch' });
     swatch.style.background = onPaper(colour, staking.opacity);
     return el('li', {}, swatch, text);
   }));
-  staking.apply({ on: inStaking(), days: state.days, year: state.year, span: state.span, who: state.who, type: state.type, tier: state.tier, older: state.older, operations: state.operations, earlier: state.earlier });
+  staking.apply({ on: inStaking(), days: state.step, year: state.year, span: state.span, who: state.who, type: state.type, tier: state.tier, older: state.older, operations: state.operations, earlier: state.earlier });
 }
 
 // The choices that narrow the claims, of recent staking and falling open.
@@ -945,7 +947,7 @@ function drawBusiest(found) {
   }));
   // Of the steps drawn: 5 is all that is older.
   const earlier = Object.entries(found?.missingOf ?? {}).reduce((sum, [step, n]) => sum + (step === '5' && !state.older ? 0 : n), 0);
-  $('busiest-note').textContent = !found ? 'Reading the claims.' : [found.inView === 0 ? (state.who || state.type || state.tier || state.year ? 'No such claims' : 'No claims') + (state.year ? '' : ' of the ' + lastText()) + ' in view.' : found.inView > stakersListed ? count(stakersListed) + ' of ' + plural(found.inView, 'staker') + ' in view.' : null].filter(Boolean).join(' ');
+  $('busiest-note').textContent = !found ? 'Reading the claims.' : [found.inView === 0 ? (state.who || state.type || state.tier || state.year ? 'No such claims' : 'No claims') + (state.year ? '' : ' of the ' + lastText(state.step)) + ' in view.' : found.inView > stakersListed ? count(stakersListed) + ' of ' + plural(found.inView, 'staker') + ' in view.' : null].filter(Boolean).join(' ');
   if (found?.located) {
     const { total, undated, years } = found.located;
     const n = new Map(years.map((y) => [y.year, y.n]));
@@ -956,7 +958,7 @@ function drawBusiest(found) {
   const [listed, unplaced] = !o ? [0, 0] : state.earlier ? [o.all, o.allMissing] : [o.recent, o.recentMissing];
   $('operations-note').hidden = !state.operations;
   // The claims of all ages are drawn, of the cases only the newest unless asked for more.
-  $('operations-note').textContent = [state.earlier ? null : 'Notices and Plans: ' + (state.year ? 'those of ' + spanText(state.year, state.span) : 'those entered in the ' + lastText()) + '.', state.who ? 'Only the cases that name ' + state.who.name + '.' : null, state.type || state.tier ? 'Claim type and holder do not apply to them.' : null].filter(Boolean).join(' ');
+  $('operations-note').textContent = [state.earlier ? null : 'Notices and Plans: ' + (state.year ? 'those of ' + spanText(state.year, state.span) : 'those entered in the ' + lastText(state.step)) + '.', state.who ? 'Only the cases that name ' + state.who.name + '.' : null, state.type || state.tier ? 'Claim type and holder do not apply to them.' : null].filter(Boolean).join(' ');
   // Everything that is counted but not drawn, in one line.
   const lost = [found?.missing > 0 ? plural(found.missing, state.year ? 'claim' : 'new claim') : null, earlier > 0 ? plural(earlier, 'earlier claim') : null,
     state.operations && !state.who && unplaced > 0 ? count(unplaced) + ' of ' + count(listed) + ' Notices and Plans' : null].filter(Boolean);
@@ -1439,14 +1441,15 @@ function rankedAnswer(place, c) {
 
 function answerBox(place) {
   if (!place.ranked) return el('p', { className: 'answer' }, 'Not ranked yet: run a sync from Data health.');
-  const near = place.ranked.close.find((k) => k.days === state.days);
+  const days = inStaking() ? state.step : state.days;
+  const near = place.ranked.close.find((k) => k.days === days);
   const answers = chosen().map((c) => ({ c, ...rankedAnswer(place, c) }));
   return el('div', {}, ...answers.map((a, i) => el('div', { className: 'answer ' + a.tone }, el('p', {}, el('strong', {}, a.c.name + ': ' + a.text)), a.why.first ? el('p', {}, a.why.first) : null,
     a.why.lines.length === 0 ? null : el('dl', { className: 'in-short' }, ...a.why.lines.flatMap(([label, text, warnings = []]) => {
       // Ground or room as told above for another commodity is told once.
       const same = label === 'Evidence' ? null : answers.slice(0, i).find((b) => b.why.lines.some(([l, t]) => l === label && t === text));
       return [el('dt', {}, label), el('dd', {}, [same ? 'The same as for ' + same.c.name.toLowerCase() + '.' : text, ...warnings].join(' '))];
-    })))), el('p', { className: 'note' }, (near ? 'Nearest new staking' + (place.quarter ? ' to the section' : '') + ', claims entered in the last ' + state.days + ' days: ' + far(near.metres) + '; ' + plural(Math.max(1, Math.round(near.claims)), 'claim') + ' within 5 km.' : 'No new staking within 5 km in the last ' + state.days + ' days.') + smallText()));
+    })))), el('p', { className: 'note' }, (near ? 'Nearest new staking' + (place.quarter ? ' to the section' : '') + ', claims entered in the last ' + days + ' days: ' + far(near.metres) + '; ' + plural(Math.max(1, Math.round(near.claims)), 'claim') + ' within 5 km.' : 'No new staking within 5 km in the last ' + days + ' days.') + smallText()));
 }
 
 // Which new claims make ground near: the rule of the Activity page.
@@ -2197,7 +2200,7 @@ function readLink(q) {
     type: ['lode', 'placer', 'site'].includes(q.get('type')) ? q.get('type') : '', tier: ['large', 'tracked', 'untracked', 'private', 'none'].includes(q.get('tier')) ? q.get('tier') : '',
   });
   if (q.get('colour') === 'falling') Object.assign(state, { fallingList: LISTS.includes(q.get('list')) ? q.get('list') : 'closed', fallingWhen: WHENS.includes(q.get('when')) ? q.get('when') : 'recent', fallingFree: q.get('free') === '1' });
-  else if (setup.staking.periods.includes(Number(q.get('days')))) state.days = Number(q.get('days'));
+  else if (setup.staking.periods.includes(Number(q.get('days')))) state.step = Number(q.get('days'));
   if (q.get('operations') === '1') state.operations = true;
   if (q.get('earlier') === '1') state.earlier = true;
   const [company, name] = [Number(q.get('company')) || null, q.get('name')];
@@ -2398,9 +2401,10 @@ async function start() {
   rankedChange('shut', 'shut', (x) => x.checked);
   rankedChange('also-list', 'also', (x) => [...state.also.filter((code) => code !== x.value), ...(x.checked ? [x.value] : [])]);
   $('staking-days').addEventListener('change', (event) => {
-    state.days = Number(event.target.value);
+    state.step = Number(event.target.value);
     remember();
     applyScores();
+    if (lastPlace) drawReport(lastPlace);
   });
   $('staking-by').addEventListener('change', (event) => { state.year = event.target.value === 'located' ? usualYear() : null; applyScores(); drawZoomNote(); });
   $('staking-span').addEventListener('change', (event) => { state.span = Number(event.target.value); state.year = endYear(state.year); remember(); applyScores(); });

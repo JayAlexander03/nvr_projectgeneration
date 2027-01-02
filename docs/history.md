@@ -1100,6 +1100,19 @@ The first group of the third evaluation, asked for by the owner. Reviewed by two
 - **Mine repeats** are marked by one step, `mine-repeats` (55 s), in place of after each of nine lists. A list read again keeps its old marks until then.
 - Checks: 487 tests pass; `check:sections` 20 of 20; `check:districts` 24 of 25, Zuni Mountains below.
 
+### Periods, filters and decisions, 2 January 2027
+
+The second group of the third evaluation, asked for by the owner. Pages only, no migration. Reviewed by three others than its builder.
+
+- **Two periods.** One number served Ranked ground and Recent staking. They are now `days` and `step`; what the browser had kept is the start of both. A link
+  sets the one of its view. The report names the nearest staking by the period of the view it is opened in.
+- **Activity** remembers the period, the order and the number of rows, no longer what leaves rows out (`public/activity-choices.js`). The filters stand in the
+  history of the browser tab: Back and reload bring them back on the day they were chosen, the menu does not.
+- **Rules.** The headline said "You have no setting of your own: every layer counts as the app reads it" over 17 decisions of the owner: the ACECs,
+  8 types of withdrawal and 8 cases. It counts them, and "Show them" lists them (`decided` in `src/rules-page.js`). Six of the cases are also in doubt, as they
+  stay open with a warning by the owner's word: they carry both marks.
+- Checks: 493 tests pass; each page tried in the browser on the test copy.
+
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 
 - **Free to copy, as vectors**: Nevada 1:250,000 (USGS Data Series 249, `pubs.usgs.gov/ds/2007/249/downloads/249.zip`, 184 MB; about 1.75 times the areas of the present map in a test box); Washington 1:100,000 (69 MB); Oregon OGDC-8 (119 MB); parts of Idaho, Montana and eastern Washington (USGS OFR 2005-1235, 73 MB).

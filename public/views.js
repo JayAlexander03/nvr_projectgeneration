@@ -25,7 +25,7 @@ export const isOnAtFirst = (view, group) => (['faults', 'samples'].includes(grou
 // a setting, and has no usual one. `least` null stands for the room the ranking itself asks for; `near` 3 is up to 1 km.
 export const USUAL = {
   rank: 'evidence', near: 3, days: 90, least: null, top: false, carried: false, shut: false, also: [], // ranked ground
-  operations: true, earlier: false, older: true, span: 1, year: null, who: null, type: '', tier: '', // recent staking
+  step: 90, operations: true, earlier: false, older: true, span: 1, year: null, who: null, type: '', tier: '', // recent staking
   fallingList: 'closed', fallingWhen: 'recent', fallingFree: false, // falling open
   onlyOpen: false, // open ground and lands
   years: 10, pastHidden: false, // closed claims by company
@@ -33,7 +33,7 @@ export const USUAL = {
 };
 export const SETTINGS = {
   ranked: ['rank', 'near', 'days', 'least', 'top', 'carried', 'shut', 'also', 'media'],
-  staking: ['days', 'operations', 'earlier', 'older', 'span', 'year', 'who', 'type', 'tier'],
+  staking: ['step', 'operations', 'earlier', 'older', 'span', 'year', 'who', 'type', 'tier'],
   falling: ['fallingList', 'fallingWhen', 'fallingFree', 'type', 'tier'],
   lands: ['onlyOpen'],
   rocks: ['media', 'strength'],
@@ -45,6 +45,14 @@ export const SETTINGS = {
 // 0 was the usual setting and was kept without being chosen, so a 0 without the mark is not taken for a choice.
 export const MARK = 2; // kept with the settings from then on
 export const nearOf = ({ near, mark }) => ([1, 2, 3, 4].includes(near) || (near === 0 && mark >= MARK) ? near : USUAL.near);
+
+// The period of Ranked ground, `days`, and the length of a step of Recent staking, `step`, from what the browser kept. Until 2 January 2027
+// one number held for both, so a step that was never kept starts as that number.
+const PERIODS = [30, 90, 180, 365];
+export const periodsOf = ({ days, step }) => {
+  const own = (x, otherwise) => (PERIODS.includes(x) ? x : otherwise);
+  return { days: own(days, USUAL.days), step: own(step, own(days, USUAL.step)) };
+};
 
 // Geochemistry is part of the Geology view, where it starts unfolded, and a layer like the rest elsewhere, where it starts folded: so
 // the choice of the geologist is kept under one name for that view and another for the rest.

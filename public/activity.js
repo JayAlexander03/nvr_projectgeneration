@@ -1,5 +1,6 @@
 // The Activity page: what happened on the ground, one row each, the newest BLM date first; and the archive below it.
 import { atBlm } from '/blm.js';
+import { USUAL, forToday, isFilter, lasting, startOf } from '/activity-choices.js';
 import { AGENCIES } from '/answer.js';
 import { unfoldingRow } from '/rows.js';
 import { namingPanel } from '/naming.js';
@@ -41,14 +42,21 @@ const send = (url, body) => ask(url, { method: 'POST', headers: { 'x-nvr-app': '
 
 // ---------------------------------------------------------------- choices
 
-const USUAL = { kind: 'all', days: '30', holder: '', state: '', commodity: '', least: '5', rows: '25', sort: 'date', dir: 'desc' };
-const KEEP = 'nvr.activity'; // remembered between visits; the text searched for and "new only" are not
+const KEEP = 'nvr.activity';
+const today = () => new Date().toDateString();
 const kept = () => { try { return JSON.parse(localStorage.getItem(KEEP)) ?? {}; } catch { return {}; } };
-const state = { ...USUAL, ...Object.fromEntries(Object.entries(kept()).filter(([key, value]) => key in USUAL && typeof value === 'string')), q: '', onlyNew: false, filedQ: '', filedNew: false };
+// A link can ask for some rows: ?holder=unknown&days=90&least=1&sort=claims, or ?q=NV106...&open=1 for the row of one claim, unfolded.
+const wanted = new URLSearchParams(location.search);
+const { isLeft, ...start } = startOf({ kept: kept(), left: history.state?.activity, link: wanted, today: today() });
+const state = { ...start, onlyNew: false, filedQ: '', filedNew: false };
 const limits = { active: null, filed: 25 }; // rows asked for with "Show more", until a choice changes
 // "Only what is new" is a passing view: the choices from before it come back when it is left.
 let before = null;
-const keep = () => { if (state.onlyNew) return; try { localStorage.setItem(KEEP, JSON.stringify(Object.fromEntries(Object.keys(USUAL).map((key) => [key, state[key]])))); } catch { /* not kept, then */ } };
+const keep = () => {
+  if (state.onlyNew) return;
+  history.replaceState({ ...history.state, activity: forToday(state, today()) }, '');
+  try { localStorage.setItem(KEEP, JSON.stringify(lasting(state))); } catch { /* not kept, then */ }
+};
 
 const STEPS = ['25', '50', '100', 'all'];
 const nextStep = (rows) => STEPS[Math.min(STEPS.indexOf(String(rows)) + 1, STEPS.length - 1)];
@@ -259,7 +267,7 @@ let latest = null;
 let asked = 0;
 let filedAsked = 0;
 const said = (message, bad = false) => { $('said').textContent = message; $('said').className = 'said' + (bad ? ' bad' : ''); };
-const isFiltered = () => state.kind !== 'all' || state.holder || state.state || state.commodity || state.q || state.onlyNew || state.least !== USUAL.least;
+const isFiltered = () => state.q || state.onlyNew || Object.keys(USUAL).some((key) => isFilter(key) && state[key] !== USUAL[key]);
 
 function drawChoices({ states, commodities } = latest) {
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', String(b.dataset.kind === state.kind));
@@ -365,7 +373,7 @@ searches('q', 'q', changed);
 searches('filed-q', 'filedQ', () => { state.filedNew = false; limits.filed = 25; refreshFiled(); });
 $('choices').addEventListener('submit', (event) => event.preventDefault());
 $('clear').addEventListener('click', () => {
-  Object.assign(state, state.onlyNew ? before : { ...USUAL, days: state.days, rows: state.rows, sort: state.sort, dir: state.dir }, { q: '', onlyNew: false });
+  Object.assign(state, state.onlyNew ? before : { ...USUAL, ...lasting(state) }, { q: '', onlyNew: false });
   before = null;
   $('q').value = '';
   changed();
@@ -375,17 +383,9 @@ $('more').addEventListener('click', () => { limits.active = nextStep(limits.acti
 $('filed-more').addEventListener('click', () => { limits.filed = nextStep(limits.filed); refreshFiled(); });
 $('archive').addEventListener('toggle', () => { if ($('archive').open) refreshFiled(); });
 
-// A link can ask for some rows: ?holder=unknown&days=90&least=1&sort=claims, or ?q=NV106...&open=1 for the row of one claim, unfolded.
-// Such a view is passing: what was remembered stays until a choice is made.
-const wanted = new URLSearchParams(location.search);
-if ([...wanted.keys()].length > 0) {
-  Object.assign(state, USUAL);
-  const offered = { days: ['7', '30', '90'], holder: ['unknown', 'inferred', 'named', 'differs'], least: ['1', '5', '10', '20', '50'], sort: ['date', 'activity', 'company', 'claims'] };
-  for (const [key, values] of Object.entries(offered)) if (values.includes(wanted.get(key))) state[key] = wanted.get(key);
-  state.q = $('q').value = (wanted.get('q') ?? '').slice(0, 100);
-}
-drawChoices({ states: [], commodities: [] }); // as remembered, also when the first reading fails
+$('q').value = state.q;
+drawChoices({ states: [], commodities: [] }); // also when the first reading fails
 await refresh(true);
-if (wanted.get('open') === '1' && latest?.rows.length > 0) $('table').querySelector('.fold')?.click();
+if (!isLeft && wanted.get('open') === '1' && latest?.rows.length > 0) $('table').querySelector('.fold')?.click();
 // Seen: what is new is counted from here at the next visit. The marks of this one stay.
 if (latest?.built) send('/api/activity/look', { upTo: latest.readAt }).then(({ fresh }) => document.dispatchEvent(new CustomEvent('activity-seen', { detail: { fresh } }))).catch(() => {});

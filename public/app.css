@@ -416,7 +416,7 @@ main.activity .tabs { display: flex; flex-wrap: wrap; flex: 1 0 100%; gap: 6px; 
 main.activity .tabs button { min-height: 40px; padding: 0 16px; border: 1px solid var(--line); background: transparent; color: var(--ink); width: auto; }
 main.activity .tabs button[aria-pressed="true"] { border-color: var(--contour); background: var(--contour); color: var(--on-contour); }
 main.activity #news { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 8px; }
-main.activity #news button, .count-line .plain { min-height: 32px; padding: 0; text-decoration: underline; width: auto; }
+main.activity #news button, main.rules #summary button, .count-line .plain { min-height: 32px; padding: 0; text-decoration: underline; width: auto; }
 .count-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; font-size: 15px; }
 .count-line #shown { flex: 1 1 320px; }
 .count-line select { width: auto; margin-left: 6px; }

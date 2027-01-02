@@ -74,6 +74,23 @@ test('a saved "no, show all evidence" from before it had to be chosen gives way 
   assert.match(page, /near: nearOf\(saved\)/);
 });
 
+test('Ranked ground and Recent staking each have a period of their own', async () => {
+  const { SETTINGS, USUAL, backToUsual, periodsOf } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(PUBLIC, 'views.js'), 'utf8')));
+  assert.deepEqual(periodsOf({}), { days: USUAL.days, step: USUAL.step });
+  assert.deepEqual(periodsOf({ days: 180 }), { days: 180, step: 180 }, 'kept while one number held for both');
+  assert.deepEqual(periodsOf({ days: 30, step: 365 }), { days: 30, step: 365 });
+  assert.deepEqual(periodsOf({ days: 31, step: 'x' }), { days: 90, step: 90 });
+  const state = { ...USUAL, days: 30, step: 365, layers: {}, ticks: {}, overlays: {} };
+  backToUsual(state, 'staking');
+  assert.deepEqual([state.days, state.step], [30, 90], 'the period of the other view stays');
+  assert.ok(SETTINGS.ranked.includes('days') && !SETTINGS.staking.includes('days'));
+  const page = fs.readFileSync(path.join(PUBLIC, 'explorer.js'), 'utf8');
+  assert.match(page, /days: state\.days, step: state\.step,/, 'both are kept');
+  assert.match(page, /LINKED = \[[^\]]*'days', 'step'/, 'a link sets either for its visit only');
+  assert.ok(!page.includes('lastText()'), 'the period is always named');
+  assert.match(page, /const days = inStaking\(\) \? state\.step : state\.days;/, 'a report goes by the period of its view');
+});
+
 test('geochemistry keeps one choice of folding for Geology and one for the other views', async () => {
   const { panelKey } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(PUBLIC, 'views.js'), 'utf8')));
   assert.deepEqual([panelKey('geochemistry', 'rocks'), panelKey('geochemistry', 'ranked'), panelKey('geochemistry', ''), panelKey('land', 'ranked')], ['geochemistry', 'geochemistry-elsewhere', 'geochemistry-elsewhere', 'land']);

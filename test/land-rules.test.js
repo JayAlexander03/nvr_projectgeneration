@@ -363,6 +363,18 @@ test('the page lists every layer with its reading, and finds areas and cases by 
   assert.equal(data.categories.find((c) => c.category === 'BLM:*Pending').n, 1);
   assert.equal(data.special.find((c) => c.item === 'Read Area').most, 'conditional');
   assert.equal(data.special.find((c) => c.item === 'CACA105843824').label, 'El Mirage');
+  // What the owner decided before the page is told apart, also where the ground stays in doubt.
+  assert.deepEqual([acec.decided, data.categories.find((c) => c.category === 'wilderness').decided], [true, false]);
+  const mirage = async () => { const { special } = (await send('/api/rules')).data; const c = special.find((x) => x.item === 'CACA105843824'); return [c.basis, c.decided]; };
+  const was = (await db.query("SELECT effect, reviewed, plat_note FROM land.withdrawal_case_rule WHERE case_number = 'CACA105843824'")).rows[0];
+  const now = (reviewed, platNote, effect = 'open') => db.query("UPDATE land.withdrawal_case_rule SET reviewed = $1, plat_note = $2, effect = $3, plat_effect = CASE WHEN $2::text IS NULL THEN NULL ELSE 'closes' END WHERE case_number = 'CACA105843824'", [reviewed, platNote, effect]);
+  await now(true, 'The plat may close it.');
+  assert.deepEqual(await mirage(), ['doubt', true]);
+  await now(false, 'The plat may close it.');
+  assert.deepEqual(await mirage(), ['doubt', false]);
+  await now(true, null);
+  assert.deepEqual(await mirage(), ['yours', true]);
+  await now(was.reviewed, was.plat_note, was.effect);
   assert.equal(data.rules[0].label, 'Areas of Critical Environmental Concern (ACEC), Nevada');
   assert.equal(data.undecided.length, 1);
   assert.deepEqual((await send('/api/rules/find?q=alph')).data.map((x) => x.item), ['Alpha']);

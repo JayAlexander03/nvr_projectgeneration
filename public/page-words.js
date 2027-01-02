@@ -18,6 +18,15 @@ export function evidenceText({ samples, records, kinds }) {
   ].filter(Boolean).join('; '));
 }
 
+// What the owner has decided: the settings made on the page, and the layers and cases settled before it or by answering the app, which are
+// marked "Your choice" in the lists.
+export function decisionsText(settings, earlier) {
+  const own = settings > 0 ? plural(settings, 'setting') + ' of your own in force' : null;
+  if (earlier === 0) return own ? own + '.' : 'You have no setting of your own: every layer counts as the app reads it.';
+  const before = plural(earlier, 'layer or case counts', 'layers and cases count') + ' as you decided earlier, marked "Your choice"';
+  return (own ? own + ', and ' : '') + before + '. Everything else counts as the app reads it.';
+}
+
 // --------------------------------------------------------- Data health
 
 export const isBad = (status) => status === 'failed' || status === 'interrupted';

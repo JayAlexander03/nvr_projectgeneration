@@ -1,4 +1,4 @@
-import { evidenceText } from '/page-words.js';
+import { decisionsText, evidenceText } from '/page-words.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -108,7 +108,7 @@ const table = (heads, rows, name) => el('div', { className: 'scroll' }, el('tabl
 
 // What the app read by itself and the geologist can still change; what a law closes for good is apart.
 const isToCheck = (c) => c.basis === 'draft' && c.most !== 'closed';
-const CHOICES = { all: () => true, check: isToCheck, doubt: (c) => c.basis === 'doubt', mine: (c) => c.layer === 'area' || Boolean(ruleOf(c)?.setting) };
+const CHOICES = { all: () => true, check: isToCheck, doubt: (c) => c.basis === 'doubt', mine: (c) => c.layer === 'area' || c.decided || Boolean(ruleOf(c)?.setting) };
 const stateName = (code) => data.states.find((s) => s.code === code)?.name ?? code;
 // A layer with a change not applied yet is never out of sight.
 function passes(c) {
@@ -125,14 +125,14 @@ function listOf(id, cs, name) {
   const [why, n] = [...shared].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
   const once = why && n > 3 && n >= cs.length / 3 ? why : null; // not the law of a few places, which would read as that of all
   const isCut = cs.length > FIRST + 2 && !whole.has(id);
-  // A doubt, a setting and a change are in sight wherever they stand.
-  const must = (c) => c.basis === 'doubt' || drafts.has(key(c)) || touched.has(key(c)) || Boolean(ruleOf(c)?.setting);
+  // A doubt, a decision, a setting and a change are in sight wherever they stand.
+  const must = (c) => c.basis === 'doubt' || c.decided || drafts.has(key(c)) || touched.has(key(c)) || Boolean(ruleOf(c)?.setting);
   const shown = isCut ? cs.filter((c, i) => i < FIRST || must(c)) : cs;
   const all = isCut ? el('button', { type: 'button', className: 'plain show-all' }, 'Show all ' + number.format(cs.length)) : null;
   all?.addEventListener('click', () => { whole.add(id); drawLists(); const row = $('content').querySelector('[data-list="' + id + '"] tbody').rows[FIRST]; row.tabIndex = -1; row.focus({ preventScroll: true }); });
   const share = isCut && id === 'unchecked' ? cs.slice(0, FIRST).reduce((sum, c) => sum + (c.acres ?? 0), 0) / cs.reduce((sum, c) => sum + (c.acres ?? 0), 0) : 0;
   const box = el('div', {}, once ? el('p', { className: 'note' }, 'Unless a line says otherwise: ' + once) : null, table(HEADS, shown.map((c) => line(c, { once })), name),
-    share > 0 || shown.length > FIRST && isCut ? el('p', { className: 'note' }, [share > 0 ? 'The ' + FIRST + ' largest have ' + Math.floor(share * 100) + '% of the acres.' : null, isCut && shown.length > FIRST ? 'The last ' + (shown.length - FIRST === 1 ? 'one is' : (shown.length - FIRST) + ' are') + ' shown for a doubt, a setting or a change.' : null].filter(Boolean).join(' ')) : null, all);
+    share > 0 || shown.length > FIRST && isCut ? el('p', { className: 'note' }, [share > 0 ? 'The ' + FIRST + ' largest have ' + Math.floor(share * 100) + '% of the acres.' : null, isCut && shown.length > FIRST ? 'The last ' + (shown.length - FIRST === 1 ? 'one is' : (shown.length - FIRST) + ' are') + ' shown for a doubt, a decision of yours or a change.' : null].filter(Boolean).join(' ')) : null, all);
   box.dataset.list = id;
   return box;
 }
@@ -144,7 +144,7 @@ function line(c, { follow = 'As read', once = null } = {}) {
     el('th', { scope: 'row' }, c.label, c.state && c.layer !== 'area' ? el('span', { className: 'note small' }, data.states.find((s) => s.code === c.state)?.name ?? c.state) : null,
       c.layer === 'withdrawal' && c.item ? el('span', { className: 'note small' }, c.item) : null),
     el('td', {}, el('span', { className: now?.setting ? 'replaced' : null }, readingText(c)), now?.setting ? el('strong', {}, ' ' + NAMES[now.setting]) : null),
-    el('td', {}, tag(c.basis), el('span', { className: 'why' + (c.why === once ? ' note' : '') }, c.why === once ? 'As said above.' : c.why), reasonOf(c)),
+    el('td', {}, tag(c.basis), c.decided && c.basis !== 'yours' ? [' ', tag('yours')] : null, el('span', { className: 'why' + (c.why === once ? ' note' : '') }, c.why === once ? 'As said above.' : c.why), reasonOf(c)),
     el('td', { className: 'size' }, c.acres != null ? acres(c.acres) : '', c.n != null && c.n > 1 ? el('span', { className: 'note small' }, plural(c.n, c.layer === 'withdrawal' ? 'case' : 'area')) : null, mapLink(c)),
     el('td', {}, picker(c, { follow }), wholeBox(c)));
 }
@@ -302,7 +302,7 @@ function drawLook() {
   const known = new Set(all.map(key));
   all.push(...extra((r) => !known.has(key(r))).map((r) => ({ ...r, basis: 'yours' })));
   const n = (choice) => all.filter(CHOICES[choice]).length;
-  for (const [choice, text] of [['check', 'Not checked yet'], ['doubt', 'In doubt'], ['mine', 'With a setting of mine']]) $('finder-choice').querySelector('[value="' + choice + '"]').textContent = text + ' (' + number.format(n(choice)) + ')';
+  for (const [choice, text] of [['check', 'Not checked yet'], ['doubt', 'In doubt'], ['mine', 'Decided by me']]) $('finder-choice').querySelector('[value="' + choice + '"]').textContent = text + ' (' + number.format(n(choice)) + ')';
   $('finder-choice').value = look.choice;
   $('finder-clear').hidden = !isLooking();
   $('finder-said').textContent = isLooking() ? number.format(all.filter(passes).length) + ' of ' + number.format(all.length) + ' layers, cases and areas match. They are listed below.' : number.format(all.length) + ' layers, cases and areas, in the three lists below.';
@@ -525,8 +525,11 @@ const drawError = (message) => { if (!$('drafts').hidden) { drawDrafts(); $('dra
 
 function draw() {
   const w = data.waiting;
-  const n = data.rules.length;
-  $('summary').textContent = (n === 0 ? 'You have no setting of your own: every layer counts as the app reads it.' : plural(n, 'setting') + ' of your own in force.');
+  // Decided in answer to a question of the app, before or beside this page. Where a setting replaces one, the setting is counted.
+  const earlier = [...data.categories, ...data.special.map(caseRow)].filter((c) => c.decided && !ruleOf(c)?.setting).length;
+  const show = el('button', { type: 'button', className: 'plain' }, 'Show them');
+  show.addEventListener('click', () => { touched.clear(); Object.assign(look, { text: '', choice: 'mine' }); $('finder-text').value = ''; drawLists(); $('finder').scrollIntoView(); $('finder-choice').focus({ preventScroll: true }); });
+  $('summary').replaceChildren(decisionsText(data.rules.length, earlier), ...(data.rules.length + earlier > 0 ? [' ', show] : []));
   const stuck = w.waits && !w.running; // cut off or failed: it is taken up again by itself
   if (stuck) $('notice').textContent = 'Your last change is saved but not worked out yet. The app tries again by itself; Data health shows what went wrong. You can undo it.';
   else if (w.waits || w.running) $('notice').textContent = w.waits ? 'Your last change is being worked out' + (w.land_states.length > 0 ? ' for ' + w.land_states.join(', ') : '') + '. The map and the ranked ground follow in some minutes.' : 'A sync is running. Settings can be changed when it has finished.';

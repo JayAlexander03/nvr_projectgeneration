@@ -101,7 +101,7 @@ The view of the Explorer that shows the land rules at work: ground likely open i
 An area set apart, such as an ACEC or a wilderness, joined to one piece with one name. Parts more than about 10 km apart are shown as areas of their own.
 
 **Rule**
-A setting of the owner over a land layer, made on the Rules page: Closed, Metals only, Conditional or Open. A layer without one counts as the app reads its source and the law.
+A setting of the owner over a land layer, made on the Rules page: Closed, Metals only, Conditional or Open. A layer without one counts as the owner decided earlier (marked "Your choice") or, where nothing was decided, as the app reads its source and the law.
 
 **National, State and Special case**
 How far a rule reaches: every state, one state, or one named area or withdrawal. A State case replaces a National one, a Special case replaces both.

@@ -222,11 +222,12 @@ function createRules(pool, { sync, arcgis }) {
       }
       if (s.layer === 'designation') {
         const [label, basis, why] = KINDS[s.category] ?? [s.category, 'source', ''];
-        return { ...base, label, basis, why };
+        return { ...base, label, basis, why, decided: basis === 'yours' };
       }
       const t = types.find((x) => x.category === s.category);
-      return { ...base, label: typeName(s.category, t?.name), basis: t?.reviewed ? 'yours' : 'draft', why: t?.note ?? (s.category.startsWith('BLM:') ? 'BLM\'s own entry for each case decides; where it has none, it counts as closed.' : 'Counts as closed until its orders are read.'), perCase: true };
+      return { ...base, label: typeName(s.category, t?.name), basis: t?.reviewed ? 'yours' : 'draft', decided: Boolean(t?.reviewed), why: t?.note ?? (s.category.startsWith('BLM:') ? 'BLM\'s own entry for each case decides; where it has none, it counts as closed.' : 'Counts as closed until its orders are read.'), perCase: true };
     });
+    // `decided`: settled by the owner before this page or in answer to the app. A doubt can be: open with a warning, by the owner's word.
     const special = [
       ...sizes.filter((s) => s.layer === 'designation' && s.item !== '').map((s) => {
         const law = named.find((x) => x.name === s.item)?.law;
@@ -240,7 +241,7 @@ function createRules(pool, { sync, arcgis }) {
         const s = sizes.find((x) => x.layer === 'withdrawal' && x.item === c.item);
         const cap = capOf('withdrawal', c.category);
         const [most, lock] = c.shut && cap[0] === 'open' ? LAW_READ : cap;
-        return { layer: 'withdrawal', category: c.agency + ':case', item: c.item, level: c.level, state: c.state, ...(s ? at(s) : { reading: null }), most, lock, label: c.title ?? c.item, basis: c.plat_note ? 'doubt' : c.reviewed ? 'yours' : 'law', why: c.plat_note ?? c.note };
+        return { layer: 'withdrawal', category: c.agency + ':case', item: c.item, level: c.level, state: c.state, ...(s ? at(s) : { reading: null }), most, lock, label: c.title ?? c.item, basis: c.plat_note ? 'doubt' : c.reviewed ? 'yours' : 'law', decided: c.reviewed, why: c.plat_note ?? c.note };
       }),
     ];
     return {

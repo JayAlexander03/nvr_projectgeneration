@@ -243,7 +243,8 @@ The views of the Explorer:
 - Dark stripes mean likely open and nothing else, broken where partly claimed; white lines, evidence on ground not open. Red ground is closed, except in Recent staking. All shared colours stand in `public/colours.js`.
 - No zoom numbers in notes: "Zoom in to see them" (`data-from`, or `closer` in `public/explorer.js`).
 - One name for doubtful ground, "May not be open". "Conditional" is only the setting on the Rules page.
-- A link sets the map for that visit only; the owner's own settings are kept. Filters that narrow Recent staking are not remembered, so nothing stays hidden unseen.
+- A link sets the map for that visit only; the owner's own settings are kept. Filters that narrow Recent staking or Activity are not remembered, so nothing stays hidden unseen; on Activity they come back on the way back from another page, the same day. Periods, order and number of rows are remembered.
+- Ranked ground and Recent staking each have a period of their own (`days` and `step` in `public/explorer.js`); a report goes by that of its view.
 - A layer a view cannot draw is not listed there. Ticks are kept per view.
 
 ## 7. Architecture
@@ -347,7 +348,7 @@ Search the file for a heading; most carry their date there.
 | Claim monitoring, Companies, Activity | Phase 2, claim monitoring: survey and foundations; Companies page; Companies corrected; Alerts; Alerts that help to choose, and closeness on the cards; Activity page; The Activity page; Notices and Plans of Operations; Acceptance checks of Phase 2; The app keeps itself fresh |
 | Rankings | Phase 3, prospectivity; The owner's vision for the map and commodities; Ranked ground; Evidence near new staking, and the whole block; Only the strongest evidence; The best blocks in view; Pieces without section lines are ranked by squares |
 | Views of the Explorer | Explorer; Recent staking; Recent staking in steps; Open ground and lands; Geophysics overlays; Geology: rock units and faults; More detailed geologic maps; Falling open page and closed-claims sync; Activity and Falling open join the Explorer; Closed claims by company |
-| The panel, the report and words on screen | A shorter Explorer; A simpler panel; One meaning for each colour and stripe; The report, the menu and the other pages; Layers that belong to the view; A click takes the quarter section; Safer answers; Search; Wording, colours and folding; Back to usual settings; The signs cleared up; Simpler pages without losing information; Five steps after the second evaluation; Third evaluation; Claims the map does not show |
+| The panel, the report and words on screen | A shorter Explorer; A simpler panel; One meaning for each colour and stripe; The report, the menu and the other pages; Layers that belong to the view; A click takes the quarter section; Safer answers; Search; Wording, colours and folding; Back to usual settings; The signs cleared up; Simpler pages without losing information; Five steps after the second evaluation; Third evaluation; Claims the map does not show; Periods, filters and decisions |
 | Candidates | Phase 4: survey; Phase 4: candidates; From a report to a candidate; The whole block from the report |
 | HANDOFF.md before it was shortened | Section 2, Where things stand; Section 3, Database: running; Section 4, How the owner wants to work; Section 5, Decisions; Section 6, Pages; Section 7, Architecture; Section 8, Phases; Section 11, Open items; Section 12, Risks to keep in view |
 
@@ -382,7 +383,7 @@ None of these blocks the work.
 7. AZGS mine files (AzMILS) at mininginfo.azgs.arizona.edu answered 503 on 26 December. They mostly repeat MRDS; try again some day.
 8. The USGS file of heavy mineral concentrates answers no program. It could be downloaded by hand and loaded; only 434 samples are held.
 9. Should a token for the Central Bank of Chile ever be set, check its first sync against the bank's own page: it was tested with made-up answers only.
-10. **Found by the evaluation of 2 January 2027, proposed and not yet agreed** (evidence in docs/history.md, "Third evaluation"; its first group is built, "Claims the map does not show"): (a) a period of its own for Ranked ground; filters of Activity not remembered; the Rules headline should count earlier decisions; (b) legal descriptions and the county in exported files.
+10. **Found by the evaluation of 2 January 2027, proposed and not yet agreed** (evidence in docs/history.md, "Third evaluation"; its two groups are built, "Claims the map does not show" and "Periods, filters and decisions"): legal descriptions and the county in exported files.
 11. Known and left: township NV210470N0450E0 has no outline and no colour zoomed out; two claims whose texts name townships over 100 km apart (CA106788658, NV106861013; the description wins); a State setting follows a mapped piece across a state line; the cobalt zone at Clear Creek, Idaho, is drawn closed.
 
 ## 12. Risks to keep in view
