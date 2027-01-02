@@ -34,7 +34,7 @@ On 1 January 2027 the database (10 GB) held 606,129 active claims, 585,793 of th
 1,171,897 sections; 46,984 withdrawal cases of BLM and 2,969 of the Forest Service; 88 sources in use.
 
 **What has hardly been used yet:** no candidate is saved, no setting of the Rules page was ever made, no holder was named by
-hand, and all 209 companies are still provisional. The last steps of the workflow are tested, not lived with.
+hand, and all 247 companies are still provisional. The last steps of the workflow are tested, not lived with.
 
 ### Files
 
@@ -380,7 +380,7 @@ None of these blocks the work.
 3. **After 15 January 2027** look at Amargosa, NVNV106391927, whose withdrawal ends then.
 4. The sync that Windows starts has not yet done a whole weekly round without help: see that the one of about 7 January does.
 5. Closed land the app still misses ("Closed land the app still misses", "Strips along wild rivers"): Carson City, about 15,600 acres; rivers under study, 16 U.S.C. 1280(b); part of the Wyoming oil shale land; sales, exchanges and classifications, a BLM layer the app does not read.
-6. Proposed in the review of 1 January 2027: one research pass over the 76 untracked stakers with 100 or more new claims in 12 months inside the 11 states.
+6. The 76 untracked stakers with 100 or more new claims in 12 months were looked up on 2 January 2027: [docs/untracked-stakers-2027-01-02.csv](docs/untracked-stakers-2027-01-02.csv), 42 with a company behind them. Loaded the same day on the owner's word, as provisional companies; the rows are in `docs/claimant-company-review.csv` too. The 34 others stay untracked.
 7. AZGS mine files (AzMILS) at mininginfo.azgs.arizona.edu answered 503 on 26 December. They mostly repeat MRDS; try again some day.
 8. The USGS file of heavy mineral concentrates answers no program. It could be downloaded by hand and loaded; only 434 samples are held.
 9. Should a token for the Central Bank of Chile ever be set, check its first sync against the bank's own page: it was tested with made-up answers only.

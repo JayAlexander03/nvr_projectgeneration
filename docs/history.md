@@ -1127,6 +1127,16 @@ The last proposal of the third evaluation, asked for by the owner: in the GeoJSO
   cell; one that begins within 200 m is named as near, because the lines are no survey. Checked against the county BLM's listings name for 71,763 claims: 99.8% agree, and most of the rest name the county next to it.
 - **Shapefile**: a field holds 254 letters. A longer description ends with how many sections are left out; every cell has its own in the second layer, and the GeoJSON and KML have it whole.
 
+### Untracked stakers looked up and loaded, 2 January 2027
+
+- The 76 claimant names linked to no company, with 100 or more claims entered in 12 months in the 11 states: filings, releases and annual reports read by six researchers, each row tried by
+  three checkers. 33 confirmed (a source names the claimant as the company's), 9 identified (project, county and block names agree), 34 without a parent. The 42 hold 8,744 of the 15,033 new claims, each name counted for itself.
+- The checkers overturned three "nothing found": Osbourne Minerals is Dateline Resources', Tethered Gold is London BTC Company's, Flasher is Fulcrum Lithium's.
+- Market values are of late December 2026, at US$0.693 for a Canadian and US$0.65 for an Australian dollar.
+- BCM Resources trades as B in Canada, like Barrick in New York, and the loader knows a company by its ticker: written `B.V`.
+- Loaded on the owner's word: 38 companies added and 4 that were there given a claimant, 247 in all. Claims of a large company 223,583 to 226,257, of a tracked one 126,602 to 134,978, untracked 184,611 to 173,561.
+  The closeness list gained 638 rows and lost none (11,631 changed); sections within 1 km of new claims of 12 months 17,576 to 17,682.
+
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 
 - **Free to copy, as vectors**: Nevada 1:250,000 (USGS Data Series 249, `pubs.usgs.gov/ds/2007/249/downloads/249.zip`, 184 MB; about 1.75 times the areas of the present map in a test box); Washington 1:100,000 (69 MB); Oregon OGDC-8 (119 MB); parts of Idaho, Montana and eastern Washington (USGS OFR 2005-1235, 73 MB).
