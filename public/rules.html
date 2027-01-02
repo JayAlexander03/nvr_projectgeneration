@@ -14,9 +14,9 @@
     <a href="/explorer.html">Explorer</a>
     <a href="/activity.html">Activity</a>
     <a href="/candidates.html">Candidates</a>
-    <a href="/companies.html">Companies</a>
+    <a href="/companies.html" class="apart">Companies</a>
     <a href="/commodities.html">Commodities</a>
-    <a href="/rules.html" class="apart" aria-current="page">Rules</a>
+    <a href="/rules.html" aria-current="page">Rules</a>
     <a href="/data-health.html">Data health</a>
   </nav>
 </header>
@@ -25,6 +25,7 @@
   <section class="status" aria-labelledby="headline">
     <div>
       <h1 id="headline">Rules</h1>
+      <p id="asks"></p>
       <p id="summary">Reading the rules.</p>
     </div>
   </section>
@@ -36,23 +37,23 @@
       <div id="undecided-list"></div>
     </section>
     <section aria-labelledby="how-title">
-      <h2 id="how-title">How the rules work</h2>
+      <p>Closed is never counted as open. Conditional counts as open and carries a warning.</p>
+      <details><summary><h2 id="how-title">How the rules work</h2></summary>
       <p>A State setting replaces a National one, and a Special setting replaces both. Where different layers lie on the same ground, the strictest still wins, unless an area you added decides that ground.</p>
       <p class="note">A State setting follows each mapped piece of a layer, by the state it mostly lies in.</p>
-      <p class="note">Closed is never counted as open. Conditional counts as open and carries a warning. A lock marks land that a law closes for good: it cannot be opened here. What a law closes in one named place goes no further than Conditional.</p>
+      <p class="note">A lock marks land that a law closes for good: it cannot be opened here. What a law closes in one named place goes no further than Conditional.</p>
+      </details>
     </section>
     <section id="finder" aria-labelledby="finder-title">
       <h2 id="finder-title">Find a layer or a case</h2>
       <form id="finder-form" class="controls" autocomplete="off">
         <label>Find <input id="finder-text" type="search" placeholder="Name, case number or law"></label>
-        <label>Show
-          <select id="finder-choice">
-            <option value="all">All</option>
-            <option value="check">Not checked yet</option>
-            <option value="doubt">In doubt</option>
-            <option value="mine">Decided by me</option>
-          </select>
-        </label>
+        <div id="finder-choice" class="tabs" role="group" aria-label="Show">
+          <button type="button" data-choice="all">All</button>
+          <button type="button" data-choice="doubt">In doubt</button>
+          <button type="button" data-choice="mine">Decided by me</button>
+          <button type="button" data-choice="check">Not checked yet</button>
+        </div>
       </form>
       <div class="count-line"><p id="finder-said" class="note" role="status"></p><button id="finder-clear" type="button" class="plain" hidden>Clear filters</button></div>
     </section>
@@ -62,16 +63,17 @@
       <div id="national-list"></div>
     </section>
     <section id="state" aria-labelledby="state-title">
-      <h2 id="state-title">2. State cases</h2>
+      <details id="state-fold"><summary><h2 id="state-title">2. State cases</h2> <span id="state-sum" class="note"></span></summary>
       <p class="note">These replace a National setting within one state.</p>
       <div id="state-list"></div>
-      <form id="state-add" class="add-rule"></form>
+      <details class="adding"><summary>Add a State setting</summary><form id="state-add" class="add-rule"></form></details>
+      </details>
     </section>
     <section id="special" aria-labelledby="special-title">
       <h2 id="special-title">3. Special cases</h2>
       <p class="note">One named area or one case. These replace both State and National settings.</p>
       <div id="special-list"></div>
-      <form id="special-add" class="add-rule"></form>
+      <details class="adding"><summary>Add a Special setting</summary><form id="special-add" class="add-rule"></form></details>
     </section>
     <details id="own">
       <summary><h2 id="own-title">Add an area of your own</h2></summary>

@@ -35,7 +35,10 @@ const blm = (answers) => {
 
 test('the weeks compared are whole ones, Monday to Sunday, before the copy', () => {
   const labels = (at) => windowsBefore(new Date(at)).map((w) => w.label);
-  assert.deepEqual(labels('2026-12-31T13:00:00Z'), ['2026-12-21 to 2026-12-27', '2026-12-14 to 2026-12-20', 'since 2026-12-28', 'all active claims']);
+  // BLM publishes a day's claims into the next one: neither the day of the copy nor the one before it is compared.
+  assert.deepEqual(labels('2026-12-31T13:00:00Z'), ['2026-12-21 to 2026-12-27', '2026-12-14 to 2026-12-20', '2026-12-28 to 2026-12-29', 'all active claims']);
+  assert.equal(labels('2026-12-30T13:00:00Z')[2], '2026-12-28');
+  for (const early of ['2026-12-28T13:00:00Z', '2026-12-29T13:00:00Z']) assert.deepEqual(labels(early).slice(2), ['all active claims']);
   assert.equal(labels('2026-12-28T00:10:00Z')[0], '2026-12-21 to 2026-12-27'); // a Monday
   assert.equal(labels('2026-12-27T23:00:00Z')[0], '2026-12-14 to 2026-12-20'); // a Sunday
 });
@@ -44,7 +47,7 @@ test('a copy that agrees passes, and says its figures', async () => {
   const service = blm([60, 31, 10, 101]);
   const r = await syncChecks(db, service, AT);
   assert.equal(r.status, 'ok', r.message);
-  assert.match(r.message, /2026-12-21 to 2026-12-27 60 and 60; 2026-12-14 to 2026-12-20 30 and 31; since 2026-12-28 10 and 10; all active claims 100 and 101/);
+  assert.match(r.message, /2026-12-21 to 2026-12-27 60 and 60; 2026-12-14 to 2026-12-20 30 and 31; 2026-12-28 to 2026-12-29 10 and 10; all active claims 100 and 101/);
   assert.match(r.message, /20 largest stakers agree/);
   const figures = readFigures(r.message);
   assert.deepEqual([figures.copied, figures.periods.map((p) => [p.here, p.blm, p.isOff])], ['2026-12-31', [[60, 60, false], [30, 31, false], [10, 10, false], [100, 101, false]]]);

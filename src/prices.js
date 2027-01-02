@@ -180,6 +180,7 @@ async function readMarket(db, ready, now) {
   );
   // Sections with ranked ground, as many as the map draws, of every commodity followed, whether or not it has a price here.
   const ground = !(await require('./sync/targets').isBuilt(db)) ? null : Object.fromEntries((await require('./ranked').rankedGround(db)).map((r) => [r.code, r.sections]));
+  const near = ground && await require('./ranked').nearGround(db);
   // How the last reading of a source went, and when it last went well.
   const reading = async (source) => {
     const last = (await db.query("SELECT status, message FROM meta.sync_run WHERE source_code = $1 AND status <> 'running' ORDER BY id DESC LIMIT 1", [source])).rows[0];
@@ -199,7 +200,7 @@ async function readMarket(db, ready, now) {
     return day && (!day.old || !average || (average.old && day.day >= average.day)) ? day : average;
   }).filter(Boolean);
   const [daily, monthly] = [await reading('bcch_prices'), await reading('wb_prices')];
-  return { daily: { ready, ...daily }, monthly, ground, spans: SPANS.map(([key, label]) => ({ key, label })), prices };
+  return { daily: { ready, ...daily }, monthly, ground, near, spans: SPANS.map(([key, label]) => ({ key, label })), prices };
 }
 
 module.exports = { readPrices, changedSeries, SERIES, MARKET, MONTHLY, OLD_DAYS };

@@ -178,10 +178,7 @@ test('the page sorts, filters, limits and exports', async () => {
 test('a later run adds what is new, names holders, and keeps the number and the place of a row', async () => {
   assert.match((await syncActivity(db)).message, /^0 new stakings \(0 claims new in all\), 0 township days with closed claims, 0 new Notices and Plans, 0 cases no longer listed\./);
   const [block, spr, zed] = [await rowOf('A1'), await rowOf('U1'), await rowOf('U3')];
-  assert.deepEqual((await post('/api/activity/' + block + '/file')).data, { filed: true });
-  assert.deepEqual((await post('/api/activity/' + spr + '/file')).data, { filed: true });
-  assert.deepEqual((await post('/api/activity/' + zed + '/file')).data, { filed: true });
-  assert.deepEqual((await page('&show=filed')).filed, 4);
+  assert.equal((await post('/api/activity/' + block + '/file')).status, 404, 'a row files itself');
   // The listing names the block of SPR and of ZED: they touch and are of one holder, so they are one staking. A claim is entered late in Big Gold's block.
   await hold('U1', who.big); await hold('U2', who.big); await hold('U3', who.big);
   await claim('A6', 37, 3, who.big);
@@ -198,15 +195,16 @@ test('a later run adds what is new, names holders, and keeps the number and the 
   assert.equal((await rows('SELECT 1 FROM app.activity WHERE id = $1', [zed])).length, 0);
   const d = await page();
   const grown = d.rows.find((r) => r.id === block);
-  assert.deepEqual([...brief(grown), grown.isNew], ['staking', 'Big Gold', 4, daysAgo(40), daysAgo(36), true], 'back from the archive, since a claim was added');
+  assert.deepEqual([...brief(grown), grown.isNew], ['staking', 'Big Gold', 4, daysAgo(40), daysAgo(36), true], 'news, since a claim was added');
   assert.deepEqual((await send('/api/activity/' + block)).data.closed, 1);
   const filed = (await page('&show=filed')).rows;
-  assert.deepEqual(filed.map((r) => [r.id, r.holder, r.n, r.isLate]).slice(0, 1), [[spr, 'Big Gold', 3, true]], 'a name alone leaves a filed row filed, and says so');
+  const named = d.rows.find((r) => r.id === spr);
+  assert.deepEqual([named.holder, named.n, named.isNew], ['Big Gold', 3, true], 'a name learnt is news');
   assert.deepEqual(filed.find((r) => r.caseNumber === 'C4').isLate, true, 'a case listed after its 90 days is news in the archive');
-  assert.deepEqual([d.late, d.fresh], [2, 2]);
+  assert.deepEqual([d.late, d.fresh], [1, 3]);
   assert.deepEqual(d.rows.filter((r) => r.kind === 'closed').map((r) => [r.n, r.isNew]), [[2, true], [2, false]]);
-  assert.equal((await page('&new=1')).rows.length, 2);
-  assert.equal((await send('/api/activity/count')).data.fresh, 2);
+  assert.equal((await page('&new=1')).rows.length, 3);
+  assert.equal((await send('/api/activity/count')).data.fresh, 3);
 });
 
 test('what is new is counted from the last visit, and its marks stay for this one', async () => {
@@ -215,7 +213,7 @@ test('what is new is counted from the last visit, and its marks stay for this on
   assert.equal((await post('/api/activity/look', { upTo: 'x' })).status, 400);
   await db.query("UPDATE app.activity_state SET looked_at = looked_at - interval '2 hours', marks_from = marks_from - interval '2 hours'");
   assert.deepEqual((await post('/api/activity/look', { upTo: readAt })).data, { fresh: 0 });
-  assert.equal((await page()).fresh, 2, 'opened again within the hour: the same visit');
+  assert.equal((await page()).fresh, 3, 'opened again within the hour: the same visit');
   await db.query("UPDATE app.activity_state SET looked_at = looked_at + interval '1 millisecond' - interval '0 hours', marks_from = looked_at");
   assert.equal((await page()).fresh, 0);
 });
@@ -231,23 +229,21 @@ test('the first reading of a visit has the marks of that visit', async () => {
   await db.query('UPDATE app.activity SET news_at = NULL');
 });
 
-test('a row is filed by its age, and one brought back after that stays', async () => {
-  const old = await rowOf('O1');
-  assert.deepEqual((await post('/api/activity/' + old + '/restore')).data, { filed: false });
-  assert.ok((await page()).rows.some((r) => r.id === old));
-  assert.ok(!(await send('/api/activity?days=30&least=1')).data.rows.some((r) => r.id === old));
-  await sync();
-  assert.ok((await page()).rows.some((r) => r.id === old), 'also after a sync');
-  await post('/api/activity/' + old + '/file');
-  // One filed early and brought back is filed by its age again.
+test('a row is filed by its age alone, and the largest stakings stand above whatever order the table has', async () => {
   const young = await rowOf('A5');
-  await post('/api/activity/' + young + '/file'); await post('/api/activity/' + young + '/restore');
-  assert.deepEqual(await rows('SELECT filed FROM app.activity WHERE id = $1', [young]), [{ filed: null }]);
-  await db.query('UPDATE app.activity SET last_day = last_day - 71 WHERE id = $1', [young]);
+  const was = (await rows('SELECT last_day::text AS day FROM app.activity WHERE id = $1', [young]))[0].day;
+  await db.query('UPDATE app.activity SET last_day = last_day - 100 WHERE id = $1', [young]);
   assert.ok((await page('&show=filed')).rows.some((r) => r.id === young));
-  await sync();
-  assert.ok((await page()).rows.some((r) => r.id === young));
-  for (const [path, want] of [['999999/file', 404], ['x/file', 404], ['candidates/999999/file', 404]]) assert.equal((await post('/api/activity/' + path)).status, want, path);
+  assert.ok(!(await page()).rows.some((r) => r.id === young));
+  await db.query('UPDATE app.activity SET last_day = $2 WHERE id = $1', [young, was]);
+  const d = await page('&sort=date');
+  const bySize = d.rows.filter((r) => r.kind === 'staking').map((r) => r.n).sort((x, y) => y - x);
+  assert.deepEqual(d.largest.map((r) => r.n), bySize.slice(0, 5));
+  assert.ok(d.largest.every((r) => r.kind === 'staking'));
+  const first = d.largest[0];
+  assert.deepEqual((await page('&q=' + encodeURIComponent(first.holder))).largest.filter((r) => r.holder !== first.holder), [], 'under the same choices');
+  assert.deepEqual([(await page('&kind=closed')).largest, (await page('&show=filed')).largest], [[], []]);
+  for (const [path, want] of [['candidates/999999/file', 404], ['candidates/x/file', 404]]) assert.equal((await post('/api/activity/' + path)).status, want, path);
   assert.equal((await send('/api/activity/999999')).status, 404);
 });
 
@@ -347,24 +343,22 @@ test('a block that splits when part of it is named, and blocks that join, keep t
   await sync();
   assert.notEqual(await rowOf('W1'), await rowOf('W2'));
   const block = await rowOf('V0');
-  await post('/api/activity/' + block + '/file');
-  const about = async (serial) => (await rows('SELECT id::int AS id, n, filed, news_at IS NOT NULL AND news_at > now() - interval \'20 seconds\' AS news, late_at IS NOT NULL AS late FROM app.activity WHERE id = $1', [await rowOf(serial)]))[0];
+  const about = async (serial) => (await rows('SELECT id::int AS id, n, news_at IS NOT NULL AND news_at > now() - interval \'20 seconds\' AS news, late_at IS NOT NULL AS late FROM app.activity WHERE id = $1', [await rowOf(serial)]))[0];
   await db.query('UPDATE app.activity SET news_at = NULL, late_at = NULL');
-  // The smaller part is named: a row of its own, filed as the block was, and said to have news.
+  // The smaller part is named: a row of its own, and said to have news.
   await hold('V3', who.lone); await hold('V4', who.lone);
   await sync();
   const part = await about('V3');
-  assert.deepEqual([part.id === block, part.n, part.filed, part.news, part.late], [false, 2, true, true, true]);
-  assert.deepEqual(await about('V0'), { id: block, n: 3, filed: true, news: false, late: false });
-  // The rest is named too, and one of the two rows had been brought back: the joined row is not hidden.
-  await post('/api/activity/' + part.id + '/restore');
+  assert.deepEqual([part.id === block, part.n, part.news, part.late], [false, 2, true, false]);
+  assert.deepEqual(await about('V0'), { id: block, n: 3, news: false, late: false });
+  // The rest is named too.
   for (const s of ['V0', 'V1', 'V2']) await hold(s, who.lone);
   await sync();
   const whole = await about('V0');
-  assert.deepEqual([whole.id, whole.n, whole.filed, whole.news], [block, 5, null, true]);
+  assert.deepEqual([whole.id, whole.n, whole.news], [block, 5, true]);
 });
 
-test('a hidden name is said to be hidden, a case listed again says so, and a row in use by a sync is not waited for', async () => {
+test('a hidden name is said to be hidden, and a case listed again says so', async () => {
   await closedClaim('H1', 3, B, 0);
   await hold('H1', who.hidden).catch(() => {});
   await db.query("INSERT INTO claims.past_claim (id, serial, party_id, was_open) SELECT 2, 'H1', id, true FROM claims.past_party");
@@ -374,10 +368,4 @@ test('a hidden name is said to be hidden, a case listed again says so, and a row
   assert.deepEqual(d.rows.filter((r) => r.kind === 'closed' && r.detail.places[0].label === 'T27N R48E').map((r) => [r.holderKind, r.holder]), [['private', null]]);
   assert.ok(d.rows.filter((r) => r.kind === 'operation_gone').every((r) => r.detail.listedAgain === true));
   assert.ok((await page('&q=' + encodeURIComponent('T27N R48E, NV'))).rows.length > 0);
-  const id = d.rows[0].id;
-  await db.query('BEGIN');
-  await db.query('UPDATE app.activity SET n = n WHERE id = $1', [id]);
-  assert.equal((await post('/api/activity/' + id + '/file')).status, 409);
-  await db.query('ROLLBACK');
-  assert.equal((await post('/api/activity/' + id + '/file')).status, 200);
 });

@@ -6,6 +6,9 @@ const { lastFailure } = require('./due-log');
 const { LOCK_KEY, getSetting } = require('./sync/run');
 const { STEPS, isReady } = require('./sync/steps');
 const { readFigures } = require('./sync/checks');
+const { LAND_INPUTS } = require('./sync/scores');
+const { landAge } = require('./land-age');
+const { waiting } = require('./migrations');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -97,11 +100,26 @@ const ROUTINE = [
   /^[\d,]+ have no closing date and are in the reports only\.$/,
   /^[\d,]+ in neither list of BLM are still in a claim listing and count as active\.$/,
   /^[\d,]+ could not be placed\.$/,
+  /^Open ground with evidence, in sections: ([a-z][^,.;]* [\d,]+(, |\.$))+$/,
   // The source that failed is told by itself.
   /^The last sync of .+ failed; this uses the copy before it\.$/,
 ];
 // One sentence not known as routine is enough to show the whole report: a new warning is never tucked away.
-const isRoutine = (message) => Boolean(message) && message.split(/(?<=\.) (?=[A-Z\d])/).every((sentence) => ROUTINE.some((known) => known.test(sentence)));
+const newsIn = (message) => (message ?? '').split(/(?<=\.) (?=[A-Z\d])/).filter((sentence) => sentence !== '' && !ROUTINE.some((known) => known.test(sentence)));
+const isRoutine = (message) => Boolean(message) && newsIn(message).length === 0;
+
+// Warnings about the claims or closed land that leave the ground closed, or concern a few records. Any other may let ground look open.
+const KEEPS_CLOSED = [
+  /^Kind not recognised, still closed: /,
+  /^[\d,]+ (cases )?have no rule yet, so it is not decided whether they close land\.$/, // counted as closed until then
+  /^Types not seen before, counted as closing /,
+  /^Segregation wordings without a rule: /,
+  /^The Forest Service gave [\d,]+ withdrawals a new id; /,
+  /^\d+ of \d+ records changed at the source during the read\.$/,
+  /^\d+ records repeated a serial number\.$/,
+  /^\d+ claims could not be given a state\.$/,
+];
+const canLookOpen = (sentences) => sentences.some((sentence) => !KEEPS_CLOSED.some((known) => known.test(sentence)));
 
 async function readHealth(db, now = new Date()) {
   const locked = await isSyncLocked(db);
@@ -142,9 +160,13 @@ async function readHealth(db, now = new Date()) {
   return {
     backup: backupState(),
     scheduledFailure: lastFailure(),
+    age: await landAge(db, now.getTime()),
+    hasDraft: (await waiting(db)).drafts.length > 0,
     checks: goodBySource.has('copy_checks') ? { ...goodBySource.get('copy_checks'), figures: readFigures(goodBySource.get('copy_checks').message) } : null,
     sources: sources.rows.map((s) => {
       const step = stepBySource.get(s.code);
+      const isLand = LAND_INPUTS.includes(s.code);
+      const news = goodBySource.get(s.code)?.status === 'warning' ? newsIn(goodBySource.get(s.code).message) : [];
       return {
         ...s,
         built: Boolean(step) && (isReady(STEPS[step.name]) || goodBySource.has(s.code)),
@@ -153,6 +175,10 @@ async function readHealth(db, now = new Date()) {
         isDue: step ? step.isDue : false,
         latest: latestBySource.get(s.code) || null,
         lastGood: goodBySource.get(s.code) || null,
+        // Where it fails, ground that was claimed or closed since can look open.
+        isLand,
+        news,
+        opens: isLand && canLookOpen(news),
         isRoutine: goodBySource.get(s.code)?.status === 'warning' && isRoutine(goodBySource.get(s.code).message),
       };
     }),

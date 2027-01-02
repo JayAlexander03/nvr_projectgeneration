@@ -21,7 +21,7 @@ const { createCandidates } = require('./candidates');
 const { find } = require('./find');
 const { exportCandidate } = require('./export');
 const { createRules } = require('./rules-page');
-const { readActivity, exportActivity, readRow, setFiled, setAlertFiled, noteLook, newCount } = require('./activity');
+const { readActivity, exportActivity, readRow, setAlertFiled, noteLook, newCount } = require('./activity');
 const { findNames } = require('./namings');
 const { createAppState } = require('./app-state');
 const { stepsDue } = require('./weekly-start');
@@ -374,9 +374,6 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
   });
 
   for (const [word, filed] of [['file', true], ['restore', false]]) {
-    app.post('/api/activity/:id/' + word, async (req, res) => {
-      res.json(await setFiled(db, whole(req.params.id), filed));
-    });
     // The alerts about candidates, above the table.
     app.post('/api/activity/candidates/:id/' + word, async (req, res) => {
       res.json(await setAlertFiled(db, whole(req.params.id), filed));

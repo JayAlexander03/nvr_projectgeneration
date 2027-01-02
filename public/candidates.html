@@ -15,9 +15,9 @@
     <a href="/explorer.html">Explorer</a>
     <a href="/activity.html">Activity</a>
     <a href="/candidates.html" aria-current="page">Candidates</a>
-    <a href="/companies.html">Companies</a>
+    <a href="/companies.html" class="apart">Companies</a>
     <a href="/commodities.html">Commodities</a>
-    <a href="/rules.html" class="apart">Rules</a>
+    <a href="/rules.html">Rules</a>
     <a href="/data-health.html">Data health</a>
   </nav>
 </header>
@@ -54,7 +54,12 @@
         </label>
       </form>
       <div id="list"></div>
-      <p class="actions"><a class="button" href="/explorer.html?outline=new">New candidate, in the Explorer</a></p>
+      <p class="actions" id="new"><a class="button" href="/explorer.html?outline=new">New candidate, in the Explorer</a></p>
+      <div id="none" hidden>
+        <p class="actions"><a class="button" href="/explorer.html?colour=ranked&amp;near=3&amp;days=90">Start from the best blocks near new claims</a></p>
+        <p class="note">Open a block from the list in the Explorer, then use Outline the block, at the foot of its report.</p>
+        <p><a href="/explorer.html?outline=new">Or outline by hand</a>: pick 40-acre cells on the map, then save them.</p>
+      </div>
     </section>
 
     <section id="detail" aria-labelledby="detail-title" hidden>

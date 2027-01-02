@@ -71,3 +71,43 @@ test('the folded tables say in a line what matters', () => {
   assert.equal(words.checksLine({ status: 'warning', figures: null }).isWrong, true);
   assert.equal(words.checksLine(null).isWrong, false);
 });
+
+test('Data health sorts what it knows by what it asks', () => {
+  const all = (more = {}) => ({ backup: { at: '2027-01-05T06:00:00Z', folder: 'D:/Backups' }, scheduledFailure: null, runs: [], sources: [claims()], ...more });
+  const read = (more, sync = {}) => { const { todo, know, notes } = words.attentionOf(all(more), sync, NOW); return [todo, know, notes].map((list) => list.map((x) => x.title)); };
+  const copy = { status: 'ok', finished_at: '2026-12-25T12:00:00Z' };
+  assert.deepEqual(read(), [[], [], []]);
+  // A list of mines that is down asks nothing; closed land or claims that could not be read do.
+  const down = (code, more) => source(code, { latest: { status: 'failed', message: 'ECONNRESET' }, lastGood: copy, ...more });
+  const title = (code) => code + ': could not be updated, so the copy of 25 December 2026 is in use.';
+  assert.deepEqual(read({ sources: [claims(), down('mines_wy')] }), [[], [title('mines_wy')], []]);
+  assert.deepEqual(read({ sources: [claims(), down('blm_withdrawals', { isLand: true })] }), [[title('blm_withdrawals')], [], []]);
+  assert.match(words.attentionOf(all({ sources: [down('blm_withdrawals', { isLand: true })] }), {}, NOW).todo[0].text, /can look open/);
+  assert.deepEqual(read({ sources: [source('x', { latest: null, lastGood: null })] })[0], ['x: not loaded yet.']);
+  // Worked out long ago, though the claims and the closures came in: the bar marks it, so the page names it.
+  const late = (claimsLate) => read({ age: { claims: { isLate: claimsLate, days: 10 }, closures: { isLate: false }, ground: { isLate: true, days: 12 } } })[0];
+  assert.deepEqual([late(false), late(true)], [['The likely open ground was last worked out 12 days ago.'], ['The active claims are 10 days old.']]);
+  // What a warning says stands in its line; what is routine, apart.
+  const warns = (code, message, more) => source(code, { latest: { status: 'warning' }, lastGood: { ...copy, status: 'warning', message }, ...more });
+  const whole = '12 areas. Kind not recognised, still closed: A Place.';
+  const { know: [line] } = words.attentionOf(all({ sources: [warns('areas', whole, { news: ['Kind not recognised, still closed: A Place.'] })] }), {}, NOW);
+  assert.deepEqual([line.title, line.text], ['areas: Kind not recognised, still closed: A Place.', 'The whole report: ' + whole]);
+  assert.deepEqual(read({ sources: [warns('areas', 'New, and open until its law is read: A Place.', { news: ['New, and open until its law is read: A Place.'], opens: true })] }), [['areas: New, and open until its law is read: A Place.'], [], []]);
+  assert.deepEqual(read({ sources: [warns('grid', '12 areas.', { isRoutine: true, news: [] })] }), [[], [], ['grid.']]);
+  assert.deepEqual(read({ sources: [warns('copy_checks', 'Short.')], checks: { figures: { periods: [{ label: '2026-12-21 to 2026-12-27', here: 90, blm: 190, isOff: true }], rest: 'Rest.' } } })[0], ['The copy of the claims differs from BLM.']);
+  // The app itself.
+  assert.deepEqual(read({ backup: { at: null, folder: 'x' }, hasDraft: true, age: { claims: { isLate: true, days: 10 }, closures: { isLate: true, days: 11, title: 'Wilderness' } } }, { lastError: 'no room' })[0],
+    ['An update of the database is not finished.', 'The last sync stopped before its end.', 'The active claims are 10 days old.', 'The closed land is 11 days old (Wilderness).', 'There is no backup of the database.']);
+  assert.equal(read({ backup: { at: '2027-01-01T06:00:00Z', folder: 'x' } })[0].length, 1);
+  const failure = { at: '2027-01-04T05:30:00Z', message: 'docker' };
+  assert.equal(read({ scheduledFailure: failure })[0].length, 1);
+  const settled = read({ scheduledFailure: failure, runs: [{ status: 'ok', started_at: '2027-01-04T08:00:00Z', finished_at: '2027-01-04T08:10:00Z' }] });
+  assert.deepEqual([settled[0].length, settled[1].length], [0, 1]);
+  assert.equal(words.asksText({ todo: [], know: [] }), 'Nothing for you to do.');
+  assert.equal(words.asksText({ todo: [1], know: [1, 2] }), '1 thing for you to do. 2 things to know.');
+});
+
+test('the Rules page says first that nothing has to be set', () => {
+  assert.equal(words.asksOf(0), 'Nothing has to be set.');
+  assert.equal(words.asksOf(1), 'Nothing has to be set. 1 question for you.');
+});

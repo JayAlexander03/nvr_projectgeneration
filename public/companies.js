@@ -38,11 +38,16 @@ function money(usd) {
 const span = (days) => (days === 365 ? 'the last 12 months' : 'the last ' + days + ' days');
 
 async function ask(url, method = 'GET', body) {
-  const reply = await fetch(url, {
-    method,
-    headers: { 'x-nvr-app': '1', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let reply;
+  try {
+    reply = await fetch(url, {
+      method,
+      headers: { 'x-nvr-app': '1', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('The app is not answering. Start it with: npm start');
+  }
   const data = await reply.json().catch(() => ({}));
   if (!reply.ok) throw new Error(data.error || 'The app did not answer (' + reply.status + ').');
   return data;
@@ -173,8 +178,9 @@ function headCells() {
 function drawRanking() {
   const d = ranking;
   const t = d.totals;
-  $('summary').replaceChildren(claims(t.open) + '. BLM entered ' + count(t.recent) + ' of them in ' + span(d.days) + ' before the last copy (since ' + date(t.recentSince) + ') and ' + count(t.alt) + ' in ' + span(d.altDays) +
-    ' (since ' + date(t.altSince) + '). No holder is known yet for ' + count(t.unheldRecent) + ' and ' + count(t.unheldAlt) + ' of those. ', ...(t.unheldRecent > 0 ? [OPTIONAL + ' ', el('a', { href: '/activity.html?holder=unknown&days=90&sort=claims' }, 'Look one up on Activity')] : []));
+  $('summary').replaceChildren(plural(t.recent, 'claim') + ' entered in ' + span(d.days) + (t.unheldRecent > 0 ? ', ' + count(t.unheldRecent) + ' of them with no holder yet, so they count for no one below. ' : '. '),
+    ...(t.unheldRecent > 0 ? [el('a', { href: '/activity.html?holder=unknown&days=90&sort=claims', title: OPTIONAL }, 'Look one up on Activity')] : []));
+  $('window-note').textContent = 'In all ' + claims(t.open) + '. Counted back from the last copy: ' + span(d.days) + ' since ' + date(t.recentSince) + ', and ' + span(d.altDays) + ' since ' + date(t.altSince) + ', in which ' + count(t.alt) + ' were entered, ' + count(t.unheldAlt) + ' of them with no holder yet.';
   document.querySelector('#show option[value="doubt"]').textContent = 'Companies in doubt (' + count(d.stakers.filter(SHOWS.doubt).length) + ')';
 
   ranked = rankStakers(d.stakers, view);

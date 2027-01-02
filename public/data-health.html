@@ -14,9 +14,9 @@
     <a href="/explorer.html">Explorer</a>
     <a href="/activity.html">Activity</a>
     <a href="/candidates.html">Candidates</a>
-    <a href="/companies.html">Companies</a>
+    <a href="/companies.html" class="apart">Companies</a>
     <a href="/commodities.html">Commodities</a>
-    <a href="/rules.html" class="apart">Rules</a>
+    <a href="/rules.html">Rules</a>
     <a href="/data-health.html" aria-current="page">Data health</a>
   </nav>
 </header>
@@ -25,6 +25,7 @@
   <section class="status" aria-labelledby="headline">
     <div>
       <h1 id="headline">Checking the data</h1>
+      <p id="asks" role="status"></p>
       <p id="summary"></p>
     </div>
     <button id="run-sync" type="button" disabled>Run sync</button>
@@ -36,11 +37,14 @@
   </section>
 
   <div id="content" hidden>
-    <section id="attention" aria-labelledby="attention-title" hidden>
-      <h2 id="attention-title">Needs attention</h2>
-      <ul id="attention-list"></ul>
+    <section id="todo" aria-labelledby="todo-title" hidden>
+      <h2 id="todo-title">For you to do</h2>
+      <ul id="todo-list" class="items"></ul>
     </section>
-    <p id="settled" class="note" hidden></p>
+    <section id="know" aria-labelledby="know-title" hidden>
+      <h2 id="know-title">To know</h2>
+      <ul id="know-list" class="items"></ul>
+    </section>
     <details id="notes" hidden><summary></summary><ul id="notes-list"></ul></details>
 
     <section aria-labelledby="states-title">

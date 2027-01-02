@@ -208,7 +208,7 @@ Who decided and when stands in brackets; without them it is a default of the app
 | Legal description and county | In every file of a candidate, as BLM writes them (owner, 2 January 2027). Ground the app divided itself is called approximate; a piece without a quarter is told by its acres only. A county line within 200 m is named. An aid to look up the plat and the county records, never a location notice |
 | Later conflict | After each sync a new claim or closure marks the candidate and raises an alert; the app never changes an outline (owner, 25 December) |
 | Candidate statuses | Candidate, Reviewing, then Project or Rejected; changed by hand, with comments |
-| Activity page | In place of alerts (owner, 31 December). One row per staking: claims of one holder within 50 m of each other, entered within a week of the first. Those of no tracked company show from 5 claims until asked for all. Filed after 90 days or by hand, never deleted; filing by hand stays. In the app only, no messages sent |
+| Activity page | In place of alerts (owner, 31 December). One row per staking: claims of one holder within 50 m of each other, entered within a week of the first. Those of no tracked company show from 5 claims until asked for all. Filed by itself after 90 days, never by hand and never deleted (owner, 2 January 2027; the column `filed` of `app.activity` is no longer read). Only an alert about a candidate is filed by hand. In the app only, no messages sent |
 | Commodity of a staking | Stated by BLM's Notice or Plan, or "nearby" from at least two kinds of evidence on open ground within 1 km. BLM never says what a claim is staked for |
 | How minerals are held | Staked, leased, sold, or depends on the kind (`app.mineral`). Leased and sold ones have no ranking and no outline, and say why |
 | Prices | Yearly from the USGS, monthly from the World Bank (CC BY). They rank nothing. Releases are never mixed, a changed layout is refused |
@@ -218,12 +218,12 @@ Who decided and when stands in brackets; without them it is a default of the app
 | Page | What it shows and does |
 | --- | --- |
 | Explorer | The map, and the start page. Pick a view and a commodity; click for the report; search for a place, mine, company or claim; outline and save a candidate. `More settings` holds the rest, and "Back to usual settings" names what is not as usual and undoes it |
-| Activity | Stakings, closed claims, Notices and Plans by BLM's date, in rows that unfold. "New" counts from the last visit. Name a holder after looking a claim up at BLM; file; export. Alerts about candidates stand on top |
+| Activity | Stakings, closed claims, Notices and Plans by BLM's date, in rows that unfold, the newest first, under the five largest stakings of the period (owner, 2 January 2027). "New" counts from the last visit. Name a holder after looking a claim up at BLM; export. Alerts about candidates stand on top. Holder, state, commodity and smallest staking stand under More filters, whose line names what is set |
 | Candidates | Saved outlines as a board or table, with evidence, open acres, room, nearest new claim and warnings; status, comments, export. Left as it is until two or three are saved |
 | Companies | Stakers ranked over 90 days and 12 months; a page per staker with its stakings; tag names to a parent company; correct a company; names given by hand |
-| Commodities | Prices and how they moved; the minerals followed, added or removed, and the names in the records that count. Removing one hides it and keeps its candidates |
-| Rules | What every land layer counts as, and why; what counts as evidence. A change is previewed, applied and can be undone. Nothing has to be set: the app reads each layer by itself, cautious where unsure |
-| Data health | Whether the data is fresh, the checks against BLM's own counts, the backup, every source. Run sync reads what is due or failed; the small second choice reads everything |
+| Commodities | Prices and how they moved, and how many sections lie near new claims, as the map opens with them (`nearGround` in `src/ranked.js`); the minerals not followed under one line that names the largest rise and fall. The minerals followed, added or removed, and the names in the records that count. Removing one hides it and keeps its candidates |
+| Rules | What every land layer counts as, and why; what counts as evidence. A change is previewed, applied and can be undone. Nothing has to be set, and the page says so first: the app reads each layer by itself, cautious where unsure |
+| Data health | Whether the owner has anything to do. "For you to do", "To know" and the folded routine notes are sorted by `attentionOf` in `public/page-words.js`: claims or closed land that could not be read, and warnings about them that are not known to leave the ground closed (`KEEPS_CLOSED` in `src/health.js`), are always the first. Whether the data is fresh, the checks against BLM's own counts, the backup, every source. Run sync reads what is due or failed; the small second choice reads everything |
 
 The views of the Explorer:
 
@@ -370,7 +370,7 @@ None of these blocks the work.
 5. How the mineral ownership codes were read: [docs/mineral-code-review.md](docs/mineral-code-review.md), first the national grasslands (question 10). A landman should confirm the patent rules ("Federal minerals in Nevada, Arizona, California and Idaho").
 6. How each mineral is held, and whether 17 plain nonmetals should go on counting as metals with a warning (`app.mineral`).
 7. Two defaults: Wyoming's trace code `T` (6 records, not counted) and rare earths in phosphate rock (30 records, counted).
-8. After a few weeks of the Activity page: is the first view, 30 days and stakings from 5 claims, right? Is filing by hand used at all?
+8. After a few weeks of the Activity page: is the first view, 30 days and stakings from 5 claims, right?
 9. One sample export of BLM's Serial Number Index report. An import could then be designed; it may also place the claims that have no location.
 10. The 96 claims on undivided blocks are not placed: show them, marked as a block?
 11. Only if uranium or vanadium is added: is 500 ppm uranium the right floor for an analysis in Wyoming's list, and should vanadium as a by-product stay uncounted?

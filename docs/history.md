@@ -1160,10 +1160,10 @@ The last proposal of the third evaluation, asked for by the owner: in the GeoJSO
 - BLM's exchanges, `Land_Tenure/Exchanges_Case_Disp` on the same server, show land that came back to the government; four cases matched notes on two plats.
 - No open map of federal minerals was found for AZ, CA, ID and NV. The Forest Service "Mineral Rights" file covers forest parcels only, and marks some 390,000 acres of forest in those four states whose minerals someone else owns.
 
-### Fourth evaluation, 2 January 2027 (its first two groups are built, migration 078)
+### Fourth evaluation, 2 January 2027 (its first three groups are built, migration 078)
 
 61 findings, each checked a second time, in four groups: 1 trust; 2 a calmer Explorer and report; 3 calmer other pages; 4 speed and upkeep.
-Groups 3 and 4 are proposed, not ordered.
+Group 4 is proposed, not ordered.
 
 Group 1, what let ground look open, or a warning go unseen:
 
@@ -1188,6 +1188,18 @@ Group 2, a calmer Explorer and report. Pages only, and one more answer from `rea
 - The Claims group of the layers, with the key of lode, placer and site, starts folded but in Active claims and land managers.
 
 Reviewed by three others than its builder, and their findings checked by three more: eleven held and were corrected, among them a line that said "no mineral record" over records that do not count.
+
+Group 3, the other pages. No migration:
+
+- **Activity** opened on the newest rows, with none of the ten largest stakings of the month in sight. The five largest stand above the table, under the same choices, unless the table is sorted by claims (the owner chose this over sorting). Twelve controls became three and "More filters". The number of small stakings left out is a button that shows them. The owner had the File button removed: no row had ever been filed by hand, so the way to do it is gone too, and rows go by their date alone.
+- **Data health** listed four things under "Needs attention" and none asked for anything. It now opens with "Nothing for you to do" or how many things there are. An old copy of the claims or of closed land and an unfinished update of the database, which only the mark in the bar knew, are named there.
+- **The daily check against BLM** compared days BLM had not finished publishing, so it warned after most syncs (327 here and 523 there for the days since 28 December). The day of the copy and the one before it are left out.
+- **Commodities**: the ten minerals not followed under one line. The ground of each is the number near new claims (2,023 sections for gold, not 98,653), the same as on the map its link opens; the whole number is in the title.
+- **Rules**: 711 words became about 310. How the rules work, the State cases and the forms are folded; the State cases open by themselves while they hold a setting, an area or a change. What four State cases share is said once.
+- **Companies**: one line above the table. A stopped app is told in words, as on the other pages.
+- **Candidates**, while empty, leads to the best blocks near new claims first. **The menu** mutes the four pages that are not daily work.
+
+Reviewed as group 2 was. Four findings held and were corrected. The one that mattered: a warning that lets ground look open, such as a new monument whose law nobody has read, stood under "To know". Any warning about claims or closed land now asks for the owner unless its sentence is known to leave the ground closed (`KEEPS_CLOSED` in `src/health.js`).
 
 ## HANDOFF.md as it stood on 1 January 2027
 

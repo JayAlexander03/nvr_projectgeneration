@@ -1,5 +1,5 @@
 import { unfoldingRow } from '/rows.js';
-import { isBad, lateSources, headlineOf, progressOf, statesLine, checksLine } from '/page-words.js';
+import { isBad, lateSources, headlineOf, progressOf, statesLine, checksLine, attentionOf, asksText, periodText } from '/page-words.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -82,28 +82,16 @@ function drawStatus() {
     : claims(health.states.reduce((sum, s) => sum + s.open, 0)) + ', copied from BLM on ' +
       dateTime(lastGood.finished_at) + '. ' +
       (isLate ? 'A sync is due. ' : due ? 'The next sync is due ' + date(due) + '. ' : '') + 'It starts by itself, within half an hour, while the app is open.' +
-      (hasFailed && !running ? ' What could not be updated is named under Needs attention.' : '');
+      (hasFailed && !running ? ' What could not be updated is named below.' : '');
 }
 
 // Candidates, comments and companies exist only in the database: no sync brings them back.
-function drawBackup(add) {
+function drawBackup() {
   const { at, bytes, folder, error } = health.backup;
   $('backup').textContent = at
     ? 'Last backup ' + dateTime(at) + ', ' + count(Math.round(bytes / 1e6)) + ' MB, in ' + folder + '.'
     : 'No backup in ' + folder + (error ? ' (' + error + ').' : '.');
-  // One that a later sync has made good is told calmly, and in full: it asks nothing of anybody.
-  const missed = health.scheduledFailure;
-  const later = missed && health.runs.find((r) => ['ok', 'warning'].includes(r.status) && new Date(r.started_at) > new Date(missed.at));
-  const isSettled = Boolean(later) && !(sync && sync.lastError) && lateSources(health.sources).length === 0 && !health.sources.some((s) => s.built && !s.often && s.latest?.status === 'interrupted');
-  const isAllWell = !health.sources.some((s) => s.built && (s.isDue || !s.latest || isBad(s.latest.status)));
-  $('settled').hidden = !isSettled;
-  $('settled').textContent = isSettled ? 'The sync that Windows started on ' + dateTime(missed.at) + ' failed, but a later one went through, last on ' + dateTime(later.finished_at) + '.' + (isAllWell ? ' Nothing is due, and there is nothing to do.' : '') + ' What went wrong then: ' + missed.message : '';
-  if (missed && !isSettled) add('The sync that Windows started on ' + dateTime(health.scheduledFailure.at) + ' failed.', 'The app goes on with the data it had. Windows tries again the next day, or use Run sync.', undefined, health.scheduledFailure.message);
-  if (!at) add('There is no backup of the database.', 'Candidates, comments and companies cannot be synced again. Check that the drive is connected, then run: npm run backup');
-  else if (Date.now() - new Date(at) > 3 * 24 * 3600 * 1000) add('The last backup is from ' + date(at) + '.', 'Check that the drive is connected, then run: npm run backup. The file backup.log in ' + folder + ' says what went wrong.');
 }
-
-const periodText = (label) => { const text = label.replace(/\d{4}-\d\d-\d\d/g, (day) => date(day + 'T12:00:00')); return text[0].toUpperCase() + text.slice(1); };
 
 // What the app found when it checked its own copy, after the last sync.
 function drawChecks() {
@@ -127,53 +115,34 @@ function drawChecks() {
 // A fold opens by itself when something in it goes wrong, and after that stays as the reader leaves it.
 const openIfWrong = (id, isWrong) => onChange(id, isWrong, () => { $(id).open = isWrong; });
 
-// What went wrong or asks for a decision, and apart from it, folded, the known gaps and routine notes.
+// What needs the owner; what bears on the data and asks nothing; and folded, the known gaps and routine notes.
 function drawAttention() {
-  const items = [];
-  const notes = [];
-  // What it means for the map comes first; what the source or the program said, last.
-  const add = (title, text, list = items, said = null) => list.push(el('li', {}, el('strong', {}, title), ' ' + text, said ? el('span', { className: 'said-by' }, 'What went wrong: ' + said) : null));
-  drawBackup(add);
-  if (sync && sync.lastError && !sync.running) add('The last sync stopped before its end.', 'The app goes on with the data it had. Run it again.', items, sync.lastError);
-  for (const s of health.sources.filter((x) => x.built)) {
-    if (!s.latest) {
-      add(s.title + ': not loaded yet.', 'Nothing in the app takes it into account.');
-      continue;
-    }
-    const { status, message } = s.latest;
-    if (isBad(status)) {
-      add(s.title + (status === 'failed' ? ': could not be updated.' : ': the update was cut off.'),
-
-        (s.lastGood ? 'The app goes on with the copy of ' + date(s.lastGood.finished_at) + '. The next sync tries again.' : 'There is no earlier copy, so nothing in the app takes it into account. The next sync tries again.'),
-        items, message && message !== 'interrupted' ? message : null);
-    }
-    // The warnings of the data in use, also when a later attempt failed.
-    if (s.lastGood && s.lastGood.status === 'warning') {
-      if (s.isRoutine) add(s.title + '.', s.lastGood.message, notes);
-      else if (s.code === 'copy_checks' && health.checks?.figures) {
-        const { periods, rest } = health.checks.figures;
-        const off = periods.filter((p) => p.isOff).map((p) => periodText(p.label) + ': ' + count(p.here) + ' here, ' + count(p.blm) + ' at BLM.');
-        add(s.title + ': warnings.', [...off, rest].join(' '));
-      } else add(s.title + ': warnings.', s.lastGood.message || '');
-    }
-  }
+  drawBackup();
+  const { todo, know, notes } = attentionOf(health, sync);
   const covered = health.states.filter((s) => s.covered);
   const hidden = (s) => s.no_shape - s.placed;
   const missing = covered.reduce((sum, s) => sum + hidden(s), 0);
   if (missing > 0) {
     const worst = [...covered].filter((s) => hidden(s) > 0)
       .sort((a, b) => hidden(b) / b.open - hidden(a) / a.open).slice(0, 2);
-    add(claims(missing) + (missing === 1 ? ' is' : ' are') + ' not on the map.',
-      'BLM publishes no shape for them and the app found no section to place them on. This counts the ' + covered.length +
-      ' states below. Ground they cover can look open. The largest shares are in ' +
-      worst.map((s) => s.name + ' (' + percent(hidden(s), s.open) + ')').join(' and ') + '.', notes);
-    notes.unshift(notes.pop()); // it bears on what looks open
+    // First, as it bears on what looks open.
+    notes.unshift({ title: claims(missing) + (missing === 1 ? ' is' : ' are') + ' not on the map.',
+      text: 'BLM publishes no shape for them and the app found no section to place them on. This counts the ' + covered.length +
+        ' states below. Ground they cover can look open. The largest shares are in ' +
+        worst.map((s) => s.name + ' (' + percent(hidden(s), s.open) + ')').join(' and ') + '.' });
   }
-  $('attention').hidden = items.length === 0;
-  $('attention-list').replaceChildren(...items);
+  const said = (text) => (text ? el('span', { className: 'said-by' }, 'What went wrong: ' + text) : null);
+  // What to do is said at once; of what is only good to know, the line is in sight and the rest a click away.
+  const open = (x) => el('li', {}, el('strong', {}, x.title), ' ' + x.text, said(x.said));
+  const folded = (x) => (!x.text && !x.said ? el('li', {}, x.title) : el('li', {}, el('details', {}, el('summary', {}, x.title), x.text || null, said(x.said))));
+  onChange('asks', asksText({ todo, know }), () => { $('asks').textContent = asksText({ todo, know }); });
+  for (const [name, items, line] of [['todo', todo, open], ['know', know, folded]]) {
+    $(name).hidden = items.length === 0;
+    onChange(name, items, () => $(name + '-list').replaceChildren(...items.map(line))); // what is unfolded stays so while nothing changes
+  }
   $('notes').hidden = notes.length === 0;
   $('notes').querySelector('summary').textContent = 'Known gaps and routine notes (' + notes.length + ')';
-  $('notes-list').replaceChildren(...notes);
+  $('notes-list').replaceChildren(...notes.map(open));
 }
 
 function drawStates() {
@@ -301,7 +270,8 @@ async function refresh({ reload = false } = {}) {
     // Say nothing about the data that can no longer be checked.
     sync = null;
     $('headline').textContent = 'Data is not available';
-    $('summary').textContent = '';
+    $('summary').textContent = $('asks').textContent = '';
+    drawn.delete('asks');
     $('progress').hidden = true;
     $('content').hidden = true;
     $('run-sync').textContent = 'Run sync';

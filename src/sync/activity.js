@@ -7,7 +7,7 @@
 // no listing names it yet, the claims' own name without its number stands in, as in Recent staking on the map.
 //
 // The stakings of the last year are grouped again on every run, since a holder is named weeks after its claims were entered. A row
-// keeps its number, and with it whether it is filed: the new group takes the row that held most of its claims.
+// keeps its number: the new group takes the row that held most of its claims.
 'use strict';
 
 const { inTransaction } = require('../db');
@@ -168,23 +168,22 @@ async function groupStakings(db, { first, start, day, states }) {
   );
   const known = "holder_kind IN ('company', 'claimant')";
   // News is a claim entered since the last run, or a name learnt for claims whose row had none. Rows can join and split, so the rows its claims
-  // come from decide: a row stays filed by the owner only when all of them were, and comes back when claims were added.
+  // come from decide.
   const done = await db.query(
     `WITH origin AS (
-       SELECT m.id, bool_or(NOT w.${known}) AS from_unknown, bool_and(w.filed IS TRUE) AS all_filed FROM act_member m JOIN act_claim c USING (serial_number) JOIN app.activity w ON w.id = c.was GROUP BY 1
+       SELECT m.id, bool_or(NOT w.${known}) AS from_unknown FROM act_member m JOIN act_claim c USING (serial_number) JOIN app.activity w ON w.id = c.was GROUP BY 1
      ), now_row AS (
-       SELECT r.*, coalesce(co.name, r.holder) AS name, r.${known} AND coalesce(g.from_unknown, false) AS named,
-              CASE WHEN g.all_filed AND r.added = 0 THEN true WHEN a.filed IS FALSE THEN false END AS now_filed
-         FROM act_row r LEFT JOIN origin g USING (id) LEFT JOIN app.activity a USING (id) LEFT JOIN claims.company co ON co.id = r.company_id
+       SELECT r.*, coalesce(co.name, r.holder) AS name, r.${known} AND coalesce(g.from_unknown, false) AS named
+         FROM act_row r LEFT JOIN origin g USING (id) LEFT JOIN claims.company co ON co.id = r.company_id
      )
-     INSERT INTO app.activity AS t (id, kind, first_day, last_day, holder_kind, company_id, holder, inferred, n, geo_state, plss_id, lon, lat, detail, news_at, late_at, filed)
+     INSERT INTO app.activity AS t (id, kind, first_day, last_day, holder_kind, company_id, holder, inferred, n, geo_state, plss_id, lon, lat, detail, news_at, late_at)
      SELECT id, 'staking', first_day, last_day, holder_kind, company_id, name, inferred, n, geo_state, plss_id, lon, lat,
             jsonb_build_object('places', coalesce(places, '[]'), 'townships', townships, 'unplaced', unplaced, 'locatedFrom', ${text('located_from')}, 'locatedTo', ${text('located_to')}),
-            CASE WHEN NOT $1 AND (added > 0 OR named) THEN now() END, CASE WHEN NOT $1 AND (added > 0 OR named) AND coalesce(now_filed, last_day < $2::date - $3::int) THEN now() END, now_filed
+            CASE WHEN NOT $1 AND (added > 0 OR named) THEN now() END, CASE WHEN NOT $1 AND (added > 0 OR named) AND last_day < $2::date - $3::int THEN now() END
        FROM now_row
      ON CONFLICT (id) DO UPDATE SET first_day = EXCLUDED.first_day, last_day = EXCLUDED.last_day, holder_kind = EXCLUDED.holder_kind, company_id = EXCLUDED.company_id, holder = EXCLUDED.holder,
         inferred = EXCLUDED.inferred, n = EXCLUDED.n, geo_state = EXCLUDED.geo_state, plss_id = EXCLUDED.plss_id, lon = EXCLUDED.lon, lat = EXCLUDED.lat, detail = EXCLUDED.detail,
-        news_at = coalesce(EXCLUDED.news_at, t.news_at), late_at = coalesce(EXCLUDED.late_at, t.late_at), filed = EXCLUDED.filed`,
+        news_at = coalesce(EXCLUDED.news_at, t.news_at), late_at = coalesce(EXCLUDED.late_at, t.late_at)`,
     [first, day, fileDays]
   );
   await db.query("DELETE FROM app.activity_claim m USING act_claim c WHERE m.kind = 'staking' AND m.serial_number = c.serial_number");
@@ -221,7 +220,7 @@ async function addClosings(db, { first, start, day, states }) {
     `INSERT INTO app.activity AS t (kind, first_day, last_day, holder_kind, n, geo_state, plss_id, detail, news_at, late_at)
      SELECT 'closed', closed, closed, 'unknown', count(*), min(geo_state), plss_id, '{}', CASE WHEN NOT $1 THEN now() END, CASE WHEN NOT $1 AND closed < $2::date - $3::int THEN now() END
        FROM act_closed GROUP BY plss_id, closed
-     ON CONFLICT (plss_id, last_day) WHERE kind = 'closed' DO UPDATE SET news_at = EXCLUDED.news_at, late_at = coalesce(EXCLUDED.late_at, t.late_at), filed = CASE WHEN t.filed THEN NULL ELSE t.filed END
+     ON CONFLICT (plss_id, last_day) WHERE kind = 'closed' DO UPDATE SET news_at = EXCLUDED.news_at, late_at = coalesce(EXCLUDED.late_at, t.late_at)
      RETURNING id::float8 AS id`,
     [first, day, fileDays]
   );
@@ -305,7 +304,7 @@ const LINK_NAMES = `UPDATE app.activity a SET company_id = l.company_id, holder_
 async function noteNearby(db, { day }) {
   const { groundOf, MOST } = require('../activity'); // here, since that file needs this one
   const fileDays = Number(await getSetting(db, 'activity_file_days'));
-  const ids = (await db.query("SELECT id::float8 AS id FROM app.activity WHERE kind <> 'operation_gone' AND (nearby IS NULL OR filed IS false OR last_day >= $1::date - $2::int) ORDER BY id", [day, fileDays])).rows.map((r) => r.id);
+  const ids = (await db.query("SELECT id::float8 AS id FROM app.activity WHERE kind <> 'operation_gone' AND (nearby IS NULL OR last_day >= $1::date - $2::int) ORDER BY id", [day, fileDays])).rows.map((r) => r.id);
   for (let i = 0; i < ids.length; i += MOST) {
     const part = ids.slice(i, i + MOST);
     const { ranked, possible, ground } = await groundOf(db, part);

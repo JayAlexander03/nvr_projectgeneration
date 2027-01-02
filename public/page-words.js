@@ -18,6 +18,9 @@ export function evidenceText({ samples, records, kinds }) {
   ].filter(Boolean).join('; '));
 }
 
+// What the Rules page asks of the owner.
+export const asksOf = (questions) => 'Nothing has to be set.' + (questions === 0 ? '' : ' ' + plural(questions, 'question') + ' for you.');
+
 // What the owner has decided: the settings made on the page, and the layers and cases settled before it or by answering the app, which are
 // marked "Your choice" in the lists.
 export function decisionsText(settings, earlier) {
@@ -30,7 +33,7 @@ export function decisionsText(settings, earlier) {
 // --------------------------------------------------------- Data health
 
 export const isBad = (status) => status === 'failed' || status === 'interrupted';
-const MANY = 3; // failed sources: up to here they are named under Needs attention and the headline stays calm
+const MANY = 3; // failed sources: up to here they are named under To know and the headline stays calm
 
 // The sources that are late. A source that fails makes what is worked out from it count as due too, for as long as it fails: then only
 // a source past its own day is late.
@@ -74,6 +77,67 @@ export function statesLine(states) {
   return plural(open, 'claim') + ' in ' + plural(covered.length, 'state') + '; ' +
     (missing === 0 ? 'all on the map' : number.format(missing) + (missing === 1 ? ' is' : ' are') + ' not on the map, the largest share in ' + worst.name + ' (' + share(hidden(worst), worst.open) + ')');
 }
+
+const dayFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+const day = (iso) => dayFormat.format(new Date(iso));
+const dayTime = (iso) => day(iso) + ', ' + timeFormat.format(new Date(iso));
+export const periodText = (label) => capital(label.replace(/\d{4}-\d\d-\d\d/g, (at) => day(at + 'T12:00:00')));
+const BACKUP_MS = 3 * 24 * 3600 * 1000; // as src/app-state.js
+
+// What Data health says, sorted by what it asks: `todo` needs the owner, `know` bears on the data and asks nothing, `notes` are known gaps and
+// what each sync says. Each { title, text, said }: the title is in sight, `said` is what the source or the program reported.
+// Where ground can look open because the claims or the closed land could not be read, it is never under `know`.
+export function attentionOf(health, sync, now = new Date()) {
+  const [todo, know, notes] = [[], [], []];
+  const late = lateSources(health.sources, now);
+  const { at, folder } = health.backup;
+
+  if (health.hasDraft) todo.push({ title: 'An update of the database is not finished.', text: 'No sync runs until it is.' });
+  const missed = health.scheduledFailure;
+  if (missed) {
+    // One that a later sync has made good asks nothing.
+    const later = health.runs.find((r) => ['ok', 'warning'].includes(r.status) && new Date(r.started_at) > new Date(missed.at));
+    const isSettled = Boolean(later) && !sync?.lastError && late.length === 0 && !health.sources.some((s) => s.built && !s.often && s.latest?.status === 'interrupted');
+    const title = 'The sync that Windows started on ' + dayTime(missed.at) + ' failed';
+    if (isSettled) know.push({ title: title + ', but a later one went through.', text: 'The last was on ' + dayTime(later.finished_at) + '.', said: missed.message });
+    else todo.push({ title: title + '.', text: 'The app goes on with the data it had. Windows tries again the next day, or use Run sync.', said: missed.message });
+  }
+  if (sync?.lastError && !sync.running) todo.push({ title: 'The last sync stopped before its end.', text: 'The app goes on with the data it had. Run it again.', said: sync.lastError });
+  const old = [health.age?.claims?.isLate && 'The active claims are ' + health.age.claims.days + ' days old.', health.age?.closures?.isLate && 'The closed land is ' + health.age.closures.days + ' days old (' + health.age.closures.title + ').'].filter(Boolean);
+  // As the mark in the bar: older than both, though they came in.
+  if (old.length === 0 && health.age?.ground?.isLate) old.push('The likely open ground was last worked out ' + health.age.ground.days + ' days ago.');
+  for (const title of old) todo.push({ title, text: 'Ground claimed or closed since then can look open. Use Run sync.' });
+  if (!at) todo.push({ title: 'There is no backup of the database.', text: 'Candidates, comments and companies cannot be synced again. Check that the drive is connected, then run: npm run backup' });
+  else if (now - new Date(at) > BACKUP_MS) todo.push({ title: 'The last backup is from ' + day(at) + '.', text: 'Check that the drive is connected, then run: npm run backup. The file backup.log in ' + folder + ' says what went wrong.' });
+
+  for (const s of health.sources.filter((x) => x.built)) {
+    if (!s.latest) { todo.push({ title: s.title + ': not loaded yet.', text: 'Nothing in the app takes it into account. Run sync loads it.' }); continue; }
+    const { status, message } = s.latest;
+    if (isBad(status)) {
+      const title = s.title + (status === 'failed' ? ': could not be updated' : ': the update was cut off') + (s.lastGood ? ', so the copy of ' + day(s.lastGood.finished_at) + ' is in use.' : ', and there is no earlier copy.');
+      const said = message && message !== 'interrupted' ? message : null;
+      const asks = s.isLand || status === 'interrupted' || !s.lastGood;
+      (asks ? todo : know).push({ title, said, text: (s.isLand && s.lastGood ? 'Ground claimed or closed since then can look open. ' : s.lastGood ? '' : 'Nothing in the app takes it into account. ') + (asks ? 'Use Run sync; the next one by itself tries again too.' : 'The next sync tries again.') });
+    }
+    // The warnings of the data in use, also when a later attempt failed.
+    if (s.lastGood?.status !== 'warning') continue;
+    const whole = s.lastGood.message || '';
+    if (s.isRoutine) notes.push({ title: s.title + '.', text: whole });
+    else if (s.code === 'copy_checks') {
+      const off = health.checks?.figures?.periods.filter((p) => p.isOff) ?? [];
+      todo.push({ title: off.length > 0 ? 'The copy of the claims differs from BLM.' : s.title + ': warnings.',
+        text: [...off.map((p) => periodText(p.label) + ': ' + number.format(p.here) + ' here, ' + number.format(p.blm) + ' at BLM.'), off.length > 0 ? health.checks.figures.rest : whole].join(' ') });
+    } else {
+      const news = (s.news ?? []).join(' ') || whole;
+      const rest = news === whole ? '' : 'The whole report: ' + whole;
+      if (s.opens) todo.push({ title: s.title + ': ' + news, text: ['Ground can look open because of it: look it up before you rely on the map there.', rest].filter(Boolean).join(' ') });
+      else know.push({ title: s.title + ': ' + (news || 'warnings.'), text: rest });
+    }
+  }
+  return { todo, know, notes };
+}
+export const asksText = ({ todo, know }) => (todo.length === 0 ? 'Nothing for you to do.' : plural(todo.length, 'thing') + ' for you to do.') + (know.length === 0 ? '' : ' ' + plural(know.length, 'thing') + ' to know.');
 
 // The line of the folded check of the copy, and whether something in it is wrong.
 export function checksLine(run) {

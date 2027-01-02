@@ -7,7 +7,7 @@ const { connect, createPool, inTransaction } = require('../src/db');
 const { createApp } = require('../src/app');
 const { LAND_INPUTS } = require('../src/sync/scores');
 const targets = require('../src/sync/targets');
-const { possibleEvidence, rankedGround } = require('../src/ranked');
+const { possibleEvidence, rankedGround, nearGround } = require('../src/ranked');
 const { rebuildGroups, followGroups } = require('../src/sync/staking-groups');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
@@ -330,6 +330,14 @@ test('evidence near new claims: ranks and room as without it, only the ground fu
   const { ranks, sections } = (await ask({ ring: 1 })).data;
   assert.equal(ranks[1] + ranks[2] + ranks[3], sections);
   assert.deepEqual((await ask({ least: 99999 })).data, { sections: 0, carried: 0, ranks: { 1: 0, 2: 0, 3: 0 }, townships: [] }, 'no block has that much room');
+  // The Commodities page counts for all at once what the map counts for one, as Ranked ground opens with it.
+  await db.query("UPDATE meta.setting SET value = '1' WHERE key = 'target_min_claims'");
+  const usual = await nearGround(pool);
+  await db.query("UPDATE meta.setting SET value = '20' WHERE key = 'target_min_claims'");
+  assert.ok(usual.sections.au > 0);
+  assert.equal(usual.sections.au, (await ask({ ring: usual.ring, days: usual.days })).data.sections);
+  const { USUAL } = await import('data:text/javascript,' + encodeURIComponent(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'views.js'), 'utf8')));
+  assert.deepEqual([usual.ring, usual.days], [USUAL.near, USUAL.days]);
   for (const wrong of [{ commodity: 'xx' }, { commodity: "au' OR 1" }, { days: 91 }, { ring: 0 }, { ring: 5 }, { least: 0 }, { least: '' }]) assert.equal((await ask(wrong)).status, 400, JSON.stringify(wrong));
 });
 

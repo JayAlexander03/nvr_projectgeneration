@@ -1,4 +1,4 @@
-// The Activity page: what happened on the ground, one row each, the newest BLM date first; and the archive below it.
+// The Activity page: what happened on the ground, one row each, the newest BLM date first, under the few largest stakings; and the archive below it.
 import { atBlm } from '/blm.js';
 import { USUAL, forToday, isFilter, lasting, startOf } from '/activity-choices.js';
 import { AGENCIES } from '/answer.js';
@@ -229,10 +229,10 @@ async function undoName(n, button) {
 
 const HEADS = [
   { title: 'BLM date', sort: 'date', first: 'desc' }, { title: 'Activity', sort: 'activity', first: 'asc' }, { title: 'Company', sort: 'company', first: 'asc' },
-  { title: 'Claims', sort: 'claims', first: 'desc', className: 'n' }, { title: 'Location' }, { title: 'Commodities' }, { title: '', label: 'File' },
+  { title: 'Claims', sort: 'claims', first: 'desc', className: 'n' }, { title: 'Location' }, { title: 'Commodities' },
 ];
 function headCell(h, sortable) {
-  if (!h.sort || !sortable) return el('th', { scope: 'col', className: h.className, 'aria-label': h.label }, h.title);
+  if (!h.sort || !sortable) return el('th', { scope: 'col', className: h.className }, h.title);
   const on = state.sort === h.sort;
   return el('th', { scope: 'col', className: h.className, 'aria-sort': on ? (state.dir === 'asc' ? 'ascending' : 'descending') : null },
     el('button', { type: 'button', className: 'sort' + (on ? ' on' : ''), 'data-sort': h.sort, onclick: () => {
@@ -240,17 +240,33 @@ function headCell(h, sortable) {
       changed().then(() => $('table').querySelector('[data-sort="' + h.sort + '"]')?.focus());
     } }, h.title, el('span', { 'aria-hidden': 'true' }, on ? (state.dir === 'asc' ? ' ▲' : ' ▼') : ' ↕')));
 }
+// Who, how many, where and for what: the same in both tables.
+function rowEnd(r) {
+  const claims = isStaking(r) || r.kind === 'closed' ? link(claimsLink(r), count(r.n)) : claimsLink(r) ? el('a', { href: claimsLink(r) }, 'Map') : '–';
+  return [el('td', { className: 'who' }, ...holderCell(r)), el('td', { className: 'n' }, claims), el('td', {}, ...placeCell(r)), el('td', {}, ...commodityCell(r))];
+}
 function rowsOf(r) {
   const day = dayCell(r);
-  const claims = isStaking(r) || r.kind === 'closed' ? link(claimsLink(r), count(r.n)) : claimsLink(r) ? el('a', { href: claimsLink(r) }, 'Map') : '–';
-  return unfoldingRow(el, { id: r.id, className: r.isNew ? 'new' : '', columns: HEADS.length, open: unfolded.has(r.id), keep: 'a, .filing', fill: (box) => { fill(box, r); },
+  return unfoldingRow(el, { id: r.id, className: r.isNew ? 'new' : '', columns: HEADS.length, open: unfolded.has(r.id), fill: (box) => { fill(box, r); },
     label: 'Details of ' + ACTIVITY[r.kind](r).toLowerCase() + ', ' + day + (isKnown(r) ? ', ' + r.holder : ''),
     onTurn: (now) => { if (now) unfolded.add(r.id); else unfolded.delete(r.id); }, cellsOf: (arrow) => [
     el('td', { className: 'when' }, arrow, day, r.isNew || r.isLate ? el('span', { className: 'tag' }, 'New') : null),
-    el('td', {}, ACTIVITY[r.kind](r), r.detail.listedAgain ? el('span', { className: 'sub' }, 'listed again now') : null), el('td', { className: 'who' }, ...holderCell(r)), el('td', { className: 'n' }, claims), el('td', {}, ...placeCell(r)), el('td', {}, ...commodityCell(r)),
-    el('td', { className: 'n' }, el('button', { type: 'button', className: 'plain filing', 'data-row': r.id, 'aria-label': (r.filed ? 'Bring back ' : 'File ') + ACTIVITY[r.kind](r).toLowerCase() + ', ' + day + (isKnown(r) ? ', ' + r.holder : ''), onclick: () => file('/api/activity/' + r.id, !r.filed, r.id) }, r.filed ? 'Bring back' : 'File'))] });
+    el('td', {}, ACTIVITY[r.kind](r), r.detail.listedAgain ? el('span', { className: 'sub' }, 'listed again now') : null), ...rowEnd(r)] });
 }
 const tableOf = (rows, sortable, name) => el('table', { 'aria-label': name }, el('thead', {}, el('tr', {}, ...HEADS.map((h) => headCell(h, sortable)))), el('tbody', {}, ...rows.flatMap(rowsOf)));
+
+// The largest stakings under the same choices, above a table whose order hides them. Each is in the table too, where it unfolds.
+const LARGEST = ['BLM date', 'Company', 'Claims', 'Location', 'Commodities'];
+function drawLargest(d) {
+  const isNeeded = d.largest.length > 0 && state.sort !== 'claims' && !state.onlyNew && d.matching > 2 * d.largest.length;
+  $('largest').hidden = $('rows-title').hidden = !isNeeded;
+  if (!isNeeded) return;
+  const narrowed = state.q || state.holder || state.state || state.commodity; // the smallest size leaves out none of the largest
+  $('largest-title').textContent = 'Largest stakings, last ' + state.days + ' days' + (narrowed ? ', with your filters' : '');
+  $('rows-title').textContent = state.kind === 'staking' ? 'All stakings' : 'All activity';
+  $('largest-table').replaceChildren(el('table', { 'aria-labelledby': 'largest-title' }, el('thead', {}, el('tr', {}, ...LARGEST.map((title) => el('th', { scope: 'col', className: title === 'Claims' ? 'n' : null }, title)))),
+    el('tbody', {}, ...d.largest.map((r) => el('tr', {}, el('td', { className: 'when' }, dayCell(r), r.isNew ? el('span', { className: 'tag' }, 'New') : null), ...rowEnd(r))))));
+}
 
 function alertLine(a) {
   const d = a.detail;
@@ -267,6 +283,9 @@ let latest = null;
 let asked = 0;
 let filedAsked = 0;
 const said = (message, bad = false) => { $('said').textContent = message; $('said').className = 'said' + (bad ? ' bad' : ''); };
+// The folded filters that are set, in words.
+const FOLDED = ['holder', 'state', 'commodity', 'least'];
+const filtersSet = () => FOLDED.filter((id) => state[id] !== USUAL[id]).map((id) => (id === 'holder' ? 'holder ' : id === 'least' ? (state.least === '1' ? '' : 'stakings from ') : '') + ($(id).selectedOptions[0]?.textContent.toLowerCase() ?? state[id]).replace(/^([a-z]{2})$/, (code) => code.toUpperCase()));
 const isFiltered = () => state.q || state.onlyNew || Object.keys(USUAL).some((key) => isFilter(key) && state[key] !== USUAL[key]);
 
 function drawChoices({ states, commodities } = latest) {
@@ -275,12 +294,14 @@ function drawChoices({ states, commodities } = latest) {
   fill('state', 'All states', states);
   fill('commodity', 'All commodities', commodities);
   for (const id of ['days', 'holder', 'state', 'commodity', 'least', 'rows']) $(id).value = state[id];
+  const set = filtersSet();
+  $('filters-say').replaceChildren('More filters', set.length > 0 ? el('strong', {}, ': ' + set.join(', ')) : '');
 }
 
 function draw() {
   const d = latest;
   $('summary').textContent = !d.built ? 'Nothing has been worked out yet: it follows each sync.'
-    : plural(d.active, 'row') + ' from the last ' + d.fileDays + ' days, up to BLM\'s records of ' + long(d.day) + '.' + (d.lastRun ? ' Last worked out on ' + localDay.format(new Date(d.lastRun)) + '.' : '');
+    : 'What BLM entered up to ' + long(d.day) + '.' + (d.lastRun ? ' Last worked out on ' + localDay.format(new Date(d.lastRun)) + '.' : '');
   $('news').hidden = d.fresh === 0 && d.late === 0;
   $('news').replaceChildren(...[
     d.fresh > 0 ? el('button', { type: 'button', className: 'plain', onclick: () => { before ??= Object.fromEntries(Object.keys(USUAL).map((key) => [key, state[key]])); Object.assign(state, { ...USUAL, days: '90', rows: state.rows, q: '', onlyNew: true }); $('q').value = ''; changed(); } }, plural(d.fresh, 'row is', 'rows are') + ' new since your last visit') : null,
@@ -291,16 +312,19 @@ function draw() {
   $('filed-candidates').replaceChildren(...d.candidates.filter((a) => a.filed).map(alertLine));
   drawChoices();
 
-  $('shown').textContent = (d.matching === 0 ? 'No row' : count(d.rows.length) + ' of ' + plural(d.matching, 'row') + ' shown') + (state.onlyNew ? ', only what is new' : '') + '.' +
-    (d.small > 0 ? ' ' + plural(d.small, 'smaller staking') + ' of no tracked company ' + (d.small === 1 ? 'is' : 'are') + ' left out.' : '');
+  $('shown').textContent = (d.matching === 0 ? 'No row' : count(d.rows.length) + ' of ' + plural(d.matching, 'row') + ' shown') + (state.onlyNew ? ', only what is new' : '') + '.';
+  $('small').hidden = d.small === 0;
+  $('small').textContent = 'Show also ' + plural(d.small, 'smaller staking') + ' of no tracked company, left out here';
+  drawLargest(d);
   $('clear').hidden = !isFiltered();
   $('export').href = '/api/activity.csv?' + activeQuery('all');
   $('table').replaceChildren(d.rows.length > 0 ? tableOf(d.rows, true, 'Activity') : el('p', {}, !d.built ? 'Run a sync on the Data health page to fill this table.' : 'Nothing here with these choices. Try a longer period' + (isFiltered() ? ', or clear the filters.' : '.')));
   $('more').hidden = d.rows.length >= d.matching || (limits.active ?? state.rows) === 'all';
   const filedAlerts = d.candidates.filter((a) => a.filed).length;
   $('archive-title').textContent = 'Archive: ' + plural(d.filed, 'filed row') + (filedAlerts > 0 ? ' and ' + plural(filedAlerts, 'alert') + ' about candidates' : '');
-  $('archive-note').textContent = 'A row is filed by itself ' + d.fileDays + ' days after its BLM date, or when you file it. Nothing is deleted.';
+  $('archive-note').textContent = 'A row is filed by itself ' + d.fileDays + ' days after its BLM date. Nothing is deleted.';
   $('about').replaceChildren(...[
+    'The page holds the last ' + d.fileDays + ' days: ' + plural(d.active, 'row') + ' of every size. Older ones are in the archive below the table.',
     'A staking is the claims of one holder that touch and that BLM entered within ' + d.joinDays + ' days of the first one. Another area, or a later staking, has a row of its own. The date is the last day BLM entered one of them, usually some weeks after the claims were staked.',
     'Stakings of tracked companies show whatever their size; others from ' + plural(d.least, 'claim') + ' on, unless you choose another smallest staking.',
     'Stated: the commodity named in BLM\'s Notice or Plan. Nearby: evidence of at least two kinds on likely open ground within 1 km (for closed claims, on their own ground), as of the last sync. BLM does not say what a claim is staked for.',
@@ -320,6 +344,7 @@ async function refresh(isVisit = false) {
     if (mine !== asked) return;
     $('summary').textContent = err.message;
     $('table').replaceChildren();
+    $('largest').hidden = $('rows-title').hidden = $('small').hidden = true;
     $('shown').textContent = '';
     $('more').hidden = true;
     return;
@@ -347,19 +372,14 @@ function changed() {
   return refresh();
 }
 
-async function file(url, isFiling, id = null) {
-  const box = document.activeElement?.closest('#table, #filed-table');
-  const at = box ? [...box.querySelectorAll('.filing')].findIndex((b) => b.dataset.row === String(id)) : -1;
+// Only an alert about a candidate is filed by hand: it has no day on which it is over.
+async function file(url, isFiling) {
   try {
     await send(url + (isFiling ? '/file' : '/restore'));
-    if (id !== null) unfolded.delete(id);
     said(isFiling ? 'Filed. It is in the archive below the table.' : 'Brought back.');
   } catch (err) { said(err.message, true); }
   await refresh();
-  if (!isFiling && id !== null && latest && !$('said').classList.contains('bad') && !latest.rows.some((r) => r.id === id)) said('Brought back, but these choices do not show it. It is under Last 90 days, any size of staking, all rows.');
-  // The table was drawn again: the keyboard goes to the row that took its place.
-  const now = box ? [...box.querySelectorAll('.filing')] : [];
-  (now[Math.min(Math.max(at, 0), now.length - 1)] ?? $('said')).focus();
+  $('said').focus();
 }
 
 $('said').tabIndex = -1;
@@ -383,8 +403,10 @@ $('more').addEventListener('click', () => { limits.active = nextStep(limits.acti
 $('filed-more').addEventListener('click', () => { limits.filed = nextStep(limits.filed); refreshFiled(); });
 $('archive').addEventListener('toggle', () => { if ($('archive').open) refreshFiled(); });
 
+$('small').addEventListener('click', () => { state.least = '1'; changed(); });
 $('q').value = state.q;
 drawChoices({ states: [], commodities: [] }); // also when the first reading fails
+if (filtersSet().length > 0) $('more-filters').open = true; // as after a link
 await refresh(true);
 if (!isLeft && wanted.get('open') === '1' && latest?.rows.length > 0) $('table').querySelector('.fold')?.click();
 // Seen: what is new is counted from here at the next visit. The marks of this one stay.

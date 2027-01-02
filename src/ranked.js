@@ -98,6 +98,21 @@ async function rankedGround(db) {
   return keptGround.rows;
 }
 
+// Per commodity, how many of them lie near new claims, as Ranked ground opens with them: the same sections as readNear counts.
+const USUAL_NEAR = { ring: 3, days: 90 }; // as USUAL in public/views.js
+async function nearGround(db) {
+  const metres = RINGS.find(([, ring]) => ring === USUAL_NEAR.ring)[0];
+  const least = Number(await getSetting(db, 'target_min_claims'));
+  const { rows } = await db.query(
+    `SELECT code, count(*)::int AS sections FROM (
+       SELECT DISTINCT substr(e.key, 3) AS code, k.section_id
+         FROM app.section_close k JOIN app.section_target g USING (section_id, part) JOIN app.ranked_section s USING (section_id) CROSS JOIN LATERAL jsonb_each(g.found) e
+        WHERE k.days = $1 AND k.metres <= $2 AND s.plss_id IS NOT NULL AND e.key LIKE 'l\\_%' AND e.value::int > 0 AND (g.found->>('r_' || substr(e.key, 3)))::float8 >= $3) x GROUP BY 1`,
+    [USUAL_NEAR.days, metres, least]
+  );
+  return { ...USUAL_NEAR, least, sections: Object.fromEntries(rows.map((r) => [r.code, r.sections])) };
+}
+
 // The commodity asked for, if it is one that is ranked.
 async function rankedCode(db, code) {
   const known = typeof code === 'string' && (await db.query("SELECT 1 FROM app.commodity_shown WHERE code = $1 AND holding IN ('claim', 'depends')", [code])).rowCount > 0;
@@ -264,4 +279,4 @@ async function saveEvidenceRules(pool, body) {
   }
 }
 
-module.exports = { RANK, tell, readRanked, possibleEvidence, closeAsOf, rankedGround, readNear, readBest, readBlock, CANDIDATE, readEvidenceRules, saveEvidenceRules, reading, ringOf, CLAIM_ACRES, PERIODS };
+module.exports = { RANK, tell, readRanked, possibleEvidence, closeAsOf, rankedGround, nearGround, readNear, readBest, readBlock, CANDIDATE, readEvidenceRules, saveEvidenceRules, reading, ringOf, CLAIM_ACRES, PERIODS };

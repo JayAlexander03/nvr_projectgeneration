@@ -173,7 +173,7 @@ What happened on the ground, by BLM's date: stakings, closed claims, Notices and
 The touching claims of one holder that BLM entered within a week of the first one. Another area, or a later week, is another row.
 
 **Filed**
-Moved to the archive below the Activity table: by itself 90 days after its BLM date, or by the owner. It can be brought back; nothing is deleted.
+Moved to the archive below the Activity table: a row goes there by itself 90 days after its BLM date, never by hand. Only an alert about a candidate is filed, and brought back, by the owner. Nothing is deleted.
 
 **Stated and nearby**
 The two ways the Activity page names a commodity. Stated: BLM's Notice or Plan names it. Nearby: at least two kinds of evidence for it on likely open ground within 1 km. BLM does not say what a claim is staked for.

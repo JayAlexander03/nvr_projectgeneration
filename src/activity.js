@@ -25,9 +25,10 @@ const SORTS = {
   activity: (dir) => `CASE a.kind WHEN 'staking' THEN 1 WHEN 'closed' THEN 2 WHEN 'operation_new' THEN 3 ELSE 4 END ${dir}`,
 };
 const MOST_ROWS = 5000;
+const LARGEST = 5;
 
 // One SQL condition per filter. `$1` is the day the page counts from, `$2` after how many days a row is filed by itself.
-const FILED = 'coalesce(a.filed, a.last_day < $1::date - $2::int)';
+const FILED = '(a.last_day < $1::date - $2::int)';
 const FROM = 'FROM app.activity a LEFT JOIN claims.company co ON co.id = a.company_id';
 
 function readChoices(query) {
@@ -55,7 +56,7 @@ function conditions(c, about, skip = []) {
   const params = [about.day, about.fileDays];
   const p = (value) => '$' + params.push(value);
   const where = [c.filed ? FILED : 'NOT ' + FILED];
-  // The longest period is everything not filed, also what the owner brought back.
+  // The longest period is everything not filed.
   if (!c.filed && c.days < Math.max(...PERIODS)) where.push(`a.last_day > $1::date - ${p(c.days)}::int`);
   if (c.kind !== 'all') where.push(`a.kind = ANY (${p(KINDS[c.kind])})`);
   if (c.holder) where.push(`(a.kind = 'staking' AND ${HOLDERS[c.holder]})`);
@@ -115,6 +116,8 @@ async function readActivity(db, query) {
   const c = readChoices(query);
   const about = await readAbout(db, c.isVisit);
   const [rows, matching, withSmall] = await Promise.all([readRows(db, c, about), countRows(db, c, about), countRows(db, c, about, ['least'])]);
+  // The largest stakings under the same choices, for the lines above a table in another order.
+  const largest = c.filed || !['all', 'staking'].includes(c.kind) ? [] : await readRows(db, { ...c, kind: 'staking', sort: 'claims', dir: 'desc', limit: LARGEST }, about);
   // The choices of the two lists, from all there is on this side of the archive.
   const plain = readChoices({ show: c.filed ? 'filed' : 'active', days: '90', least: '1' });
   const side = conditions(plain, about);
@@ -129,7 +132,7 @@ async function readActivity(db, query) {
   const minClaims = Number(await getSetting(db, 'target_min_claims'));
   const lastRun = (await db.query("SELECT finished_at AS at FROM meta.sync_run WHERE source_code = 'alerts' AND status IN ('ok', 'warning') ORDER BY id DESC LIMIT 1")).rows[0]?.at ?? null;
   const candidates = c.filed ? [] : (await db.query(ALERTS + ' ORDER BY a.raised_at DESC, a.id DESC LIMIT 200')).rows;
-  return { built: about.start !== null, start: about.start, day: about.day, readAt: about.now, lastRun, fileDays: about.fileDays, least: about.least, joinDays: about.joinDays, minClaims, rows, matching, small: withSmall - matching, ...lists, ...more, candidates };
+  return { built: about.start !== null, start: about.start, day: about.day, readAt: about.now, lastRun, fileDays: about.fileDays, least: about.least, joinDays: about.joinDays, minClaims, rows, largest, matching, small: withSmall - matching, ...lists, ...more, candidates };
 }
 
 // The stakings of one holder, the newest first, filed ones too: for its page under Companies. A claimant goes by its normalised name.
@@ -196,18 +199,7 @@ async function noteLook(db, body) {
   return { fresh: await newCount(db) };
 }
 
-// Files a row before its time, or brings it back. One brought back after its time stays until it is filed again.
-async function setFiled(db, id, filed) {
-  if (!Number.isInteger(id)) throw refuse('No such row.', 404);
-  const { fileDays, day } = await readAbout(db);
-  // The step of a sync holds the rows for up to a minute: say so, instead of waiting for it.
-  const done = await db.query('UPDATE app.activity SET filed = CASE WHEN $2 THEN true WHEN last_day < $3::date - $4::int THEN false END WHERE id = (SELECT id FROM app.activity WHERE id = $1 FOR UPDATE SKIP LOCKED) RETURNING id', [id, filed, day, fileDays]);
-  if (done.rowCount === 0) {
-    if ((await db.query('SELECT 1 FROM app.activity WHERE id = $1', [id])).rowCount === 0) throw refuse('No such row.', 404);
-    throw refuse('A sync is working on this page. Try again in a minute.', 409);
-  }
-  return { filed };
-}
+// Rows file themselves by their date; an alert about a candidate has no such end, so the owner files it.
 async function setAlertFiled(db, id, filed) {
   if (!Number.isInteger(id)) throw refuse('No such alert.', 404);
   const done = await db.query("UPDATE app.alert SET dismissed_at = CASE WHEN $2 THEN coalesce(dismissed_at, now()) END WHERE id = $1 AND kind = 'candidate_conflict' RETURNING id", [id, filed]);
@@ -317,4 +309,4 @@ async function groundOf(db, ids) {
   return { ranked: true, least, possible: Object.fromEntries(Object.entries(await possibleEvidence(db)).map(([code, p]) => [code, p.rank])), ground };
 }
 
-module.exports = { readActivity, readStakings, readStakingClaims, exportActivity, readRow, groundOf, setFiled, setAlertFiled, noteLook, newCount, MOST };
+module.exports = { readActivity, readStakings, readStakingClaims, exportActivity, readRow, groundOf, setAlertFiled, noteLook, newCount, MOST };

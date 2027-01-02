@@ -1,4 +1,4 @@
-import { decisionsText, evidenceText } from '/page-words.js';
+import { asksOf, decisionsText, evidenceText } from '/page-words.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -257,6 +257,9 @@ const extra = (wanted) => {
   const all = new Map([...data.rules, ...drafts.values()].map((r) => [key(r), r]));
   return [...all.values()].filter((r) => r.layer !== 'area' && !listed.has(key(r)) && wanted(r));
 };
+let stateHas = false; // whether the state cases hold something of the owner's, which opens them once
+let stateOpen = false; // as the owner left them, apart from what a search opens
+$('state-fold').addEventListener('toggle', () => { if (!isLooking()) stateOpen = $('state-fold').open; });
 const caseRow = (c) => ({ ...c, state: '' }); // its state only says where it lies
 
 function drawState() {
@@ -264,8 +267,8 @@ function drawState() {
   const rows = [
     ...extra((r) => r.item === '' && r.state !== '').filter((r) => passes({ ...r, basis: 'yours' })).map(ruleLine),
     ...data.areas.filter((a) => a.level === 'state' && passes(areaRow(a))).map(areaLine),
-    ...cases.filter(passes).map((c) => line(c)),
   ];
+  const found = cases.filter(passes);
   $('undecided').hidden = data.undecided.length === 0;
   $('undecided-list').replaceChildren(...data.undecided.map((u) => {
       const load = el('button', { type: 'button' }, 'Load this area');
@@ -275,7 +278,15 @@ function drawState() {
       }));
       return el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, u.name + ' (' + u.state + '). '), u.why), load);
   }));
-  $('state-list').replaceChildren(rows.length > 0 ? table(HEADS, rows, 'State cases') : NONE());
+  $('state-list').replaceChildren(...(rows.length + found.length > 0 ? [rows.length > 0 ? table(HEADS, rows, 'Your state settings and areas') : '', found.length > 0 ? listOf('state', found, 'State cases') : ''] : [NONE()]));
+  const mine = extra((r) => r.item === '' && r.state !== '').length + data.areas.filter((a) => a.level === 'state').length; // whatever is looked for
+  const own = mine + cases.filter((c) => ruleOf(c)?.setting).length;
+  $('state-sum').textContent = (isLooking() ? number.format(rows.length + found.length) + ' of ' : '') + plural(cases.length + mine, 'case') + doubts(found) + (own > 0 ? ', ' + number.format(own) + ' with a setting or an area of yours' : '');
+  // Opens by itself once it holds something of the owner's or a change, and for a search that finds something; else it stays as it was left.
+  const has = own > 0 || cases.some((c) => drafts.has(key(c)));
+  if (has && !stateHas) stateOpen = true;
+  stateHas = has;
+  $('state-fold').open = isLooking() ? rows.length + found.length > 0 : stateOpen;
 }
 
 function drawSpecial() {
@@ -297,20 +308,24 @@ function holdButtons() {
   if (data.waiting.running) for (const b of document.querySelectorAll('.history button, .undecided button, #area-add button, #state-list .buttons button, #special-list .buttons button')) b.disabled = true;
   else document.querySelector('#area-add button')?.removeAttribute('disabled');
 }
+const choiceButton = (choice) => $('finder-choice').querySelector('[data-choice="' + choice + '"]');
 function drawLook() {
   const all = [...data.categories, ...data.special.map(caseRow), ...data.areas.map(areaRow)];
   const known = new Set(all.map(key));
   all.push(...extra((r) => !known.has(key(r))).map((r) => ({ ...r, basis: 'yours' })));
   const n = (choice) => all.filter(CHOICES[choice]).length;
-  for (const [choice, text] of [['check', 'Not checked yet'], ['doubt', 'In doubt'], ['mine', 'Decided by me']]) $('finder-choice').querySelector('[value="' + choice + '"]').textContent = text + ' (' + number.format(n(choice)) + ')';
-  $('finder-choice').value = look.choice;
+  for (const [choice, text] of [['all', 'All'], ['doubt', 'In doubt'], ['mine', 'Decided by me'], ['check', 'Not checked yet']]) {
+    const button = choiceButton(choice);
+    button.textContent = text + ' (' + number.format(n(choice)) + ')';
+    button.setAttribute('aria-pressed', String(look.choice === choice));
+  }
   $('finder-clear').hidden = !isLooking();
   $('finder-said').textContent = isLooking() ? number.format(all.filter(passes).length) + ' of ' + number.format(all.length) + ' layers, cases and areas match. They are listed below.' : number.format(all.length) + ' layers, cases and areas, in the three lists below.';
 }
 function clearLook() { touched.clear(); Object.assign(look, { text: '', choice: 'all' }); $('finder-text').value = ''; drawLists(); }
 let typing;
 $('finder-text').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { touched.clear(); look.text = $('finder-text').value.trim(); if (data) drawLists(); }, 200); });
-$('finder-choice').addEventListener('change', () => { touched.clear(); look.choice = $('finder-choice').value; if (data) drawLists(); });
+$('finder-choice').addEventListener('click', (event) => { const { choice } = event.target.dataset; if (!choice) return; touched.clear(); look.choice = choice; if (data) drawLists(); });
 $('finder-clear').addEventListener('click', () => { clearLook(); $('finder-text').focus(); });
 $('finder-form').addEventListener('submit', (event) => event.preventDefault());
 
@@ -388,7 +403,7 @@ function drawForms() {
   layer.addEventListener('change', offer);
   offer();
   const stateForm = $('state-add');
-  stateForm.replaceChildren(el('h3', {}, 'Add a State setting'), el('div', { className: 'fields' }, el('label', {}, 'State', state), el('label', {}, 'Layer', layer), el('label', {}, 'Setting', setting), el('button', {}, 'Add')));
+  stateForm.replaceChildren(el('div', { className: 'fields' }, el('label', {}, 'State', state), el('label', {}, 'Layer', layer), el('label', {}, 'Setting', setting), el('button', {}, 'Add')));
   stateForm.onsubmit = (e) => {
     e.preventDefault();
     const c = settable.find((x) => key(x) === layer.value);
@@ -419,7 +434,7 @@ function drawForms() {
   let pause;
   q.addEventListener('input', () => { clearTimeout(pause); pause = setTimeout(search, 300); });
   const special = $('special-add');
-  special.replaceChildren(el('h3', {}, 'Add a Special setting'), el('label', {}, 'Find an area or a withdrawal', q), said, found);
+  special.replaceChildren(el('label', {}, 'Find an area or a withdrawal', q), said, found);
   special.onsubmit = (e) => { e.preventDefault(); search(); };
 
   const name = el('input', { type: 'text', required: true, maxLength: 200 });
@@ -528,7 +543,8 @@ function draw() {
   // Decided in answer to a question of the app, before or beside this page. Where a setting replaces one, the setting is counted.
   const earlier = [...data.categories, ...data.special.map(caseRow)].filter((c) => c.decided && !ruleOf(c)?.setting).length;
   const show = el('button', { type: 'button', className: 'plain' }, 'Show them');
-  show.addEventListener('click', () => { touched.clear(); Object.assign(look, { text: '', choice: 'mine' }); $('finder-text').value = ''; drawLists(); $('finder').scrollIntoView(); $('finder-choice').focus({ preventScroll: true }); });
+  show.addEventListener('click', () => { touched.clear(); Object.assign(look, { text: '', choice: 'mine' }); $('finder-text').value = ''; drawLists(); $('finder').scrollIntoView(); choiceButton('mine').focus({ preventScroll: true }); });
+  $('asks').textContent = asksOf(data.undecided.length);
   $('summary').replaceChildren(decisionsText(data.rules.length, earlier), ...(data.rules.length + earlier > 0 ? [' ', show] : []));
   const stuck = w.waits && !w.running; // cut off or failed: it is taken up again by itself
   if (stuck) $('notice').textContent = 'Your last change is saved but not worked out yet. The app tries again by itself; Data health shows what went wrong. You can undo it.';

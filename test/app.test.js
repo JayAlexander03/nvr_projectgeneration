@@ -73,9 +73,11 @@ test('only notes known as routine are set apart from what needs attention', asyn
     '2,939 analyses in or near the covered states. 278 are among the USGS samples too. 410 have no usable place and were left out. The gold of 462 samples was left out: its unit is not certain.',
     '861 reports of mining projects. Commodities the app does not know were left out: Pozzolan, Aggregate.',
     'The last sync of Wyoming mines and prospects failed; this uses the copy before it.',
+    'Open ground with evidence, in sections: gold 120,760, silver 116,963, copper 157,319, rare earth elements 102,628, fluorite 27,727, tungsten 82,118. The last sync of Wyoming mines and prospects failed; this uses the copy before it.',
   ]) assert.equal(isRoutine(text), true, text);
   for (const text of [
     null, '', 'Something new.',
+    'Open ground with evidence, in sections: gold 120,760. Something new.',
     'Kind not recognised, still closed: Black Mountain Pistones.',
     'New, and open until its law is read: Some Area.',
     'Smaller than in the last sync, so some ground opened: Some Area.',
@@ -89,6 +91,16 @@ test('only notes known as routine are set apart from what needs attention', asyn
   await addRun('blm_withdrawals', 'ok', '1 minute');
   const health = await readHealth(pool);
   assert.deepEqual(['blm_plss', 'blm_monuments_nca', 'blm_withdrawals', 'blm_claims_open'].map((code) => find(health, code).isRoutine), [true, false, false, false]);
+  assert.deepEqual(['blm_plss', 'blm_monuments_nca', 'usgs_mrds'].map((code) => [find(health, code).news, find(health, code).isLand]), [[[], true], [['Kind not recognised, still closed: Black Mountain Pistones.'], true], [[], false]]);
+  assert.equal(health.hasDraft, false);
+  // Only what is known to leave the ground closed asks nothing of the owner.
+  const opens = async (code, message) => { await addRun(code, 'warning', '30 seconds', { message }); return find(await readHealth(pool), code).opens; };
+  assert.equal(find(health, 'blm_monuments_nca').opens, false);
+  for (const [code, message, want] of [
+    ['usfs_designated', 'New, and open until its law is read: Some Area.', true], ['usfs_designated', 'Smaller than in the last sync, so some ground opened: Some Area.', true],
+    ['usfs_withdrawals', 'This is an older copy, of 2026-10-01: a fresh one could not be had (timeout).', true], ['blm_withdrawals', '12 cases have no rule yet, so it is not decided whether they close land.', false],
+    ['blm_withdrawals', '12 cases have no rule yet, so it is not decided whether they close land. Something new.', true], ['usgs_mrds', 'Something new.', false],
+  ]) assert.equal(await opens(code, message), want, message);
 });
 
 test('claims are placed on the grid after everything they are placed from', async () => {

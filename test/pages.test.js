@@ -17,7 +17,7 @@ test('every page has the same menu and marks itself', () => {
     const links = [...nav.matchAll(/<a href="\/([a-z-]+)\.html"([^>]*)>/g)];
     assert.deepEqual(links.map((l) => l[1]), MENU, page);
     assert.deepEqual(links.filter((l) => l[2].includes('aria-current="page"')).map((l) => l[1]), [page], page);
-    assert.deepEqual(links.filter((l) => l[2].includes('class="apart"')).map((l) => l[1]), ['rules'], page);
+    assert.deepEqual(links.filter((l) => l[2].includes('class="apart"')).map((l) => l[1]), ['companies'], page);
   }
 });
 
@@ -135,4 +135,20 @@ test('each fact of the report opens to what it rests on, and none of its parts i
   // The warnings are drawn as they are, between the facts and what opens.
   assert.match(report, /body\.push\(el\('ul', \{ className: 'facts' \}, \.\.\.lines\)\)/);
   assert.ok(!page.includes("state.panels['report-"), 'what was opened is kept for the browser tab only');
+});
+
+test('the other pages find every part they ask for, and fold no warning', () => {
+  const read = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+  for (const name of ['activity', 'data-health', 'commodities', 'rules', 'companies', 'candidates']) {
+    const [html, page] = [read(name + '.html'), read(name + '.js')];
+    const asked = new Set([...page.matchAll(/\$\('([a-z-]+)'\)/g)].map((m) => m[1]));
+    const made = new Set([...page.matchAll(/id: '([a-z-]+)'/g)].map((m) => m[1]));
+    assert.deepEqual([...asked].filter((id) => !html.includes('id="' + id + '"') && !made.has(id) && id !== 'company-form-website' /* from the name of its form */), [], name);
+  }
+  // Nothing that warns or asks stands in a fold.
+  const outside = (html) => { let text = html; for (let next; (next = text.replace(/<details(?:(?!<details)[\s\S])*?<\/details>/g, '')) !== text;) text = next; return text; };
+  for (const [name, ids] of [['activity', ['candidates', 'news', 'small', 'clear']], ['data-health', ['asks', 'todo', 'know', 'backup']], ['commodities', ['market-warning', 'market-doubt']], ['rules', ['asks', 'undecided', 'drafts', 'notice']], ['companies', ['summary', 'notice']]]) {
+    for (const id of ids) assert.ok(outside(read(name + '.html')).includes('id="' + id + '"'), name + ' ' + id);
+  }
+  assert.match(outside(read('rules.html')), /Closed is never counted as open\. Conditional counts as open and carries a warning\./);
 });

@@ -101,10 +101,11 @@ function drawList() {
     .sort((a, b) => ORDERS[$('order').value](a, b) || a.id - b.id);
   const all = data.candidates.length;
   $('summary').textContent = all === 0
-    ? 'No candidate is saved yet. Outline one on the Explorer map: pick 40-acre cells, then save them.'
+    ? 'No candidate is saved yet.'
     : plural(all, 'candidate') + ': ground outlined and saved, from first look to project.' + (kept.length < all ? ' ' + count(kept.length) + ' shown.' : '') +
       (data.asOf ? ' Claims as copied from BLM on ' + date(data.asOf) + '.' : '');
-  $('choices').hidden = all === 0;
+  $('choices').hidden = $('new').hidden = all === 0;
+  $('none').hidden = all > 0;
   // Nothing moves by itself; these ask for a decision.
   const look = data.candidates.filter((c) => conflicts(c) > 0 && c.status !== 'Rejected');
   $('look').hidden = look.length === 0;

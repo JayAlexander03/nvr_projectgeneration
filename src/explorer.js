@@ -109,7 +109,7 @@ async function withHolders(db, claims) {
   // Those whose holder can be named in a row of the Activity page that is not filed.
   const onActivity = new Set((await db.query(
     `SELECT m.serial_number FROM app.activity_claim m JOIN app.activity a ON a.id = m.activity_id
-      WHERE m.kind = 'staking' AND m.serial_number = ANY ($1) AND NOT coalesce(a.filed, a.last_day < ${CLAIMS_DAY} - (SELECT value::int FROM meta.setting WHERE key = 'activity_file_days'))`, [claims.map((c) => c.serial_number)]
+      WHERE m.kind = 'staking' AND m.serial_number = ANY ($1) AND a.last_day >= ${CLAIMS_DAY} - (SELECT value::int FROM meta.setting WHERE key = 'activity_file_days')`, [claims.map((c) => c.serial_number)]
   )).rows.map((r) => r.serial_number));
   return claims.map((c) => ({
     ...c,

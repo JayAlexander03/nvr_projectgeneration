@@ -133,6 +133,7 @@ const signed = (percent) => {
 };
 let span = 'm1'; // the time the table is sorted by, and the sentence above it speaks of
 let order = { by: 'span', dir: 'desc' }; // or by name
+let showsOthers = false; // the minerals not followed, under one line
 
 // The way from a price to the ground: only a commodity that is followed has its ground worked out.
 function groundOf(code) {
@@ -142,14 +143,21 @@ function groundOf(code) {
   if (['lease', 'sale'].includes(c.holding)) return el('span', { className: 'note' }, c.holding === 'lease' ? 'Leased, not staked' : 'Sold, not staked');
   if (!followed) return null;
   if (!prices.market.ground) return el('span', { className: 'note' }, 'Not ranked yet');
-  const n = prices.market.ground[code] ?? 0;
-  if (n === 0) return el('span', { className: 'note' }, 'No ranked ground found');
+  const all = prices.market.ground[code] ?? 0;
+  if (all === 0) return el('span', { className: 'note' }, 'No ranked ground found');
+  // The number is that of the map the link opens.
+  const near = prices.market.near;
+  const n = near.sections[code] ?? 0;
+  const of = (ring) => '/explorer.html?colour=ranked&commodity=' + code + '&near=' + ring + '&least=' + near.least + (ring > 0 ? '&days=' + near.days : '');
+  const every = count(all) + ' in all';
+  if (n === 0) return el('span', {}, 'None near new claims', el('small', {}, el('a', { href: of(0), ariaLabel: every + ', of ranked ground for ' + c.name + ', on the map' }, every)));
   const text = count(n) + (n === 1 ? ' section' : ' sections');
-  return el('a', { href: '/explorer.html?colour=ranked&commodity=' + code, ariaLabel: text + ' of ranked ground for ' + c.name + ', on the map' }, text);
+  return el('a', { href: of(near.ring), title: every, ariaLabel: text + ' of ranked ground near new claims for ' + c.name + ', of ' + every + ', on the map' }, text);
 }
 
 function drawMarket() {
   const m = prices?.market;
+  const near = m?.near;
   $('market').hidden = !m;
   if (!m) return;
   const has = m.prices.length > 0;
@@ -181,8 +189,11 @@ function drawMarket() {
     hasDaily && p.every === 'month' ? el('td', { colSpan: 2, className: 'note' }, 'Monthly price') : null,
     ...spans.slice(hasDaily && p.every === 'month' ? 2 : 0).map((s) => {
       const c = p.changes[s.key];
-      return el('td', { className: 'n' + (s.key === span ? ' now' : '') }, c ? signed(c.percent) : 'not known', c ? el('small', {}, 'from ' + cents.format(c.value)) : null,
-        c && !(p.every === 'month' && c.day === headOf[s.key]) ? el('small', {}, p.every === 'month' ? monthText(c.day) : shortDay.format(new Date(c.day + 'T12:00:00'))) : null);
+      // The price it is measured from stands under the change the table is sorted by; for the others, in the title.
+      const day = c && (p.every === 'month' ? monthText(c.day) : shortDay.format(new Date(c.day + 'T12:00:00')));
+      const isOdd = c && !(p.every === 'month' && c.day === headOf[s.key]);
+      return el('td', { className: 'n' + (s.key === span ? ' now' : ''), title: c ? 'from ' + cents.format(c.value) + ', ' + day : null }, c ? signed(c.percent) : 'not known',
+        c && s.key === span ? el('small', {}, 'from ' + cents.format(c.value) + (isOdd ? ', ' + day : '')) : null);
     }),
     el('td', {}, monthsLine(p)), el('td', {}, groundOf(p.code)));
   // A commodity without a closer price keeps its place, with what the yearly figures say.
@@ -206,12 +217,20 @@ function drawMarket() {
     });
     return el('th', { className: key === 'name' ? null : 'n', scope: 'col', ariaSort: on ? (order.dir === 'asc' ? 'ascending' : 'descending') : null }, has ? button : title, month ? el('small', {}, month) : null);
   };
-  const others = sorted.filter((p) => !isFollowed(p.code)).map(rowOf);
+  // What is not followed stands under one line, which names the largest moves: a market that moves is seen without unfolding it.
+  const notFollowed = sorted.filter((p) => !isFollowed(p.code));
+  const others = notFollowed.map(rowOf);
+  const moved = [...notFollowed].filter((p) => by(p) !== null).sort((a, b) => by(b) - by(a));
+  const says = (p) => p.name.toLowerCase() + ' ' + signed(by(p));
+  const moves = [moved[0] && tenth(by(moved[0])) > 0 ? 'largest rise ' + says(moved[0]) : null, moved.length > 0 && tenth(by(moved.at(-1))) < 0 ? 'largest fall ' + says(moved.at(-1)) : null].filter(Boolean).join(', ');
+  const turnOthers = el('button', { type: 'button', className: 'plain turn', ariaExpanded: String(showsOthers) }, el('span', { ariaHidden: 'true' }, showsOthers ? '▾ ' : '▸ '), count(others.length) + (others.length === 1 ? ' mineral' : ' minerals') + ' not followed');
+  turnOthers.addEventListener('click', () => { showsOthers = !showsOthers; drawMarket(); $('market-table').querySelector('.turn').focus(); });
   $('market-table').replaceChildren(el('table', {},
     el('thead', {}, el('tr', {}, sortHead('Mineral', 'name'), el('th', { className: 'n' }, 'Newest price', headDay ? el('small', {}, 'average of ' + monthText(headDay)) : null),
-      ...spans.map((s) => sortHead('Against ' + s.label + ' before', s.key, headOf[s.key] ? monthText(headOf[s.key]) : null)), el('th', {}, '6 months'), el('th', {}, 'Ranked ground'))),
+      ...spans.map((s) => sortHead('Against ' + s.label + ' before', s.key, headOf[s.key] ? monthText(headOf[s.key]) : null)), el('th', {}, '6 months'), el('th', {}, 'Ranked ground', el('small', {}, near ? 'near new claims, ' + near.days + ' days' : null)))),
     el('tbody', {}, ...sorted.filter((p) => isFollowed(p.code)).map(rowOf), ...yearly,
-      ...(others.length > 0 ? [el('tr', {}, el('th', { colSpan: spans.length + 4 }, 'Not followed. The ground of one that is staked shows once you add it below')), ...others] : []))));
+      ...(others.length > 0 ? [el('tr', {}, el('td', { colSpan: spans.length + 4 }, turnOthers, moves ? el('span', { className: 'note' }, ' ' + moves[0].toUpperCase() + moves.slice(1) + ', against ' + label + ' before.') : null,
+        showsOthers ? el('small', {}, 'The ground of one that is staked shows once you add it below.') : null)), ...(showsOthers ? others : [])] : []))));
 
   const days = (at) => (Date.now() - new Date(at)) / 86400000;
   const hasMonthly = m.prices.some((p) => p.every === 'month');
@@ -219,6 +238,8 @@ function drawMarket() {
     : r.partial ? 'Not every ' + name + ' price is new. ' + r.partial
     : name === 'daily' && shown && !r.ready ? 'No new daily prices are read: the token of the Central Bank of Chile is missing from the file .env. See docs/setup.md, "Daily metal prices".'
     : shown && r.readAt && days(r.readAt) > most ? 'The ' + name + ' prices were not read lately: run a sync from Data health.' : null)).filter(Boolean);
+  const oldOnes = notFollowed.filter((p) => p.old).map((p) => p.name.toLowerCase());
+  if (oldOnes.length > 0 && !showsOthers) warnings.push((oldOnes.length === 1 ? 'The price' : 'The prices') + ' of ' + list(oldOnes) + ', not followed, ' + (oldOnes.length === 1 ? 'is' : 'are') + ' old.');
   const readOn = (r) => (r.readAt ? ', read on ' + dateFormat.format(new Date(r.readAt)) : '');
   $('market-doubt').hidden = !hasDaily;
   $('market-warning').hidden = warnings.length === 0;
@@ -227,7 +248,7 @@ function drawMarket() {
     hasMonthly ? el('span', {}, 'Monthly averages: ', el('a', { href: 'https://www.worldbank.org/en/research/commodity-markets', rel: 'noreferrer', target: '_blank' }, 'World Bank Commodity Price Data (The Pink Sheet)'), ', ',
       el('a', { href: 'https://creativecommons.org/licenses/by/4.0/', rel: 'noreferrer', target: '_blank' }, 'CC BY 4.0'), readOn(m.monthly) + '; metals sold by the pound are converted from metric tons. A month is out in the first days of the next. ') : null,
     hasDaily ? 'Daily prices: Central Bank of Chile, Statistical Database, which passes on the prices of the exchanges named' + readOn(m.daily) + '. ' : null,
-    'The changes are worked out here. Ranked ground counts the sections with evidence and likely open ground in a block with room for enough claims, as the map draws them; the link shows them. A price ranks nothing.'].filter(Boolean));
+    'The changes are worked out here. Ranked ground counts the sections with evidence and likely open ground in a block with room for enough claims, up to 1 km from claims entered in the last 90 days, as the map first draws them; the link shows them, and its title says how many there are at any distance. A price ranks nothing.'].filter(Boolean));
 }
 
 function drawPrices() {

@@ -15,14 +15,16 @@ const FRESH_HOURS = 36;
 // BLM goes on working between the copy and the count.
 const allowed = (n) => Math.max(5, n * 0.005);
 
-// The last two whole weeks, Monday to Sunday, before the day the claims were copied; the days since; and every active claim.
-// BLM stamps the day it entered a claim at midnight UTC.
+// The last two whole weeks, Monday to Sunday, before the day the claims were copied; the days since that BLM had finished; and every
+// active claim. BLM stamps the day it entered a claim at midnight UTC, and publishes a day's claims into the next one: the day of the
+// copy and the one before it are left out, or every check would find claims missing that were not there to copy.
 function windowsBefore(copiedAt) {
   const day = new Date(iso(copiedAt) + 'T00:00:00Z');
   const monday = plusDays(day, -((day.getUTCDay() + 6) % 7));
-  const span = (from, to) => ({ label: iso(from) + ' to ' + iso(plusDays(to, -1)), from, to });
+  const yesterday = plusDays(day, -1);
+  const span = (from, to) => ({ label: to - from === DAY_MS ? iso(from) : iso(from) + ' to ' + iso(plusDays(to, -1)), from, to });
   return [span(plusDays(monday, -7), monday), span(plusDays(monday, -14), plusDays(monday, -7)),
-    { label: 'since ' + iso(monday), from: monday, to: null }, { label: 'all active claims', from: null, to: null }];
+    ...(yesterday > monday ? [{ ...span(monday, yesterday), isRecent: true }] : []), { label: 'all active claims', from: null, to: null, isRecent: true }];
 }
 
 async function compareWithBlm(db, arcgis, now) {
@@ -33,7 +35,7 @@ async function compareWithBlm(db, arcgis, now) {
   if (!claims) throw new Error('load the active claims first: npm run sync -- claims');
   const counts = [];
   const isFresh = now - claims.at <= FRESH_HOURS * 60 * 60 * 1000;
-  for (const w of windowsBefore(claims.at).filter((x) => isFresh || x.to)) {
+  for (const w of windowsBefore(claims.at).filter((x) => isFresh || !x.isRecent)) {
     const where = [w.from && "Created >= DATE '" + iso(w.from) + "'", w.to && "Created < DATE '" + iso(w.to) + "'"].filter(Boolean).join(' AND ') || '1=1';
     const here = (await db.query('SELECT count(*)::int AS n FROM claims.claim WHERE is_open AND ($1::timestamptz IS NULL OR blm_created >= $1) AND ($2::timestamptz IS NULL OR blm_created < $2)', [w.from, w.to])).rows[0].n;
     counts.push({ label: w.label, here, blm: await arcgis.count(claims.url, where).catch((err) => { throw Object.assign(new Error(err.message), { isBlm: true }); }) });
