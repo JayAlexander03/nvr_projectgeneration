@@ -432,7 +432,7 @@ test('the sync Windows starts says what stopped it, and the bar of every page sh
   const before = process.env.NVR_DUE_LOG;
   process.env.NVR_DUE_LOG = log;
   const run = () => new Promise((resolve) => execFile(process.execPath, ['scripts/sync.js', '--due'],
-    { env: { ...process.env, PGDATABASE: scratch.name, NVR_AUTO_SYNC: '', NVR_DUE_LOG: log } }, (err, out, said) => resolve({ code: err ? err.code : 0, text: out + said })));
+    { env: { ...process.env, PGDATABASE: scratch.name, NVR_AUTO_SYNC: '', NVR_DUE_LOG: log, APP_PORT: new URL(base).port } }, (err, out, said) => resolve({ code: err ? err.code : 0, text: out + said })));
   try {
     await finishOthers(); // nothing is due, so neither run asks a server
     const quiet = await run();
@@ -440,7 +440,7 @@ test('the sync Windows starts says what stopped it, and the bar of every page sh
     assert.equal(lastFailure(), null);
     const gone = (await pool.query("DELETE FROM meta.migration WHERE name = '074_claim_namings.sql' RETURNING name")).rows[0].name;
     try {
-      assert.equal((await run()).code, 1);
+      assert.equal((await run()).code, 1); // the app is open, so it is not applied
     } finally {
       await pool.query('INSERT INTO meta.migration (name) VALUES ($1)', [gone]);
     }

@@ -77,12 +77,14 @@ PostgreSQL 16 with PostGIS 3.4 in the Docker container `nvr-db`, host port 5433,
   `NVR_AUTO_SYNC=off` in `.env` starts the app without a sync.
 - **Start:** `npm start`, or the shortcut on the desktop (`npm run shortcut` makes it), starts Docker, the database and the app.
   Pending migrations are applied then, after a backup, up to the first one that is not committed to git; `npm run db:migrate` applies any.
+  The sync that Windows starts does the same (owner, 2 January 2027) while the app is closed. It refuses, and Data health says so, while the app is open
+  (on its own port: a copy on 3211 is not seen, so close it before you commit a migration), while any migration is unfinished, or when Git cannot tell.
 - **Messages on every page:** a red line when the code on disk or the database is newer than the running app, and a mark beside
   Data health for old claims or closures, a sync that stopped and was not made good (`isMadeGood` in `src/health.js`), no recent backup or an unfinished migration (`src/app-state.js`). Smaller warnings stay on Data health.
 - **Run sync** reads what is due or failed; "Read everything again" is inside Sources. What rests on a source that failed is not worked out again.
 - **Code under work is live code:** the sync that Windows starts runs the files in this folder as they are. On 31 December it
-  stopped halfway because new code met a database without its migration. A sync now refuses to start while one is pending,
-  so apply it before you stop working.
+  stopped halfway because new code met a database without its migration. Windows now applies a migration once it is committed,
+  so commit one only when it may run on the real data, and together with its code.
 - To try something, start a second copy on port 3211, which starts no sync (`app-check` in `.claude/launch.json`).
 - Do not copy the database with `CREATE DATABASE ... TEMPLATE nvr STRATEGY FILE_COPY`: it crashed the server once. Use `npm run restore`.
 - The container shares 1 GB between database workers (`shm_size` in `docker-compose.yml`). With Docker's own 64 MB large counts failed with "No space left on device".

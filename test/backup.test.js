@@ -40,6 +40,16 @@ test('a backup restores into a new database, shapes and comments included', asyn
   await assert.rejects(restore(file, 'x; DROP'), /small letters/);
 });
 
+test('two backups of one second are both kept', async () => {
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'nvr-backup-'));
+  const at = new Date(2027, 0, 2, 16, 47, 34);
+  const made = await Promise.all([1, 2].map(() => backUp({ dir: other, database: scratch.name, at })));
+  assert.deepEqual(made.map((b) => path.basename(b.file)).sort(), ['nvr_2027-01-02_164734.dump', 'nvr_2027-01-02_164735.dump']);
+  assert.ok(made.every((b) => b.bytes > 1000));
+  assert.equal(fs.readdirSync(other).length, 2);
+  fs.rmSync(other, { recursive: true });
+});
+
 test('a failed backup or restore leaves nothing behind and removes no earlier copy', async () => {
   const before = fs.readdirSync(dir);
   await assert.rejects(backUp({ dir, database: 'nvr_test_no_such' }), /does not exist/);

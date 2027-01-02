@@ -1227,6 +1227,12 @@ Asked for by the owner: mine waste and tailings on open land, as a view of its o
 - **The mines near** are records within 1 km. Placers count here, unlike in the rankings: dredge tailings are what a gold placer left.
 - **Not here yet:** version 2 of the inventory (October 2026, https://doi.org/10.5066/P148EEUA), for all eleven states with tonnage and grade where known. It is a file on ScienceBase, which refuses programs: the owner has to download it. Ask before building the import.
 
+### Updates of the database by the Windows sync, 2 January 2027
+
+Until then that sync refused while a migration was missing, so nothing was read until the owner had started the app. It now makes a backup and applies what is committed, when the app is closed, then syncs. `src/update-database.js` is shared with `npm start`.
+
+Reviewed by two others, whose findings were checked by two more: five held. Git is asked again after the backup, which takes minutes; the app no longer waits for the whole sync when it starts during an update, nor opens while the settings of the Rules page are off the land; and two backups in one second no longer spoil each other. A copy of the app on port 3211 is not seen, which HANDOFF.md says.
+
 ## HANDOFF.md as it stood on 1 January 2027
 
 The sections that were shortened or corrected, as they were before. Sections 1 and 9, and the rules for remote services, stand in HANDOFF.md.

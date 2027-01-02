@@ -29,7 +29,7 @@ async function inContainer(args, { from, to } = {}) {
     child.on('error', (err) => reject(new Error('Docker could not be started: ' + err.message)));
     child.on('close', resolve);
   });
-  const flow = to ? pipeline(child.stdout, fs.createWriteStream(to, { flags: 'wx', flush: true }))
+  const flow = to ? pipeline(child.stdout, fs.createWriteStream(to, { flags: 'w', flush: true }))
     : from ? pipeline(fs.createReadStream(from), child.stdin) : Promise.resolve();
   const [code, moved] = await Promise.allSettled([ended, flow]);
   if (code.status === 'rejected') throw code.reason;
@@ -71,9 +71,21 @@ async function backUp({ dir = folder(), database = process.env.PGDATABASE || 'nv
     const left = path.join(dir, name);
     if (name.endsWith('.partial') && NAME.test(name.slice(0, -8)) && Date.now() - fs.statSync(left).mtimeMs > 24 * 3600 * 1000) fs.rmSync(left);
   }
-  const file = path.join(dir, nameFor(at));
+  // The daily backup and a sync that updates the database can start in the same second: the name is taken in one step, the other gets the next one.
+  const isTaken = (file) => {
+    if (fs.existsSync(file)) return true;
+    try {
+      fs.closeSync(fs.openSync(file + '.partial', 'wx'));
+      return false;
+    } catch (err) {
+      if (err.code === 'EEXIST') return true;
+      throw new Error('the backup folder ' + dir + ' cannot be written to (' + err.message + ')');
+    }
+  };
+  let moment = at.getTime();
+  while (isTaken(path.join(dir, nameFor(new Date(moment))))) moment += 1000;
+  const file = path.join(dir, nameFor(new Date(moment)));
   const partial = file + '.partial';
-  if (fs.existsSync(file) || fs.existsSync(partial)) throw new Error('a backup of this moment exists already');
   try {
     // gzip carries a checksum, which reading back and restoring both verify; zstd is faster but would let damage pass.
     await inContainer(['pg_dump', '-U', user(), '--format=custom', '--compress=gzip:3', database], { to: partial });

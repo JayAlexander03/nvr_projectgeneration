@@ -47,7 +47,7 @@ The command returns once the database is ready.
     npm run db:migrate
 
 Prints one `applying` line per file, then how many were applied, or `database is up to date`. Starting the app does this by
-itself, after a backup; files that are still being written (not in Git) it leaves alone.
+itself, after a backup, and so does the daily sync of Windows while the app is closed; files that are still being written (not in Git) it leaves alone.
 
 ## 5. The app
 
@@ -99,7 +99,7 @@ Then, at the `nvr=#` prompt:
 | `role "nvr" does not exist` | The command reached a different PostgreSQL, not the app's container | Check that no `.env` file sets `PGPORT=5432`; the app's database is on 5433 |
 | `cannot connect to the database` | The container is not running | Close the app and start it again |
 | `port is already allocated` | Something else uses port 5433 | Create `.env` with `PGPORT=5434`, then `npm run db:up` again |
-| `The database is missing an update` | The code is newer than the database, so nothing syncs | Close the app and start it again: it applies the update after a backup |
+| `The database is missing an update` | The code is newer than the database, so nothing syncs. Windows applies the update by itself only while the app is closed | Close the app and start it again: it applies the update after a backup |
 | `stopped: the source has 960 records, more than 10% fewer than the 1080 of the last sync` | The source lost records, by a fault or for a good reason. The copy before it stays in use, and every later sync stops there too | Look it up at the source. If it is right, press **Take over** on the Data health page; it counts once |
 | `Something went wrong` | An error nobody expected | The cause is in `data/app.log` |
 | `port 3210 is in use` | The app is already running, or another program uses the port | Open http://localhost:3210, or set `APP_PORT` in `.env` |

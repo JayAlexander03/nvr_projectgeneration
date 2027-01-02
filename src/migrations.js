@@ -20,15 +20,23 @@ async function pending(db) {
   return files().filter((f) => !done.has(f));
 }
 
-// Those among `names` that are still being written: Git does not hold them as they are. None when Git cannot tell.
-function unfinished(names) {
+// Those among `names` that are still being written: Git does not hold them as they are. Null when Git cannot tell.
+function notInGit(names) {
   if (names.length === 0) return [];
   try {
     const said = execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', '.'], { cwd: DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     return names.filter((name) => said.split('\n').some((line) => line.trim().endsWith('/' + name) || line.trim().endsWith(' ' + name)));
   } catch {
-    return [];
+    return null;
   }
+}
+const unfinished = (names) => notInGit(names) ?? [];
+
+// The same where nobody watches: without Git's word nothing is taken for finished.
+function unfinishedForSure(names) {
+  const drafts = notInGit(names);
+  if (drafts === null) throw new Error('The database needs an update, and Git did not answer whether it is finished. Start the app: it applies the update by itself.');
+  return drafts;
 }
 
 // What is pending, in two: `ready` can be applied by itself, `drafts` waits for its author, from the first unfinished file on,
@@ -74,4 +82,4 @@ async function migrate(client, { log = () => {}, only = null } = {}) {
   return wanted;
 }
 
-module.exports = { migrate, pending, unfinished, waiting, draftText };
+module.exports = { migrate, pending, unfinished, unfinishedForSure, waiting, draftText };

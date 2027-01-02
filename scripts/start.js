@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { connect, explain } = require('../src/db');
-const { migrate, waiting, draftText } = require('../src/migrations');
-const { backUp } = require('../src/backup');
+const { waiting, draftText } = require('../src/migrations');
+const { updateDatabase, isBehind } = require('../src/update-database');
 const { PROCESS_KEY } = require('../src/sync/run');
 
 const ROOT = path.join(__dirname, '..');
@@ -62,25 +62,20 @@ async function startDatabase() {
   }
 }
 
-// An update of the app can need one of the database. A copy is made first, and no sync may be at work.
-async function updateDatabase() {
+async function bringUpToDate() {
   const db = await connect();
   try {
-    const first = await waiting(db);
-    if (first.drafts.length > 0) say(draftText(first.drafts));
-    if (first.ready.length === 0) return;
+    const { drafts } = await waiting(db);
+    if (drafts.length > 0) say(draftText(drafts));
+    if (!(await isBehind(db))) return;
     for (let told = false; !(await db.query('SELECT pg_try_advisory_lock($1) AS ok', [PROCESS_KEY])).rows[0].ok; told = true) {
-      if (!told) say('A sync or another window is at work on the database. The app starts when it has finished.');
+      if (!told) say('The database is being updated, or a sync is at work on it. The app starts when it can.');
       await wait(5000);
+      if (!(await isBehind(db))) return; // the sync of Windows has updated it, and the app can open beside the rest of that sync
     }
     const { ready } = await waiting(db); // another window may have applied them meanwhile
     if (ready.length === 0) return;
-    const filled = (await db.query("SELECT to_regclass('meta.sync_run') IS NOT NULL AS yes")).rows[0].yes && (await db.query('SELECT EXISTS (SELECT 1 FROM meta.sync_run) AS yes')).rows[0].yes;
-    if (filled) {
-      say('The app was updated, and the database has to follow. Making a backup first: a few minutes.');
-      await backUp();
-    }
-    await migrate(db, { log: say, only: ready });
+    await updateDatabase(db, { ready, say });
   } finally {
     await db.end();
   }
@@ -97,7 +92,7 @@ async function showRunning() {
 (async () => {
   if (await showRunning()) return;
   await startDatabase();
-  await updateDatabase();
+  await bringUpToDate();
   if (await showRunning()) return; // started by another window meanwhile
   say('Keep this window open while you use the app. Close it to stop the app.');
   const { listening } = require('../src/server');
