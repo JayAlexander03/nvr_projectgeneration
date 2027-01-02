@@ -290,12 +290,14 @@ function createCandidates(pool) {
     const db = await pool.connect();
     try {
       await db.query('BEGIN');
+      await db.query("SET LOCAL lock_timeout = '5s'");
       await db.query('SELECT pg_advisory_xact_lock_shared($1)', [EDIT_LOCK]);
       const result = await work(db);
       await db.query('COMMIT');
       return result;
     } catch (err) {
       await db.query('ROLLBACK').catch(() => {});
+      if (err.code === '55P03') throw refuse(409, 'A sync is checking the candidates. Nothing was saved. Try again in a minute.');
       throw err;
     } finally {
       db.release();

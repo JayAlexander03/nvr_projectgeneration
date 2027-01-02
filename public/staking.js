@@ -14,6 +14,7 @@ const OLDER = 5; // the last step of the entered claims: all that is older
 const INK = COLOR.ink;
 const OPACITY = 0.6;
 const BUSIEST = 8;
+const REST_MS = 250;
 export const periodText = (days) => ({ 30: '1 month', 90: '3 months', 180: '6 months', 365: '12 months' })[days];
 const dayOf = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000);
 const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -72,13 +73,22 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
   let shown = null; // the groups on the map: those the choices leave, with `claims` counting only what they leave
   let wanted = null;
 
-  const read = (url) => {
-    if (!kept.has(url)) {
-      const reading = ask(url);
-      kept.set(url, reading);
-      reading.catch(() => kept.delete(url));
-    }
-    return kept.get(url);
+  const read = (url, options) => {
+    const old = kept.get(url);
+    if (old && !old.signal?.aborted) return old.reading;
+    const mine = { reading: ask(url, options), signal: options?.signal };
+    kept.set(url, mine);
+    mine.reading.catch(() => { if (kept.get(url) === mine) kept.delete(url); });
+    return mine.reading;
+  };
+  // Choices changed one after the other: the first is asked for at once, those that follow once the hand rests, and what nobody waits for any more is
+  // called off.
+  let run = null; // the question on its way
+  let askedAt = -Infinity;
+  const stop = () => {
+    run?.call.abort();
+    run = null;
+    if (shown && !shown.isWhole) shown.question = null; // half read: asked for again on return
   };
   // The groups the choices leave. A group is of one holder, but may hold lode and placer claims.
   const narrow = (groups, { who, type, tier }) => groups.filter((g) => (!who || (who.companyId ? g.companyId === who.companyId : g.kind === 'claimant' && g.name === who.name)) && (!tier || g.tier === tier))
@@ -116,7 +126,7 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     const labelAt = (g) => (inside(g.at) ? g.at : [(Math.max(g.box[0], b.getWest()) + Math.min(g.box[2], b.getEast())) / 2, (Math.max(g.box[1], b.getSouth()) + Math.min(g.box[3], b.getNorth())) / 2]);
     map.getSource('staking-names').setData({ type: 'FeatureCollection', features: busiest.flatMap((p) => p.groups.slice(0, 3).map((g) => ({
       type: 'Feature', geometry: { type: 'Point', coordinates: labelAt(g) }, properties: { claims: g.claims, label: nameOf(g, shown.masked) } }))) });
-    onBusiest({ parties: all.map((p) => ({ name: nameOf(p.groups[0], shown.masked), claims: p.claims, group: p.groups[0] })), inView: parties.size, missing: shown.missing, missingOf: shown.missingOf ?? {}, operations: shown.operations, located: shown.located });
+    onBusiest({ parties: all.map((p) => ({ name: nameOf(p.groups[0], shown.masked), claims: p.claims, group: p.groups[0] })), inView: parties.size, missing: shown.missing, missingOf: shown.missingOf, isWhole: shown.isWhole, problem: shown.problem, operations: shown.operations, located: shown.located });
   }
 
   // Either the claims by the day BLM entered them, in steps of `days`, or with `year` those located in the `span` years up to it.
@@ -127,7 +137,7 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     const party = who ? (who.companyId ? { company: who.companyId } : { name: who.name }) : {};
     const question = JSON.stringify([year ? null : days, year, year ? span : null, party, type, tier]);
     wanted = on ? question : null;
-    if (!on) return;
+    if (!on) { stop(); return; }
     const steps = stepsOf({ days, year, span });
     const since = dayOf(asOf) - days;
     const narrowed = Boolean(who || type || tier);
@@ -156,25 +166,55 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
     map.setPaintProperty('staking-operations', 'circle-opacity', size(0.5, 1));
     map.setPaintProperty('staking-operations', 'circle-stroke-opacity', size(0.5, 1));
     if (shown?.question === question) { drawBusiest(); return; }
+    if (run?.question === question) return; // on its way
+    stop();
+    const mine = run = { question, call: new AbortController() };
     shown = null;
     for (const id of ['staking-points', 'staking-townships', 'staking-names']) map.getSource(id).setData(emptyPoints);
     map.setFilter('staking-busy', ['==', ['get', 'id'], -1]);
     onBusiest(null);
     try {
       const narrowing = Object.entries({ ...party, type, tier }).filter(([, value]) => value);
-      const [found, before] = await Promise.all(year ? [read('/api/explorer/located?' + new URLSearchParams([['year', year], ['span', span], ...narrowing]))]
-        : [read('/api/explorer/staking?days=' + days), read('/api/explorer/entered?' + new URLSearchParams([['days', days], ...narrowing]))]);
-      if (wanted !== question) return;
-      // What has no known place is counted for all new claims together, so it is left out where they are narrowed.
-      shown = year ? { ...found, question, located: { total: found.total, undated: found.undated, years: found.years } } : { ...found, question, groups: narrow(found.groups, { who, type, tier }), missing: narrowed ? 0 : found.missing, missingOf: before.missing };
-      if (!year && narrowed) for (const id of ['staking-fill', 'staking-edge']) map.setFilter(id, ['all', ['==', ['get', 'days'], days], ['in', ['get', 'id'], ['literal', shown.groups.map((g) => g.id)]]]);
-      map.getSource('staking-townships').setData({ type: 'FeatureCollection', features: (before ?? found).townships.map((t) => ({
+      const drawTownships = (townships) => map.getSource('staking-townships').setData({ type: 'FeatureCollection', features: townships.map((t) => ({
         type: 'Feature', geometry: { type: 'Point', coordinates: t.at }, properties: { step: t.step, claims: t.claims, older: !year && t.step === OLDER } })) });
-      if (!year) map.getSource('staking-points').setData({ type: 'FeatureCollection', features: shown.groups.map((g) => ({
+      const rest = askedAt + REST_MS - performance.now();
+      askedAt = performance.now();
+      if (rest > 0) await new Promise((resolve) => setTimeout(resolve, REST_MS));
+      if (run !== mine) return;
+      const call = { signal: mine.call.signal };
+      if (year) {
+        const found = await read('/api/explorer/located?' + new URLSearchParams([['year', year], ['span', span], ...narrowing]), call);
+        if (run !== mine) return;
+        shown = { ...found, question, isWhole: true, located: { total: found.total, undated: found.undated, years: found.years } };
+        drawTownships(found.townships);
+        drawBusiest();
+        return;
+      }
+      // The groups of the newest step are there long before the older claims, so they are drawn first. They are few, and read whole for every
+      // choice: a question called off would only be asked again.
+      const earlierClaims = read('/api/explorer/entered?' + new URLSearchParams([['days', days], ...narrowing]), call);
+      earlierClaims.catch(() => {}); // told below
+      const found = await read('/api/explorer/staking?days=' + days);
+      if (run !== mine) return;
+      // What has no known place is counted for all new claims together, so it is left out where they are narrowed.
+      shown = { ...found, question, isWhole: false, groups: narrow(found.groups, { who, type, tier }), missing: narrowed ? 0 : found.missing, missingOf: {} };
+      if (narrowed) for (const id of ['staking-fill', 'staking-edge']) map.setFilter(id, ['all', ['==', ['get', 'days'], days], ['in', ['get', 'id'], ['literal', shown.groups.map((g) => g.id)]]]);
+      map.getSource('staking-points').setData({ type: 'FeatureCollection', features: shown.groups.map((g) => ({
         type: 'Feature', geometry: { type: 'Point', coordinates: g.at }, properties: { id: g.id, claims: g.claims } })) });
       drawBusiest();
+      const before = await earlierClaims;
+      if (run !== mine) return;
+      Object.assign(shown, { isWhole: true, missingOf: before.missing });
+      drawTownships(before.townships);
+      drawBusiest();
     } catch (err) {
-      if (wanted === question) onProblem(err.message);
+      if (run !== mine) return;
+      if (!shown) { onProblem(err.message); return; }
+      // Asked for again with the next choice, or with this one again. Said as long as it holds, also after the map has moved.
+      Object.assign(shown, { question: null, problem: 'The older claims could not be read, so they are not on the map. ' + err.message });
+      drawBusiest();
+    } finally {
+      if (run === mine) run = null;
     }
   }
 
@@ -196,6 +236,7 @@ export function createStaking({ map, ask, asOf, onBusiest, onParty, onProblem })
   // The groups were worked out again while the page was open.
   function refresh(day) {
     asOf = day;
+    stop();
     kept.clear();
     wanted = null;
     shown = null;

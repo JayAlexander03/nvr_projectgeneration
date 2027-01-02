@@ -83,12 +83,29 @@ async function stopIfShapesLost(db, sourceCode, noShape) {
   }
 }
 
+// What the owner looked up and takes over once: source -> how many records it then had. Fewer still stops again.
+const accepted = new Map();
+const takenOver = new Map(); // source -> the sentence for its record
+const acceptFewer = (sourceCode, count) => accepted.set(sourceCode, count);
+const takenOverNote = (sourceCode) => takenOver.get(sourceCode) ?? null;
+
+// Of a run that stopped here: how many records the source has and how many it had; else null. Such a stop does not pass by itself.
+function shrunkIn(message) {
+  const m = /^stopped: the source has (\d+) records, more than [\d.]+% fewer than the (\d+) of the last sync\./.exec(message ?? '');
+  return m ? { now: Number(m[1]), before: Number(m[2]) } : null;
+}
+const hasLostShapes = (message) => /^stopped: \d+ records have no shape, against \d+ in the last sync\./.test(message ?? '');
+
 // Stops when the source lost more rows than allowed since its last good sync.
 async function stopIfShrunk(db, sourceCode, count) {
   const percent = Number(await getSetting(db, 'sync_drop_stop_percent'));
   const last = await lastGoodRun(db, sourceCode);
   if (count === 0) throw new Error('stopped: the source returned no records. Nothing was changed.');
   if (last && count < last.rows_read * (1 - percent / 100)) {
+    if (count >= (accepted.get(sourceCode) ?? Infinity)) {
+      takenOver.set(sourceCode, 'You took over ' + count.toLocaleString('en-US') + ' records in place of ' + last.rows_read.toLocaleString('en-US') + '.');
+      return;
+    }
     throw new Error(
       'stopped: the source has ' + count + ' records, more than ' + percent + '% fewer than the ' +
       last.rows_read + ' of the last sync. Nothing was changed.'
@@ -105,4 +122,4 @@ async function coveredStates(db) {
   return (await getSetting(db, 'states')).split(',').map((s) => s.trim());
 }
 
-module.exports = { stageLayer, stopIfShrunk, stopIfShapesLost, coveredStates, sqlList };
+module.exports = { acceptFewer, takenOverNote, shrunkIn, hasLostShapes, stageLayer, stopIfShrunk, stopIfShapesLost, coveredStates, sqlList };

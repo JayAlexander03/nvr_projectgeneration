@@ -115,6 +115,15 @@ function drawChecks() {
 // A fold opens by itself when something in it goes wrong, and after that stays as the reader leaves it.
 const openIfWrong = (id, isWrong) => onChange(id, isWrong, () => { $(id).open = isWrong; });
 
+// Far fewer records than before: the owner looks it up, then takes them over once.
+function takeOver({ source, title, now, before, isLand }) {
+  const button = el('button', { type: 'button', className: 'quiet' }, 'Take over the ' + count(now) + ' records');
+  button.addEventListener('click', () => {
+    if (confirm(title + ': take over ' + count(now) + ' records in place of ' + count(before) + '?' + (isLand ? ' Ground that only the missing ones close or claim will then look open.' : ''))) start({ source, now }, '/api/sync/accept');
+  });
+  return el('p', {}, button);
+}
+
 // What needs the owner; what bears on the data and asks nothing; and folded, the known gaps and routine notes.
 function drawAttention() {
   drawBackup();
@@ -133,7 +142,7 @@ function drawAttention() {
   }
   const said = (text) => (text ? el('span', { className: 'said-by' }, 'What went wrong: ' + text) : null);
   // What to do is said at once; of what is only good to know, the line is in sight and the rest a click away.
-  const open = (x) => el('li', {}, el('strong', {}, x.title), ' ' + x.text, said(x.said));
+  const open = (x) => el('li', {}, el('strong', {}, x.title), ' ' + x.text, said(x.said), x.accept ? takeOver(x.accept) : null);
   const folded = (x) => (!x.text && !x.said ? el('li', {}, x.title) : el('li', {}, el('details', {}, el('summary', {}, x.title), x.text || null, said(x.said))));
   onChange('asks', asksText({ todo, know }), () => { $('asks').textContent = asksText({ todo, know }); });
   for (const [name, items, line] of [['todo', todo, open], ['know', know, folded]]) {
@@ -285,11 +294,11 @@ async function refresh({ reload = false } = {}) {
   timer = setTimeout(refresh, sync && sync.running ? 2000 : 15000);
 }
 
-async function start(all) {
+async function start(body, url = '/api/sync') {
   $('run-sync').disabled = $('run-all').disabled = true;
   let said = '';
   try {
-    const answer = await ask('/api/sync', { method: 'POST', headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: JSON.stringify({ all }) });
+    const answer = await ask(url, { method: 'POST', headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (answer.nothing) said = 'Nothing is due. To read everything again all the same, see Sources below.';
   } catch (err) {
     said = err.message;
@@ -297,8 +306,8 @@ async function start(all) {
   await refresh({ reload: true });
   if (said) $('notice').textContent = said;
 }
-$('run-sync').addEventListener('click', () => start(false));
-$('run-all').addEventListener('click', () => start(true));
+$('run-sync').addEventListener('click', () => start({ all: false }));
+$('run-all').addEventListener('click', () => start({ all: true }));
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh({ reload: true });
 });

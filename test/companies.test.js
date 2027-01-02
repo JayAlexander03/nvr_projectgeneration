@@ -182,9 +182,10 @@ test('gives the profile of a company and of an untracked name', async () => {
   await db.query('DELETE FROM app.activity_state');
 
   // A linked name, the masked claimant and nonsense have no page of their own.
-  for (const path of ['?name=BIG%20MINE', '?name=XXXXXXXXXX', '?name=NOBODY', '?name=LONE%00STAKER', '?company=999', '?company=abc', '?company=1&company=2', '']) {
+  for (const path of ['?name=BIG%20MINE', '?name=XXXXXXXXXX', '?name=NOBODY', '?company=999', '?company=abc', '?company=1&company=2', '']) {
     assert.equal((await send('/api/companies/staker' + path)).status, 404, path);
   }
+  assert.equal((await send('/api/companies/staker?name=LONE%00STAKER')).status, 400);
 });
 
 test('an edit is refused unless it comes from the page, is well formed and no sync runs', async () => {
@@ -384,7 +385,7 @@ test('an edit that fails part way changes nothing and leaves the app able to edi
   await db.query("ALTER TABLE claims.claim_owner ADD CONSTRAINT broken CHECK (company_id IS DISTINCT FROM " + parent + ") NOT VALID");
   try {
     const failed = await send('/api/claimants/company', 'PUT', { name: 'LONE STAKER', companyId: parent });
-    assert.equal(failed.status, 503);
+    assert.equal(failed.status, 500);
     assert.deepEqual(await rows("SELECT company_id, company_basis FROM claims.claimant WHERE name_norm = 'LONE STAKER'"), [{ company_id: null, company_basis: null }]);
     assert.equal((await tiers()).L1, 'untracked');
   } finally {

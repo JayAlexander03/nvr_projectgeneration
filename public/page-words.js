@@ -90,7 +90,6 @@ const BACKUP_MS = 3 * 24 * 3600 * 1000; // as src/app-state.js
 // Where ground can look open because the claims or the closed land could not be read, it is never under `know`.
 export function attentionOf(health, sync, now = new Date()) {
   const [todo, know, notes] = [[], [], []];
-  const late = lateSources(health.sources, now);
   const { at, folder } = health.backup;
 
   if (health.hasDraft) todo.push({ title: 'An update of the database is not finished.', text: 'No sync runs until it is.' });
@@ -98,9 +97,8 @@ export function attentionOf(health, sync, now = new Date()) {
   if (missed) {
     // One that a later sync has made good asks nothing.
     const later = health.runs.find((r) => ['ok', 'warning'].includes(r.status) && new Date(r.started_at) > new Date(missed.at));
-    const isSettled = Boolean(later) && !sync?.lastError && late.length === 0 && !health.sources.some((s) => s.built && !s.often && s.latest?.status === 'interrupted');
     const title = 'The sync that Windows started on ' + dayTime(missed.at) + ' failed';
-    if (isSettled) know.push({ title: title + ', but a later one went through.', text: 'The last was on ' + dayTime(later.finished_at) + '.', said: missed.message });
+    if (missed.isSettled && later && !sync?.lastError) know.push({ title: title + ', but a later one went through.', text: 'The last was on ' + dayTime(later.finished_at) + '.', said: missed.message });
     else todo.push({ title: title + '.', text: 'The app goes on with the data it had. Windows tries again the next day, or use Run sync.', said: missed.message });
   }
   if (sync?.lastError && !sync.running) todo.push({ title: 'The last sync stopped before its end.', text: 'The app goes on with the data it had. Run it again.', said: sync.lastError });
@@ -114,11 +112,15 @@ export function attentionOf(health, sync, now = new Date()) {
   for (const s of health.sources.filter((x) => x.built)) {
     if (!s.latest) { todo.push({ title: s.title + ': not loaded yet.', text: 'Nothing in the app takes it into account. Run sync loads it.' }); continue; }
     const { status, message } = s.latest;
-    if (isBad(status)) {
+    if (s.shrunk) {
+      const copy = 'The copy of ' + day(s.lastGood.finished_at) + ' is in use.';
+      todo.push({ title: s.title + ': the source has ' + number.format(s.shrunk.now) + ' records, and had ' + number.format(s.shrunk.before) + '.', accept: { source: s.code, title: s.title, isLand: s.isLand, ...s.shrunk },
+        text: 'So it was not read. ' + copy + ' This does not pass by itself. ' + (s.isLand ? 'Look it up at the source first: if what is missing is still closed or claimed there, taking it over makes that ground look open.' : 'Look it up at the source first: it can be a fault there.') });
+    } else if (isBad(status)) {
       const title = s.title + (status === 'failed' ? ': could not be updated' : ': the update was cut off') + (s.lastGood ? ', so the copy of ' + day(s.lastGood.finished_at) + ' is in use.' : ', and there is no earlier copy.');
       const said = message && message !== 'interrupted' ? message : null;
       const asks = s.isLand || status === 'interrupted' || !s.lastGood;
-      (asks ? todo : know).push({ title, said, text: (s.isLand && s.lastGood ? 'Ground claimed or closed since then can look open. ' : s.lastGood ? '' : 'Nothing in the app takes it into account. ') + (asks ? 'Use Run sync; the next one by itself tries again too.' : 'The next sync tries again.') });
+      (asks ? todo : know).push({ title, said, text: (s.isLand && s.lastGood ? 'Ground claimed or closed since then can look open. ' : s.lastGood ? '' : 'Nothing in the app takes it into account. ') + (s.lostShapes ? 'This does not pass by itself: the source has to put the shape back.' : asks ? 'Use Run sync; the next one by itself tries again too.' : 'The next sync tries again.') });
     }
     // The warnings of the data in use, also when a later attempt failed.
     if (s.lastGood?.status !== 'warning') continue;

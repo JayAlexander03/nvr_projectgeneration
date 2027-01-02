@@ -56,6 +56,17 @@ async function ask(url, options) {
   if (!response.ok) throw Object.assign(new Error(body.error || 'The app answered with an error (' + response.status + ').'), { cells: body.cells, status: response.status });
   return body;
 }
+// The same, for what the map draws: while one is on its way the map says that it is loading.
+let asking = 0;
+async function askForMap(url, options) {
+  asking += 1;
+  tellLoading();
+  try {
+    return await ask(url, options);
+  } finally {
+    asking -= 1;
+  }
+}
 const send = (url, method, body) => ask(url, { method, headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
 const AGENCIES = {
@@ -361,7 +372,10 @@ function buildStyle() {
     { id: 'selected-point', type: 'circle', source: 'selected', filter: ['==', ['geometry-type'], 'Point'],
       paint: { 'circle-radius': 6, 'circle-color': COLOR.ink, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } },
   ];
-  return { version: 8, sources, layers };
+  // From the start only what the view draws: the rest would be read for nothing, and seen until the map is up.
+  const drawn = layers.map((layer) => (GROUP_OF[layer.id] ? { ...layer, layout: { ...layer.layout, visibility: isVisible(layer.id) ? 'visible' : 'none' } } : layer));
+  ownSources = Object.keys(sources).filter((id) => id !== 'osm');
+  return { version: 8, sources, layers: drawn };
 }
 
 // Labels need the browser's own fonts; MapLibre draws them without fetching
@@ -426,9 +440,10 @@ const takesGround = () => isOn('estate') || isOn('split'); // of Open ground and
 const isUnder = (id) => isLeftOut(id) || (id === 'density-fill' && Boolean(overlay()) && !overlay().state) || (inLands() && state.onlyOpen && ['withdrawals', 'estate'].includes(GROUP_OF[id]))
   || (GROUP_OF[id] === 'split' ? !inSplit() : state.colour === '' && [...UNDER_FILLS, 'surface-fill'].includes(id) && inSplit())
   || (id === 'township-figure' ? !inFigure() : inFigure() && UNDER_CELLS.includes(id)); // a closure tinting a figure would make it look like the next one up
+const isVisible = (id) => isOn(GROUP_OF[id]) && !isUnder(id);
 function applyVisibility(group, only) {
   for (const id of only ? [only] : GROUPS[group]) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isOn(group) && !isUnder(id) ? 'visible' : 'none');
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isVisible(id) ? 'visible' : 'none');
   }
 }
 
@@ -983,8 +998,9 @@ function drawBusiest(found) {
     return el('li', {}, button);
   }));
   // Of the steps drawn: 5 is all that is older.
+  const isWhole = found?.isWhole !== false; // the older claims are in too
   const earlier = Object.entries(found?.missingOf ?? {}).reduce((sum, [step, n]) => sum + (step === '5' && !state.older ? 0 : n), 0);
-  $('busiest-note').textContent = !found ? 'Reading the claims.' : [found.inView === 0 ? (state.who || state.type || state.tier || state.year ? 'No such claims' : 'No claims') + (state.year ? '' : ' of the ' + lastText(state.step)) + ' in view.' : found.inView > stakersListed ? count(stakersListed) + ' of ' + plural(found.inView, 'staker') + ' in view.' : null].filter(Boolean).join(' ');
+  $('busiest-note').textContent = !found ? 'Reading the claims.' : [found.inView === 0 ? (state.who || state.type || state.tier || state.year ? 'No such claims' : 'No claims') + (state.year ? '' : ' of the ' + lastText(state.step)) + ' in view.' : found.inView > stakersListed ? count(stakersListed) + ' of ' + plural(found.inView, 'staker') + ' in view.' : null, isWhole ? null : found.problem ?? 'Reading the older claims.'].filter(Boolean).join(' ');
   if (found?.located) {
     const { total, undated, years } = found.located;
     const n = new Map(years.map((y) => [y.year, y.n]));
@@ -1000,7 +1016,7 @@ function drawBusiest(found) {
   // Everything that is counted but not drawn, in one line.
   const lost = [found?.missing > 0 ? plural(found.missing, state.year ? 'claim' : 'new claim') : null, earlier > 0 ? plural(earlier, 'earlier claim') : null,
     state.operations && !state.who && unplaced > 0 ? count(unplaced) + ' of ' + count(listed) + ' Notices and Plans' : null].filter(Boolean);
-  $('missing-note').hidden = lost.length === 0;
+  $('missing-note').hidden = lost.length === 0 || !isWhole;
   $('missing-note').textContent = 'Not on the map, no known place: ' + lost.join(', ') + '.';
 }
 // With the report open first, since it takes part of the map. `near`: close enough for the report on the section.
@@ -2293,6 +2309,24 @@ const readAgain = () => {
 };
 $('tile-again').addEventListener('click', readAgain);
 
+// A map still being read looks like open ground without claims, so it says so. The background streets do not count.
+let loadingTimer = null;
+let ownSources = [];
+let isUp = false;
+let loadingSince = 0;
+function isLoading() {
+  return !isUp || asking > 0 || ownSources.some((id) => map.getSource(id) && !map.isSourceLoaded(id));
+}
+function tellLoading() {
+  if (loadingTimer !== null) return;
+  loadingSince = performance.now();
+  loadingTimer = setInterval(() => {
+    const isBusy = isLoading();
+    $('map-loading').hidden = !isBusy || performance.now() - loadingSince < 300;
+    if (!isBusy) { clearInterval(loadingTimer); loadingTimer = null; }
+  }, 150);
+}
+
 async function start() {
   try {
     setup = await ask('/api/explorer');
@@ -2340,7 +2374,10 @@ async function start() {
   // A tile that failed stays told until it is read or out of view: a blank patch looks like open ground. One of the background leaves the data standing.
   map.on('error', ({ sourceId, tile }) => { if (tile && sourceId !== 'osm') trouble.failed(sourceId, tile.tileID.key, tile.tileID.canonical); });
   for (const event of ['sourcedata', 'sourcedataabort']) map.on(event, ({ sourceId, tile }) => { if (tile) trouble.gone(sourceId, tile.tileID.key); });
+  map.on('dataloading', ({ dataType, sourceId }) => { if (dataType === 'source' && sourceId !== 'osm') tellLoading(); });
+  tellLoading();
   map.on('load', () => {
+    isUp = true;
     ranked = createRanked(map, setup.ranked.asOf);
     map.addImage('plat-check', stripes(), { pixelRatio: 2 });
     map.addImage('deposit', diamond(rgbOf(COLOR.deposit)), { pixelRatio: 2 });
@@ -2358,9 +2395,9 @@ async function start() {
       swatch: (rank, part) => { const x = el('span', { className: 'swatch' + (part === 'partly' ? ' partly' : '') }); x.style.background = onPaper(HUES[0][rank], part === 'partly' ? 0.45 : 0.8); return x; },
       weak: weakText, onOpen: (b) => { cameFrom = b.id; goTo(b.lon, b.lat).then(toReport); },
       onAll: () => { state.near = 0; remember(); applyScores(); if (lastPlace) drawReport(lastPlace); $('ranked-says').focus(); } });
-    if (setup.staking.built) staking = createStaking({ map, ask, asOf: setup.staking.asOf, onBusiest: drawBusiest, onParty: drawParty, onProblem: (message) => { $('busiest-note').textContent = message; } });
-    falling = createFalling({ map, ask, today: setup.falling.today, days: { recent: setup.falling.days, alt: setup.falling.altDays }, onCounts: drawFalling, onProblem: (message) => { $('falling-note').textContent = message; } });
-    if (setup.past.built) past = createPast({ map, ask, asOf: setup.past.asOf, years: setup.past.years, onLargest: drawLargest, onProblem: (message) => { $('largest-note').textContent = message; } });
+    if (setup.staking.built) staking = createStaking({ map, ask: askForMap, asOf: setup.staking.asOf, onBusiest: drawBusiest, onParty: drawParty, onProblem: (message) => { $('busiest-note').textContent = message; } });
+    falling = createFalling({ map, ask: askForMap, today: setup.falling.today, days: { recent: setup.falling.days, alt: setup.falling.altDays }, onCounts: drawFalling, onProblem: (message) => { $('falling-note').textContent = message; } });
+    if (setup.past.built) past = createPast({ map, ask: askForMap, asOf: setup.past.asOf, years: setup.past.years, onLargest: drawLargest, onProblem: (message) => { $('largest-note').textContent = message; } });
     for (const group of Object.keys(GROUPS)) applyVisibility(group);
     applyCommodity();
     applyClaimColour();

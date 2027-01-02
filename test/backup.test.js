@@ -59,7 +59,7 @@ test('a failed backup or restore leaves nothing behind and removes no earlier co
   fs.rmSync(cut);
 });
 
-test('the latest 14 and the last of each of 12 months are kept', () => {
+test('the last of each of 14 days and of 12 months are kept, and the newest 3 whatever their day', () => {
   const at = (i) => new Date(2026, 11, 25 - i, 12, 30);
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'nvr-backup-'));
   for (let i = 0; i < 500; i += 1) fs.writeFileSync(path.join(other, nameFor(at(i))), '');
@@ -70,6 +70,14 @@ test('the latest 14 and the last of each of 12 months are kept', () => {
   const kept = all.filter((b) => !gone.has(b));
   assert.equal(kept.length, 14 + 11);
   assert.deepEqual(kept.slice(14, 16).map((b) => b.name), ['nvr_2026-11-30_123000.dump', 'nvr_2026-10-31_123000.dump']);
+  // An update of the database makes one more: those of one day never push out the days before.
+  const busy = Array.from({ length: 20 }, (_, i) => nameFor(new Date(2026, 11, 26, 12, 30, 59 - i)));
+  for (const name of busy) fs.writeFileSync(path.join(other, name), '');
+  const all2 = listBackups(other);
+  const gone2 = new Set(outdated(all2));
+  const kept2 = all2.filter((b) => !gone2.has(b)).map((b) => b.name);
+  assert.deepEqual([kept2.slice(0, 3), kept2.length, kept2[3]], [busy.slice(0, 3), 3 + 13 + 11, 'nvr_2026-12-25_123000.dump']);
+  for (const name of busy) fs.rmSync(path.join(other, name));
   const setting = process.env.BACKUP_DIR;
   process.env.BACKUP_DIR = other;
   assert.equal(backupState().at.getTime(), at(0).getTime());

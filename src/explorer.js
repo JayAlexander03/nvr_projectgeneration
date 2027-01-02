@@ -20,6 +20,7 @@ const { TESTED, FAILED, UNTESTED } = require('./sync/geochem');
 const { samplesNear } = require('./samples');
 const { quartersOf, quarterAt, countsOn, openOn, unshownOn } = require('./quarters');
 const { layerList, dataVersion, townshipName } = require('./tiles');
+const { keep } = require('./kept');
 
 // A surface manager or designation next door that only shares a boundary
 // covers next to nothing of a section.
@@ -38,7 +39,7 @@ async function readSetup(db) {
       [covered]
     )
   ).rows[0];
-  const claims = (
+  const claims = await keep(db, 'claims on the map', async () => (
     await db.query(
       `SELECT count(*)::int AS open,
               count(*) FILTER (WHERE c.geom IS NULL)::int AS no_shape,
@@ -47,7 +48,7 @@ async function readSetup(db) {
          FROM claims.claim c WHERE c.is_open AND c.geo_state = ANY ($1)`,
       [covered]
     )
-  ).rows[0];
+  ).rows[0]);
   const hidden = (
     await db.query(
       `SELECT count(*)::int AS n FROM land.withdrawal
@@ -68,7 +69,7 @@ async function readSetup(db) {
       `SELECT EXISTS (SELECT 1 FROM app.open_manager) AS built, ARRAY(SELECT DISTINCT status FROM app.named_area) AS statuses,
               ARRAY(SELECT DISTINCT agency_code FROM app.open_manager WHERE agency_code NOT IN ('BLM', 'USFS')) AS opened`)).rows[0],
     rocks: {
-      units: (await db.query('SELECT code, name, age, colour FROM geo.rock_unit u WHERE EXISTS (SELECT 1 FROM geo.rock r WHERE r.unit = u.code) ORDER BY position')).rows,
+      units: await keep(db, 'rock units', async () => (await db.query('SELECT code, name, age, colour FROM geo.rock_unit u WHERE EXISTS (SELECT 1 FROM geo.rock r WHERE r.unit = u.code) ORDER BY position')).rows),
       young: (await db.query('SELECT EXISTS (SELECT 1 FROM geo.young_fault) AS yes')).rows[0].yes,
     },
     days: Number(await getSetting(db, 'activity_window_days')),

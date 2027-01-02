@@ -230,6 +230,7 @@ button.plain:hover:not(:disabled) { filter: none; background: var(--wood); }
 #map-says { position: absolute; left: 12px; right: 56px; top: 12px; display: grid; gap: 8px; pointer-events: none; }
 #map-problem, #tile-problem { max-width: none; margin: 0; padding: 12px 16px; border-radius: 4px; pointer-events: auto;
   background: var(--paper); color: var(--red); font-weight: 600; box-shadow: 0 1px 6px rgb(0 0 0 / .3); }
+#map-loading { justify-self: start; max-width: none; margin: 0; padding: 4px 12px; border-radius: 4px; background: var(--paper); font-size: 13px; box-shadow: 0 1px 4px rgb(0 0 0 / .25); }
 .maplibregl-map { font: inherit; font-size: 13px; }
 /* Two scale bars on one line: metric above it, imperial hanging from it. */
 .maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale:has(+ .maplibregl-ctrl-scale) { margin-bottom: 0; }

@@ -7,9 +7,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const { execFile } = require('node:child_process');
 const { connect, createPool, explain } = require('../src/db');
 const { createApp } = require('../src/app');
-const { isRoutine, readHealth, schedule } = require('../src/health');
+const { isMadeGood, isRoutine, readHealth, schedule } = require('../src/health');
 const { createSyncProcess } = require('../src/sync-process');
 const { createAppState } = require('../src/app-state');
 const { pending, waiting } = require('../src/migrations');
@@ -18,6 +19,9 @@ const { STEPS, stepsToRun } = require('../src/sync/steps');
 // Whether this PC has a token for the daily prices must not decide a test.
 STEPS['market-prices'].ready = () => true;
 const { LOCK_KEY } = require('../src/sync/run');
+const { acceptFewer, takenOverNote, shrunkIn, stopIfShrunk } = require('../src/sync/stage');
+const { lastFailure } = require('../src/due-log');
+const { createErrorLog } = require('../src/error-log');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 let scratch;
@@ -353,13 +357,130 @@ test('the sync process reports failure and can be started again', async () => {
   }
 });
 
-test('an unrecorded failure is reported until a later sync reaches a source', async () => {
+test('an unrecorded failure is reported until a later sync has made it good', async () => {
   const lastError = async () => (await (await fetch(base + '/api/sync')).json()).lastError;
   Object.assign(sync, { lastError: 'source down', lastErrorAt: new Date(Date.now() - 60 * 60 * 1000) });
   await addRun('blm_claims_open', 'ok', '2 hours');
   assert.equal(await lastError(), 'source down');
   await addRun('blm_wsa', 'failed', '1 minute');
-  assert.equal(await lastError(), null);
+  assert.equal(await lastError(), 'source down', 'a failed run makes nothing good');
+  await addRun('blm_claims_open', 'ok', '1 minute');
+  assert.equal(await lastError(), null, 'a source that is down does not hold it');
+});
+
+test('a stopped sync is made good by a later run, with nothing cut off and nothing late', async () => {
+  const since = new Date(Date.now() - 3600000);
+  const good = () => isMadeGood(pool, since);
+  assert.equal(await good(), false);
+  await addRun('blm_claims_open', 'ok', '2 days');
+  await addRun('blm_wsa', 'ok', '9 days');
+  assert.equal(await good(), false, 'nothing ran since');
+  await addRun('blm_claims_open', 'ok', '5 minutes');
+  assert.equal(await good(), false, 'a source is late');
+  await addRun('blm_wsa', 'ok', '4 minutes');
+  assert.equal(await good(), true);
+  await addRun('blm_acec', 'failed', '3 minutes', { message: 'interrupted' });
+  assert.equal(await good(), false, 'a run was cut off');
+  await addRun('blm_acec', 'failed', '2 minutes', { message: 'ECONNRESET' });
+  assert.equal(await good(), true, 'that server is down');
+  // Stopped between the claims and what is worked out from them: a read of prices later does not make that good.
+  await addRun('staking_groups', 'ok', '10 minutes');
+  await addRun('wb_prices', 'ok', '1 minute');
+  assert.equal(await good(), false, 'the groups rest on older claims');
+  await addRun('staking_groups', 'ok', '1 minute');
+  assert.equal(await good(), true);
+});
+
+test('a source with far fewer records is taken over once, when the owner says so', async () => {
+  await addRun('blm_acec', 'ok', '8 days', { rows: 1080 });
+  await assert.rejects(stopIfShrunk(pool, 'blm_acec', 960), (err) => {
+    assert.deepEqual(shrunkIn(err.message), { now: 960, before: 1080 });
+    return true;
+  });
+  const post = (body) => fetch(base + '/api/sync/accept', { method: 'POST', headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await post({ source: 'blm_acec', now: 960 })).status, 409, 'it did not stop');
+  await addRun('blm_acec', 'failed', '1 minute', { message: 'stopped: the source has 960 records, more than 10% fewer than the 1080 of the last sync. Nothing was changed.' });
+  const shown = find(await readHealth(pool), 'blm_acec');
+  assert.deepEqual([shown.shrunk, shown.lostShapes], [{ now: 960, before: 1080 }, false]);
+  for (const body of [{ source: 'blm_acec', now: 950 }, { source: 'blm_acec', now: '960' }, { source: 'nothing', now: 960 }, {}]) assert.equal((await post(body)).status, 409);
+  assert.equal(sync.started, 0);
+  assert.equal((await post({ source: 'blm_acec', now: 960 })).status, 202);
+  assert.deepEqual(sync.how, { byItself: true, accept: { source: 'blm_acec', now: 960 } });
+  assert.equal(sync.steps[0], 'acec');
+  for (const name of ['rules', 'cell-minerals', 'targets', 'candidates']) assert.ok(sync.steps.includes(name), name);
+  assert.ok(!sync.steps.includes('claims'));
+  acceptFewer('blm_acec', 960);
+  await assert.rejects(stopIfShrunk(pool, 'blm_acec', 959), /^Error: stopped/); // fewer still than what was looked up
+  await assert.rejects(stopIfShrunk(pool, 'blm_acec', 0), /no records/);
+  await stopIfShrunk(pool, 'blm_acec', 960);
+  assert.equal(takenOverNote('blm_acec'), 'You took over 960 records in place of 1,080.');
+  assert.ok(isRoutine(takenOverNote('blm_acec')));
+  assert.equal(takenOverNote('blm_wsa'), null);
+});
+
+test('every step follows all it is worked out from', () => {
+  const names = Object.keys(STEPS);
+  for (const [i, name] of names.entries()) {
+    for (const input of STEPS[name].after ?? []) assert.ok(names.indexOf(input) >= 0 && names.indexOf(input) < i, name + ' comes after ' + input);
+  }
+  assert.equal(new Set(Object.values(STEPS).map((s) => s.source)).size, names.length, 'one source, one step');
+});
+
+test('the sync Windows starts says what stopped it, and the bar of every page shows it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nvr-due-'));
+  const log = path.join(dir, 'due.log');
+  const before = process.env.NVR_DUE_LOG;
+  process.env.NVR_DUE_LOG = log;
+  const run = () => new Promise((resolve) => execFile(process.execPath, ['scripts/sync.js', '--due'],
+    { env: { ...process.env, PGDATABASE: scratch.name, NVR_AUTO_SYNC: '', NVR_DUE_LOG: log } }, (err, out, said) => resolve({ code: err ? err.code : 0, text: out + said })));
+  try {
+    await finishOthers(); // nothing is due, so neither run asks a server
+    const quiet = await run();
+    assert.equal(quiet.code, 0, quiet.text);
+    assert.equal(lastFailure(), null);
+    const gone = (await pool.query("DELETE FROM meta.migration WHERE name = '074_claim_namings.sql' RETURNING name")).rows[0].name;
+    try {
+      assert.equal((await run()).code, 1);
+    } finally {
+      await pool.query('INSERT INTO meta.migration (name) VALUES ($1)', [gone]);
+    }
+    assert.match(fs.readFileSync(log, 'utf8').trim().split('\n').at(-1), /^\S+ {2}FAILED: .*update/i);
+    const failed = lastFailure();
+    assert.ok(Math.abs(Date.now() - Date.parse(failed.at)) < 60000);
+    assert.match(failed.message, /update/);
+    const state = await createAppState(pool, { changedAt: () => 0, backup: () => ({ at: new Date() }) })();
+    assert.deepEqual(state.troubles, ['the last sync stopped']);
+  } finally {
+    if (before === undefined) delete process.env.NVR_DUE_LOG; else process.env.NVR_DUE_LOG = before;
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test('an error nobody expected is told as such and written down, without what was sent', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nvr-log-'));
+  const file = path.join(dir, 'app.log');
+  const broken = { query: () => Promise.reject(Object.assign(new Error('boom'), { code: 'XX000' })) };
+  const away = { query: () => Promise.reject(Object.assign(new Error('no'), { code: 'ECONNREFUSED' })) };
+  const ask = async (readDb) => {
+    const other = createApp({ db: pool, sync, readDb, onError: createErrorLog(file) }).listen(0, '127.0.0.1');
+    await new Promise((resolve) => other.once('listening', resolve));
+    const reply = await fetch('http://127.0.0.1:' + other.address().port + '/api/health?secret=1');
+    other.closeAllConnections(); other.close();
+    return reply;
+  };
+  try {
+    assert.equal((await ask(away)).status, 503);
+    assert.equal(fs.existsSync(file), false, 'a database that is away is explained, not written');
+    const reply = await ask(broken);
+    assert.equal(reply.status, 500);
+    assert.deepEqual([reply.headers.get('content-security-policy'), reply.headers.get('x-content-type-options')], ["frame-ancestors 'none'", 'nosniff']);
+    const written = fs.readFileSync(file, 'utf8');
+    assert.match(written, /GET \/api\/health {2}XX000 {2}boom/);
+    assert.doesNotMatch(written, /secret/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+  assert.equal((await fetch(base + '/api/companies?x=%00')).status, 400);
 });
 
 test('state boundaries are loaded once, and again after a failed attempt', async () => {

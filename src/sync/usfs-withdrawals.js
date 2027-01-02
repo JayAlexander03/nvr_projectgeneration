@@ -9,7 +9,7 @@
 const { underRules } = require('../land-rules');
 const { recordSync, today } = require('./run');
 const { shapeFrom } = require('./shape');
-const { stopIfShrunk, coveredStates, sqlList } = require('./stage');
+const { stopIfShrunk, takenOverNote, coveredStates, sqlList } = require('./stage');
 
 const SOURCE = 'usfs_withdrawals';
 const AGENCY = 'USFS';
@@ -175,7 +175,7 @@ async function readCopy(db, hub, url, { date, onWait }) {
 
 async function stopIfIncomplete(db, records) {
   await stopIfShrunk(db, SOURCE, records.length);
-  if (records.length < KNOWN_RECORDS * 0.9) {
+  if (records.length < KNOWN_RECORDS * 0.9 && !takenOverNote(SOURCE)) {
     throw new Error(
       'stopped: the copy has only ' + records.length + ' records, against ' + KNOWN_RECORDS +
       ' in July 2026. Nothing was changed.'

@@ -21,9 +21,12 @@ const { rebuildClaimOwners } = require('../sync/claim-owners');
 const CURRENT = "h.is_current AND h.basis IN ('source', 'inferred')";
 const STAKER = `CASE WHEN a.is_masked THEN 'p' WHEN a.company_id IS NOT NULL THEN 'c' || a.company_id ELSE 'n' || a.name_norm END`;
 const ENTERED = "(c.blm_created AT TIME ZONE 'UTC')::date";
+const { keep } = require('../kept');
 const { CLAIMS_DAY } = require('../claims-day');
 const { readStakings, readStakingClaims } = require('../activity');
 const { STATES } = require('../falling-open'); // those the map and Activity cover; this page counts claims anywhere
+
+const TALLIES = 'claims by staker';
 
 const COMPANY_COLUMNS = `co.id, co.name, co.ticker, co.exchange, co.market_cap_usd::float8 AS "marketCapUsd",
   to_char(co.market_cap_asof, 'YYYY-MM-DD') AS "marketCapAsof", co.is_private AS "isPrivate", co.is_tracked AS "isTracked",
@@ -46,7 +49,8 @@ async function windows(db) {
 
 async function readStakers(db) {
   const w = await windows(db);
-  const tallies = (
+  // The search box reads them too, by the same key.
+  const tallies = await keep(db, TALLIES, async () => (
     await db.query(
       `WITH held AS (
          SELECT DISTINCT ${STAKER} AS staker, h.serial_number
@@ -61,7 +65,7 @@ async function readStakers(db) {
         WHERE c.is_open GROUP BY staker`,
       [w.days, w.altDays]
     )
-  ).rows;
+  ).rows);
   const tally = new Map(tallies.map((t) => [t.staker, t]));
   const counts = (key) => {
     const t = tally.get(key);
@@ -170,7 +174,7 @@ async function readProfile(db, filter, params) {
   const sum = (field) => states.reduce((total, s) => total + s[field], 0);
   return {
     days: w.days, altDays: w.altDays, claimants, states, years, latest,
-    outside: (await db.query(`SELECT coalesce(array_agg(s), '{}') AS list FROM unnest($1::text[]) AS s WHERE s <> ALL (${STATES})`, [states.map((s) => s.state).filter(Boolean)])).rows[0].list,
+    outside: (await db.query(`SELECT coalesce(array_agg(s), '{}') AS list FROM unnest($1::text[]) AS s WHERE s::char(2) <> ALL (${STATES})`, [states.map((s) => s.state).filter(Boolean)])).rows[0].list,
     totals: { open: sum('open'), recent: sum('recent'), alt: sum('alt'), inferred: sum('inferred') },
   };
 }
@@ -430,4 +434,4 @@ function createCompanies(pool) {
   };
 }
 
-module.exports = { createCompanies, companyFields, readStakers };
+module.exports = { TALLIES, createCompanies, companyFields, readStakers };

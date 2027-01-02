@@ -6,6 +6,8 @@
 
 const { findPlaces, stateAtEnd } = require('./find-place');
 const { COVERED, findClaims } = require('./explorer');
+const { TALLIES } = require('./companies/companies');
+const { peek } = require('./kept');
 
 const MOST = 20;
 // Of each kind, so that a common word does not fill the list with one of them. Claims take what is left, and at least this many.
@@ -89,12 +91,13 @@ async function holders(db, key) {
     [key]
   )).rows;
   if (hits.length === 0) return [];
-  const counts = new Map((await db.query(
+  const tallies = await peek(db, TALLIES); // kept once the Companies page was open
+  const counts = new Map((tallies ? tallies.map((t) => ({ staker: t.staker, n: t.open })) : (await db.query(
     `SELECT w.staker, count(DISTINCT h.serial_number)::int AS n
        FROM unnest($1::text[], $2::int[]) AS w (staker, id) JOIN claims.claim_holder h ON h.claimant_id = w.id AND h.is_current AND h.basis IN ('source', 'inferred')
             JOIN claims.claim c ON c.serial_number = h.serial_number AND c.is_open GROUP BY 1`,
     [hits.flatMap((h) => (h.ids ?? []).map(() => h.staker)), hits.flatMap((h) => h.ids ?? [])]
-  )).rows.map((r) => [r.staker, r.n]));
+  )).rows).map((r) => [r.staker, r.n]));
   const best = [];
   for (const kind of ['c', 'n']) {
     best.push(...hits.filter((h) => h.staker[0] === kind).map((h) => ({ ...h, claims: counts.get(h.staker) ?? 0 })).filter((h) => kind === 'c' || h.claims > 0)

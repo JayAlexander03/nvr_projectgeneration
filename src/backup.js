@@ -11,7 +11,8 @@ const { connect } = require('./db');
 const CONTAINER = 'nvr-db';
 // Only files named like this are ever counted, or deleted.
 const NAME = /^nvr_(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})\.dump$/;
-const KEEP_LATEST = 14;
+const KEEP_LATEST = 3; // whatever their day: an update of the database makes one each
+const KEEP_DAYS = 14; // the last copy of each of these days
 const KEEP_MONTHS = 12; // the last copy of each of these months
 
 const user = () => process.env.PGUSER || 'nvr';
@@ -48,15 +49,15 @@ function listBackups(dir = folder()) {
   }
   return names.map((name) => ({ name, at: NAME.exec(name) })).filter((f) => f.at).map(({ name, at }) => {
     const [year, month, day, hour, minute, second] = at.slice(1).map(Number);
-    return { name, file: path.join(dir, name), at: new Date(year, month - 1, day, hour, minute, second), month: at[1] + '-' + at[2] };
+    return { name, file: path.join(dir, name), at: new Date(year, month - 1, day, hour, minute, second), month: at[1] + '-' + at[2], day: at.slice(1, 4).join('-') };
   }).sort((a, b) => (a.name < b.name ? 1 : -1));
 }
 
-// Those no longer kept: neither among the latest nor the last of a recent month. `backups` is newest first.
+// Those no longer kept: neither among the latest nor the last of a recent day or month. `backups` is newest first.
 function outdated(backups) {
-  const months = [...new Set(backups.map((b) => b.month))].slice(0, KEEP_MONTHS);
-  const monthly = new Set(months.map((month) => backups.find((b) => b.month === month)));
-  return backups.filter((b, i) => i >= KEEP_LATEST && !monthly.has(b));
+  const lastOf = (unit, most) => [...new Set(backups.map((b) => b[unit]))].slice(0, most).map((one) => backups.find((b) => b[unit] === one));
+  const kept = new Set([...backups.slice(0, KEEP_LATEST), ...lastOf('day', KEEP_DAYS), ...lastOf('month', KEEP_MONTHS)]);
+  return backups.filter((b) => !kept.has(b));
 }
 
 async function backUp({ dir = folder(), database = process.env.PGDATABASE || 'nvr', at = new Date() } = {}) {

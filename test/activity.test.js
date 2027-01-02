@@ -151,9 +151,14 @@ test('counts the claims entered before the newest step, by township and step', a
   assert.deepEqual(await entered('days=30&name=LONE%20STAKER'), [[[-116.95, 3, 1], [-116.85, 5, 1]], {}]);
   assert.deepEqual(await entered('days=30&type=placer'), [[], {}]);
   assert.deepEqual(await entered('days=30&tier=none'), [[[-116.85, 5, 1]], { 1: 1 }]);
+  // What is counted is kept until a sync or an edit says that the data changed.
+  const changed = () => db.query('UPDATE app.score_state SET changed_at = clock_timestamp()');
   await db.query("UPDATE claims.claim SET geo_state = 'AK' WHERE serial_number = 'a2'"); // not a state the app covers
+  await changed();
   assert.deepEqual(await entered('days=90&type=lode'), [[[-116.95, 1, 1], [-116.85, 4, 2]], {}]);
   await db.query("UPDATE claims.claim SET geo_state = 'NV', blm_created = NULL WHERE serial_number = 'a2'");
+  assert.deepEqual((await entered('days=90&type=lode'))[0], [[-116.95, 1, 1], [-116.85, 4, 2]], 'kept');
+  await changed();
   assert.deepEqual((await entered('days=30'))[0], [[-116.95, 3, 1], [-116.95, 5, 1], [-116.85, 5, 2]], 'no day known: older');
   for (const q of ['', 'days=31', 'days=30&tier=huge']) assert.equal((await send('/api/explorer/entered?' + q)).status, 400, q);
 });

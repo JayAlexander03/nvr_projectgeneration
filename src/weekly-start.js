@@ -39,7 +39,12 @@ async function stepsDue(db, { now = new Date(), settingsAt = tokenFileAt(), aske
   if ([...chosen].some((name) => !STEPS[name].days && !STEPS[name].isWaiting && !isDown(name))) {
     for (const name of await dueAt(new Date(now.getTime() + TOGETHER_HOURS * HOUR_MS))) if (!STEPS[name].days) chosen.add(name);
   }
-  // STEPS is in run order, so one pass also takes the steps worked out from the chosen ones, however lately they ran.
+  return withFollowers([...chosen]);
+}
+
+// The steps `names` and all that is worked out from them, however lately it ran. STEPS is in run order, so one pass finds them.
+function withFollowers(names) {
+  const chosen = new Set(names);
   return Object.keys(STEPS).filter((name) => {
     if (!chosen.has(name) && (STEPS[name].after ?? []).some((input) => chosen.has(input))) chosen.add(name);
     return chosen.has(name);
@@ -90,4 +95,4 @@ function keepDue({ db, sync, everyMs = HOUR_MS / 2 }) {
   return timer;
 }
 
-module.exports = { stepsDue, stillDue, isBusy, startDue, startWhenDue, keepDue };
+module.exports = { withFollowers, stepsDue, stillDue, isBusy, startDue, startWhenDue, keepDue };

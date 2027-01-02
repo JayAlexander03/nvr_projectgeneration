@@ -54,8 +54,8 @@ itself, after a backup; files that are still being written (not in Git) it leave
     npm start
 
 Open http://localhost:3210. The first start copies every source into the
-database: open claims, claimant names, the grid, land status, withdrawals, mineral
-ownership, mine records and rock samples. That takes about 45 minutes; the page shows the progress. After that the
+database: active claims, claimant names, the grid, land status, withdrawals, mineral
+ownership, mine records and rock samples. That takes an hour or more; the page shows the progress. After that the
 app syncs by itself: at start and every half hour it looks whether a source is more than 7 days
 old, and reads along what falls due within two days. **Run sync** on the Data health page reads at once what is due or failed;
 **Read everything again**, there under Sources, and `npm run sync` copy every source, which takes about an hour. To start the app without a sync, put the line
@@ -99,6 +99,9 @@ Then, at the `nvr=#` prompt:
 | `role "nvr" does not exist` | The command reached a different PostgreSQL, not the app's container | Check that no `.env` file sets `PGPORT=5432`; the app's database is on 5433 |
 | `cannot connect to the database` | The container is not running | Close the app and start it again |
 | `port is already allocated` | Something else uses port 5433 | Create `.env` with `PGPORT=5434`, then `npm run db:up` again |
+| `The database is missing an update` | The code is newer than the database, so nothing syncs | Close the app and start it again: it applies the update after a backup |
+| `stopped: the source has 960 records, more than 10% fewer than the 1080 of the last sync` | The source lost records, by a fault or for a good reason. The copy before it stays in use, and every later sync stops there too | Look it up at the source. If it is right, press **Take over** on the Data health page; it counts once |
+| `Something went wrong` | An error nobody expected | The cause is in `data/app.log` |
 | `port 3210 is in use` | The app is already running, or another program uses the port | Open http://localhost:3210, or set `APP_PORT` in `.env` |
 
 ## Optional settings
@@ -130,7 +133,7 @@ Have Windows copy it every day at 12:30, or as soon as the PC is on again:
 
 - The copies go to `D:\Backups\nvr_projectgeneration`, on another disk than
   Docker's. For another folder, set `BACKUP_DIR` in `.env`.
-- Kept: the latest 14, and the last one of each of 12 months. About 2.1 GB each in December 2026.
+- Kept: the last one of each of 14 days and of 12 months, and the newest three whatever their day. About 2.1 GB each in December 2026.
 - Docker Desktop must be running; the task waits up to 15 minutes for it.
 - The Data health page shows the last backup and warns when it is over 3 days old.
   `backup.log` in the folder says what each run did.

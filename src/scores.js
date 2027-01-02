@@ -4,6 +4,7 @@
 
 const { CLAIMS_DAY } = require('./claims-day');
 const { LOCK_KEY, getSetting } = require('./sync/run');
+const { keep } = require('./kept');
 const { markChanged, near, GRID } = require('./sync/scores');
 const { rebuildEvidence, rebuildBlocks, isBuilt } = require('./sync/targets');
 
@@ -89,38 +90,40 @@ async function readCellScores(db, sectionId, km, records) {
 
 const MAX_FOLLOWED = 25; // each one adds to the work of every sync and to the map
 
+// How many mines name each commodity, each mineral of the list and each name there is. A count of some 380,000 records, which changes only
+// with a sync or an edit. The rule of countsFor, written to be read from the names: far quicker than testing every record.
+const countRecords = (db) => keep(db, 'mineral records', async () => {
+  const by = async (table, names) => new Map((await db.query(
+    `SELECT o.code, count(DISTINCT coalesce(m.duplicate_of, m.dep_id))::int AS records FROM (SELECT code, unnest(${names}) AS name FROM ${table}) o
+       JOIN geo.mrds_commodity x ON x.name = o.name AND x.counts JOIN geo.mrds m USING (dep_id) WHERE NOT m.is_district GROUP BY o.code`)).rows.map((r) => [r.code, r.records]));
+  return {
+    followed: await by('app.commodity', 'mrds_aliases'), offered: await by('app.mineral', 'record_names'),
+    names: (await db.query('SELECT name, count(*)::int AS n FROM geo.mrds_commodity GROUP BY name ORDER BY name')).rows,
+  };
+});
+
 async function readCommodities(db) {
+  const records = await countRecords(db);
   const commodities = (
     await db.query(
       `SELECT c.code, c.name, c.is_metal AS "isMetal", c.metals_doubt AS "metalsDoubt", c.is_critical AS "isCritical", n.holding, n.holding_note AS "holdingNote",
               (SELECT count(*)::int FROM app.candidate d WHERE d.commodity_code = c.code) AS candidates,
-              c.mrds_aliases AS aliases,
-              coalesce(r.records, 0) AS records
-         FROM app.commodity c JOIN app.mineral n USING (code) LEFT JOIN (
-           -- The rule of countsFor, written to be read from the names: far quicker than testing every record.
-           SELECT o.code, count(DISTINCT coalesce(m.duplicate_of, m.dep_id))::int AS records
-             FROM (SELECT code, unnest(mrds_aliases) AS name FROM app.commodity) o
-             JOIN geo.mrds_commodity x ON x.name = o.name JOIN geo.mrds m USING (dep_id)
-            WHERE NOT m.is_district AND x.counts
-            GROUP BY o.code) r USING (code) WHERE c.removed_at IS NULL ORDER BY c.priority, c.code`
+              c.mrds_aliases AS aliases
+         FROM app.commodity c JOIN app.mineral n USING (code) WHERE c.removed_at IS NULL ORDER BY c.priority, c.code`
     )
-  ).rows;
-  const names = (await db.query('SELECT name, count(*)::int AS n FROM geo.mrds_commodity GROUP BY name ORDER BY name')).rows;
+  ).rows.map((c) => ({ ...c, records: records.followed.get(c.code) ?? 0 }));
   // What can be added: every mineral not followed that has records, and whether it was followed before.
   const offered = (
     await db.query(
-      `SELECT n.code, n.name, n.is_critical AS "isCritical", n.holding, n.holding_note AS "holdingNote", c.code IS NOT NULL AS returns, r.records,
+      `SELECT n.code, n.name, n.is_critical AS "isCritical", n.holding, n.holding_note AS "holdingNote", c.code IS NOT NULL AS returns,
               (SELECT count(*)::int FROM app.candidate d WHERE d.commodity_code = n.code) AS candidates
          FROM app.mineral n LEFT JOIN app.commodity c USING (code)
-         JOIN (SELECT o.code, count(DISTINCT coalesce(m.duplicate_of, m.dep_id))::int AS records
-                 FROM (SELECT code, unnest(record_names) AS name FROM app.mineral) o
-                 JOIN geo.mrds_commodity x ON x.name = o.name AND x.counts JOIN geo.mrds m USING (dep_id) WHERE NOT m.is_district GROUP BY o.code) r USING (code)
         WHERE c.code IS NULL OR c.removed_at IS NOT NULL ORDER BY n.name`
     )
-  ).rows;
+  ).rows.filter((m) => records.offered.has(m.code)).map((m) => ({ ...m, records: records.offered.get(m.code) }));
   const setting = async (key) => Number(await getSetting(db, key));
   return {
-    commodities, offered, maxFollowed: MAX_FOLLOWED, names, at: await scoredAt(db),
+    commodities, offered, maxFollowed: MAX_FOLLOWED, names: records.names, at: await scoredAt(db),
     evidenceKm: await setting('evidence_km'),
   };
 }

@@ -9,7 +9,7 @@
 'use strict';
 
 const { getSetting } = require('./run');
-const { stageLayer } = require('./stage');
+const { stageLayer, takenOverNote } = require('./stage');
 
 const CASES = 'https://nlsdbpubgis.blm.gov/arcgis/rest/services/Land_Tenure/Land_Tenure_Case/MapServer/0';
 const KINDS = { 251104: 'HOMESTEAD', 222001: 'EXCHANGE' };
@@ -85,7 +85,8 @@ async function keepReserved(db, arcgis, { state, records, code }) {
   const percent = Number(await getSetting(db, 'sync_drop_stop_percent'));
   const sold = counted - noShape;
   for (const [now, before, what] of [[found, last?.patents, 'patents that kept all minerals'], [sold, last?.sales, 'sales of minerals']]) {
-    if (before && now < before * (1 - percent / 100)) throw new Error('stopped: only ' + now + ' ' + what + ', more than ' + percent + '% fewer than the ' + before + ' of the last sync. Nothing was changed.');
+    // With far fewer outlines, which the owner took over, come fewer patents; fewer sales stay a fault.
+    if (before && now < before * (1 - percent / 100) && !(what.startsWith('patents') && takenOverNote(code))) throw new Error('stopped: only ' + now + ' ' + what + ', more than ' + percent + '% fewer than the ' + before + ' of the last sync. Nothing was changed.');
   }
   if (sold === 0) throw new Error('stopped: BLM lists no sale of minerals with an outline. Nothing was changed.');
   // An answer without most of the outlines would empty the map and look like a good copy.

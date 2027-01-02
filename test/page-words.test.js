@@ -95,13 +95,19 @@ test('Data health sorts what it knows by what it asks', () => {
   assert.deepEqual(read({ sources: [warns('areas', 'New, and open until its law is read: A Place.', { news: ['New, and open until its law is read: A Place.'], opens: true })] }), [['areas: New, and open until its law is read: A Place.'], [], []]);
   assert.deepEqual(read({ sources: [warns('grid', '12 areas.', { isRoutine: true, news: [] })] }), [[], [], ['grid.']]);
   assert.deepEqual(read({ sources: [warns('copy_checks', 'Short.')], checks: { figures: { periods: [{ label: '2026-12-21 to 2026-12-27', here: 90, blm: 190, isOff: true }], rest: 'Rest.' } } })[0], ['The copy of the claims differs from BLM.']);
+  // Far fewer records than before: what is shown, and what the owner can take over. It never passes by itself.
+  const { todo: [fewer] } = words.attentionOf(all({ sources: [down('blm_acec', { isLand: true, shrunk: { now: 960, before: 1080 } })] }), {}, NOW);
+  assert.equal(fewer.title, 'blm_acec: the source has 960 records, and had 1,080.');
+  assert.match(fewer.text, /not read.*25 December 2026 is in use.*does not pass by itself.*look open/);
+  assert.deepEqual(fewer.accept, { source: 'blm_acec', title: 'blm_acec', isLand: true, now: 960, before: 1080 });
+  assert.match(words.attentionOf(all({ sources: [down('blm_acec', { isLand: true, lostShapes: true })] }), {}, NOW).todo[0].text, /does not pass by itself/);
   // The app itself.
   assert.deepEqual(read({ backup: { at: null, folder: 'x' }, hasDraft: true, age: { claims: { isLate: true, days: 10 }, closures: { isLate: true, days: 11, title: 'Wilderness' } } }, { lastError: 'no room' })[0],
     ['An update of the database is not finished.', 'The last sync stopped before its end.', 'The active claims are 10 days old.', 'The closed land is 11 days old (Wilderness).', 'There is no backup of the database.']);
   assert.equal(read({ backup: { at: '2027-01-01T06:00:00Z', folder: 'x' } })[0].length, 1);
   const failure = { at: '2027-01-04T05:30:00Z', message: 'docker' };
   assert.equal(read({ scheduledFailure: failure })[0].length, 1);
-  const settled = read({ scheduledFailure: failure, runs: [{ status: 'ok', started_at: '2027-01-04T08:00:00Z', finished_at: '2027-01-04T08:10:00Z' }] });
+  const settled = read({ scheduledFailure: { ...failure, isSettled: true }, runs: [{ status: 'ok', started_at: '2027-01-04T08:00:00Z', finished_at: '2027-01-04T08:10:00Z' }] });
   assert.deepEqual([settled[0].length, settled[1].length], [0, 1]);
   assert.equal(words.asksText({ todo: [], know: [] }), 'Nothing for you to do.');
   assert.equal(words.asksText({ todo: [1], know: [1, 2] }), '1 thing for you to do. 2 things to know.');

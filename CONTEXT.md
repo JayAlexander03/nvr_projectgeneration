@@ -5,7 +5,7 @@ Glossary only. No implementation details.
 ## Terms
 
 **Claim**
-A BLM unpatented mining claim or site on federal land, identified by its serial number. Open while BLM's disposition is anything other than closed.
+A BLM unpatented mining claim or site on federal land, identified by its serial number. Active while BLM's disposition is anything other than closed.
 
 **Claimant**
 The person or company holding a claim, as a source spells it. Several claimants can belong to one company.

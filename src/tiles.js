@@ -8,6 +8,7 @@ const { townshipName } = require('./township-name');
 const { PLACES, NEAR_FROM, FAR_FROM } = require('./samples');
 const { GROUND, CLOSED, TODAY, STATES } = require('./falling-open');
 const { RING } = require('./sync/targets');
+const { dataVersion } = require('./data-version');
 
 const EXTENT = 4096;
 const BUFFER = 64;
@@ -347,14 +348,6 @@ function tileQuery(name, z) {
           SELECT ST_AsMVT(row, '${name}', ${EXTENT}, 'geom') AS tile
             FROM (${layer.sql(shape, z)}) AS row WHERE row.geom IS NOT NULL`;
 }
-
-// Changes when a sync has finished or an edit has changed what the map draws.
-// The day is part of it: a payment is overdue from the day after it was due. So is the make of the tiles: raise it when what they
-// hold changes, or a browser goes on with its own copies of before.
-const MAKE = 3;
-const dataVersion = async (db) => (
-  await db.query(`SELECT coalesce(max(id), 0) || '-' || (SELECT extract(epoch FROM changed_at) FROM app.score_state) || '-' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD') || '-${MAKE}' AS v FROM meta.sync_run WHERE status IN ('ok', 'warning')`)
-).rows[0].v;
 
 // Builds tiles and keeps the latest ones in memory. `db` should allow as many
 // connections as `concurrent`. A cached tile is dropped once a later sync has

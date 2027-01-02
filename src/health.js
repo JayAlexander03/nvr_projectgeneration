@@ -9,6 +9,7 @@ const { readFigures } = require('./sync/checks');
 const { LAND_INPUTS } = require('./sync/scores');
 const { landAge } = require('./land-age');
 const { waiting } = require('./migrations');
+const { shrunkIn, hasLostShapes } = require('./sync/stage');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -40,10 +41,6 @@ async function currentRun(db) {
   return rows[0] || null;
 }
 
-async function lastRunAt(db) {
-  return (await db.query('SELECT max(started_at) AS at FROM meta.sync_run')).rows[0].at;
-}
-
 // When each step last succeeded and whether it is due again: `isDueItself` by its own age, `isDue` also because a step before it is.
 async function schedule(db, now = new Date()) {
   const maxAgeDays = Number(await getSetting(db, 'sync_max_age_days'));
@@ -68,6 +65,20 @@ async function schedule(db, now = new Date()) {
     s.isDue = s.isDueItself || inputs.some((input) => input.isDue);
   }
   return steps;
+}
+
+// Whether a sync that failed at `since` has been made good: a later run went well, none was cut off, and nothing read or worked out weekly is late
+// by itself or waits since what it rests on was read again. What is down does not count, nor what is late only because of it: that can last weeks.
+async function isMadeGood(db, since, now = new Date()) {
+  const { rows } = await db.query(
+    `SELECT DISTINCT ON (source_code) source_code, started_at, status, message FROM meta.sync_run ORDER BY source_code, id DESC`);
+  const latest = new Map(rows.map((r) => [r.source_code, r]));
+  const steps = (await schedule(db, now)).filter((s) => !STEPS[s.name].days && latest.has(s.source));
+  const isCut = ({ source }) => { const r = latest.get(source); return r.status === 'running' || (r.status === 'failed' && r.message === 'interrupted'); };
+  const isDown = (s) => latest.get(s.source).status === 'failed' && !isCut(s);
+  const isLate = (s) => s.isDueItself && s.last && !isDown(s);
+  const wentWell = (await db.query("SELECT EXISTS (SELECT 1 FROM meta.sync_run WHERE started_at > $1 AND status IN ('ok', 'warning')) AS yes", [since])).rows[0].yes;
+  return wentWell && !steps.some((s) => isCut(s) || isLate(s));
 }
 
 // Sentences of a sync's report that ask nothing of anybody: what was counted, a few unusable records
@@ -100,6 +111,7 @@ const ROUTINE = [
   /^[\d,]+ have no closing date and are in the reports only\.$/,
   /^[\d,]+ in neither list of BLM are still in a claim listing and count as active\.$/,
   /^[\d,]+ could not be placed\.$/,
+  /^You took over [\d,]+ records in place of [\d,]+\.$/,
   /^Open ground with evidence, in sections: ([a-z][^,.;]* [\d,]+(, |\.$))+$/,
   // The source that failed is told by itself.
   /^The last sync of .+ failed; this uses the copy before it\.$/,
@@ -154,12 +166,13 @@ async function readHealth(db, now = new Date()) {
     [covered]
   );
 
+  const failed = lastFailure();
   const pick = (rows) => new Map(rows.map((r) => [r.source_code, markInterrupted(r, locked)]));
   const latestBySource = pick(latest.rows);
   const goodBySource = pick(good.rows);
   return {
     backup: backupState(),
-    scheduledFailure: lastFailure(),
+    scheduledFailure: failed && { ...failed, isSettled: await isMadeGood(db, failed.at, now) },
     age: await landAge(db, now.getTime()),
     hasDraft: (await waiting(db)).drafts.length > 0,
     checks: goodBySource.has('copy_checks') ? { ...goodBySource.get('copy_checks'), figures: readFigures(goodBySource.get('copy_checks').message) } : null,
@@ -167,8 +180,12 @@ async function readHealth(db, now = new Date()) {
       const step = stepBySource.get(s.code);
       const isLand = LAND_INPUTS.includes(s.code);
       const news = goodBySource.get(s.code)?.status === 'warning' ? newsIn(goodBySource.get(s.code).message) : [];
+      const stop = latestBySource.get(s.code)?.status === 'failed' ? latestBySource.get(s.code).message : null;
       return {
         ...s,
+        // Stops that do not pass by themselves: far fewer records than before, which the owner can take over, or a record without its shape.
+        shrunk: shrunkIn(stop),
+        lostShapes: hasLostShapes(stop),
         built: Boolean(step) && (isReady(STEPS[step.name]) || goodBySource.has(s.code)),
         often: Boolean(step && STEPS[step.name].days),
         due: step ? step.due : null,
@@ -187,4 +204,4 @@ async function readHealth(db, now = new Date()) {
   };
 }
 
-module.exports = { readHealth, isRoutine, currentRun, isSyncLocked, lastRunAt, schedule };
+module.exports = { isMadeGood, readHealth, isRoutine, currentRun, isSyncLocked, schedule };

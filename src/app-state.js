@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { backupState } = require('./backup');
 const { lastFailure } = require('./due-log');
+const { isMadeGood } = require('./health');
 const { landAge } = require('./land-age');
 const { waiting } = require('./migrations');
 
@@ -41,7 +42,7 @@ function createAppState(db, { startedAt = Date.now(), changedAt = codeChangedAt,
     else if (ground?.isLate && !claims?.isLate) troubles.push('the likely open ground was last worked out ' + ground.days + ' days ago');
     // The log of the Windows sync knows nothing of a later sync that went well.
     const failed = failure();
-    const isSettled = failed !== null && (await db.query("SELECT EXISTS (SELECT 1 FROM meta.sync_run WHERE started_at > $1 AND status IN ('ok', 'warning')) AS yes", [failed.at])).rows[0].yes;
+    const isSettled = failed !== null && await isMadeGood(db, failed.at, new Date(now()));
     if (syncError || (failed && !isSettled)) troubles.push('the last sync stopped');
     const { ready, drafts } = await waiting(db);
     if (drafts.length > 0) troubles.push('an update of the database is not finished, and no sync runs until it is');

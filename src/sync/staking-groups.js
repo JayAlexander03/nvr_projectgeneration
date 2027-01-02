@@ -10,6 +10,7 @@ const { inTransaction } = require('../db');
 const { recordSync } = require('./run');
 const { stemSql } = require('./inferred-owners');
 const { CLAIMS_DAY } = require('../claims-day');
+const { STATES } = require('../falling-open');
 
 const PERIODS = [30, 90, 180, 365]; // days, as on the map
 const TOUCHING = 50; // metres: within the error of a shared boundary
@@ -40,7 +41,7 @@ async function rebuildGroups(db, { claimantIds = null, serials = null } = {}) {
               ST_Transform(coalesce(c.geom, p.geom), 5070) AS g
          FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claimant a ON a.id = o.claimant_id
          LEFT JOIN claims.claim_placement p ON c.geom IS NULL AND p.serial_number = c.serial_number
-        WHERE c.is_open AND c.geo_state = ANY (string_to_array((SELECT replace(value, ' ', '') FROM meta.setting WHERE key = 'states'), ','))
+        WHERE c.is_open AND c.geo_state = ANY (${STATES})
           AND c.blm_created >= ($1::date - $2::int)::timestamp AT TIME ZONE 'UTC' AND coalesce(c.geom, p.geom) IS NOT NULL) x) y`,
     [asOf, Math.max(...PERIODS)]
   );

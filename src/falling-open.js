@@ -12,7 +12,8 @@ const { getSetting } = require('./sync/run');
 const { readFilters } = require('./claim-filters');
 
 const TODAY = "(now() AT TIME ZONE 'UTC')::date";
-const STATES = "string_to_array((SELECT replace(value, ' ', '') FROM meta.setting WHERE key = 'states'), ',')";
+// Of the type of the columns it is compared with, and whole from one place: else the database misjudges how many claims it leaves.
+const STATES = "(SELECT string_to_array(replace(value, ' ', ''), ',')::char(2)[] FROM meta.setting WHERE key = 'states')::char(2)[]";
 // Share of a closed claim's shape under the shapes of active claims: below the first it counts as free, from the second as
 // covered. BLM draws most claims as their whole quarter section, so covered does not mean that the ground was claimed again.
 const OPEN_BELOW = 0.1;

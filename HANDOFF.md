@@ -59,7 +59,7 @@ docs/history.md, "Section 2, Where things stand".
 | `public/explorer.js`, `public/views.js`, `public/colours.js` | The map page; what each view offers and its usual settings; every colour the map shares |
 | `public/` | One page each: HTML, CSS and JavaScript without a build step; the small files are parts shared between them |
 | `test/` | `npm test`. All but a few make a scratch database of their own (`test/helpers/scratch-database.js`) and never touch `nvr` |
-| `data/` | Geophysics pictures, sync log, sample exports; not in git and not in the backup |
+| `data/` | Geophysics pictures, sync log, log of errors, sample exports; not in git and not in the backup |
 | `docs/` | Setup guide, this project's history, and the reviews and surveys cited below. `docs/Services.docx` is the owner's own list of services |
 
 ## 3. Database: running
@@ -78,7 +78,7 @@ PostgreSQL 16 with PostGIS 3.4 in the Docker container `nvr-db`, host port 5433,
 - **Start:** `npm start`, or the shortcut on the desktop (`npm run shortcut` makes it), starts Docker, the database and the app.
   Pending migrations are applied then, after a backup, up to the first one that is not committed to git; `npm run db:migrate` applies any.
 - **Messages on every page:** a red line when the code on disk or the database is newer than the running app, and a mark beside
-  Data health for old claims or closures, a sync that stopped, no recent backup or an unfinished migration (`src/app-state.js`). Smaller warnings stay on Data health.
+  Data health for old claims or closures, a sync that stopped and was not made good (`isMadeGood` in `src/health.js`), no recent backup or an unfinished migration (`src/app-state.js`). Smaller warnings stay on Data health.
 - **Run sync** reads what is due or failed; "Read everything again" is inside Sources. What rests on a source that failed is not worked out again.
 - **Code under work is live code:** the sync that Windows starts runs the files in this folder as they are. On 31 December it
   stopped halfway because new code met a database without its migration. A sync now refuses to start while one is pending,
@@ -276,8 +276,11 @@ The server listens on 127.0.0.1 only, refuses other host names, and takes change
 - *A new layer* goes into `GROUPS` (explorer.js), a tick box (explorer.html) and `OFFERS` (`public/views.js`). *A new setting* goes into `USUAL` and `SETTINGS` there and into `changes` or `foldedChanges` (explorer.js), or "Back to usual settings" will not know it.
 - *A new warning* in the report goes into `lines` of `drawReport`, where it is always in sight.
 - *Data health.* `ROUTINE` in `src/health.js` lists the sentences known as routine; any other warning stays in view, on purpose. `readFigures` in `src/sync/checks.js` reads the words of the check's own report: change them together.
+- *Kept answers.* What takes long and changes only with a sync or an edit is read through `keep` in `src/kept.js`. Its key must name all the answer depends on. It goes by `src/data-version.js`, the settings and the companies: an edit that changes an answer must call `markChanged`, in its own transaction.
+- *Time limits.* Routes that only read ask over `readDb`, where a query ends after a minute; tiles over `tileDb`; edits over `db`, without a limit.
+- *Errors.* `explain` in `src/db.js` words the known ones (503). Any other is answered with 500 and written to `data/app.log`, without what was sent.
 - *Edits* run in one transaction, take the sync lock, and are refused while a sync runs.
-- *A source that fails* keeps its stored rows; a sync that finds over 10% fewer rows, an unreadable answer or a missing state stops and changes nothing. A claim counts as closed only after BLM was asked for it by number.
+- *A source that fails* keeps its stored rows; a sync that finds over 10% fewer rows, an unreadable answer or a missing state stops and changes nothing. One that says "the source has N records, more than 10% fewer than the M of the last sync" can be taken over once on Data health (`POST /api/sync/accept`, `acceptFewer` in `src/sync/stage.js`), never with fewer than were shown; the claims, the names, the samples and sources that lost shapes cannot. A claim counts as closed only after BLM was asked for it by number.
 - *Test a loader against what it asked for:* tests fail when it reads a field it did not request.
 - *GDAL* runs in Docker, for the geophysics pictures only (`npm run geophysics`, once per PC). Nothing is installed in Windows.
 - *Background.* Windows runs the sync and the backup; both wait 15 minutes for Docker.

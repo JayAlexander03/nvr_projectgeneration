@@ -1160,10 +1160,9 @@ The last proposal of the third evaluation, asked for by the owner: in the GeoJSO
 - BLM's exchanges, `Land_Tenure/Exchanges_Case_Disp` on the same server, show land that came back to the government; four cases matched notes on two plats.
 - No open map of federal minerals was found for AZ, CA, ID and NV. The Forest Service "Mineral Rights" file covers forest parcels only, and marks some 390,000 acres of forest in those four states whose minerals someone else owns.
 
-### Fourth evaluation, 2 January 2027 (its first three groups are built, migration 078)
+### Fourth evaluation, 2 January 2027 (its four groups are built, migration 078)
 
 61 findings, each checked a second time, in four groups: 1 trust; 2 a calmer Explorer and report; 3 calmer other pages; 4 speed and upkeep.
-Group 4 is proposed, not ordered.
 
 Group 1, what let ground look open, or a warning go unseen:
 
@@ -1200,6 +1199,20 @@ Group 3, the other pages. No migration:
 - **Candidates**, while empty, leads to the best blocks near new claims first. **The menu** mutes the four pages that are not daily work.
 
 Reviewed as group 2 was. Four findings held and were corrected. The one that mattered: a warning that lets ground look open, such as a new monument whose law nobody has read, stood under "To know". Any warning about claims or closed land now asks for the owner unless its sentence is known to leave the ground closed (`KEEPS_CLOSED` in `src/health.js`).
+
+Group 4, speed and upkeep. No migration:
+
+- **Kept answers** (`src/kept.js`): the slow answers are kept until a sync or an edit. Measured on a copy of the real data, before and after, on a second visit: older claims of Recent staking 2.5 s and 0.01 s, claims by year 2.6 and 0.01, Commodities 1.4 and 0.01, the search 0.75 and 0.15. A new choice still takes 1.3 to 1.6 s. The usual ones are read when the app starts.
+- **Recent staking** draws the newest groups, the names and the list at once and the older claims when they come. Choices made in a row ask only for the last one.
+- **`localhost`** cost 0.2 s on each new connection: Windows tries ::1 first and nobody answered there. The app now listens on both, on this PC only.
+- **The map** drew the colours of the land managers until it was up, whatever the view. Every layer now starts as the view wants it, and "Loading the map" stands on the map while something of it is still being read.
+- **Limits**: a question of a page ends after a minute; saving a candidate while a sync checks them is refused after 5 seconds, with the reason, instead of waiting without end.
+- **Errors** nobody expected are written to `data/app.log`. A database that is busy is no longer called absent.
+- **A source that shrank** by more than 10% stopped every later sync for good. Data health shows both numbers and a button takes the new one over, once.
+- **A stopped sync** was called settled by any later good run. It now has to have left nothing cut off or late (`isMadeGood`); a server that is down does not count.
+- **Backups**: of each of the last 14 days the last copy, so that several in a day do not push out the days before.
+
+Reviewed as the groups before. Four of five findings held and were corrected: Recent staking stayed half read when left too soon and its message of a failure vanished with the first move of the map; a read of prices made a stopped sync good; and two sources had a second limit that the take-over did not reach.
 
 ## HANDOFF.md as it stood on 1 January 2027
 

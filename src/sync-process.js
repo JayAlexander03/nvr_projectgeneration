@@ -19,12 +19,13 @@ function createSyncProcess({ script = SCRIPT, env = process.env, log = console.l
   // Runs the named steps, or every step a plain sync runs. Returns false when
   // a sync started here is still running.
   // `byItself`: when another process turns out to be at it, this one ends quietly.
-  function start(steps = [], { byItself = false } = {}) {
+  // `accept`: a source with far fewer records than before, and how many, which the owner takes over.
+  function start(steps = [], { byItself = false, accept = null } = {}) {
     if (child) return false;
     lastError = null;
     place = null;
     let errorText = '';
-    const started = spawn(process.execPath, [script, ...(byItself ? ['--if-free'] : []), ...steps], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const started = spawn(process.execPath, [script, ...(byItself ? ['--if-free'] : []), ...(accept ? ['--accept=' + accept.source + ':' + accept.now] : []), ...steps], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     child = started;
     started.stdout.on('data', (chunk) => {
       const at = [...String(chunk).matchAll(/^sync \S+ \((\d+) of (\d+)\)$/gm)].at(-1);

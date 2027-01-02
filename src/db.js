@@ -23,10 +23,10 @@ async function connect(overrides = {}) {
   return client;
 }
 
-// Shared connections, for the server's short queries.
+// Shared connections, for the server's short queries. One of over a second is written to the log of the database container.
 function createPool(overrides = {}) {
   // Without jit: it costs seconds on queries of many parts, such as those of a candidate, and saves none on the rest.
-  const pool = new Pool({ ...settings(), max: 5, connectionTimeoutMillis: 5000, options: '-c jit=off', ...overrides });
+  const pool = new Pool({ ...settings(), max: 5, connectionTimeoutMillis: 5000, options: '-c jit=off -c log_min_duration_statement=1000', ...overrides });
   pool.on('error', () => {}); // an idle connection was lost; the next query opens another
   return pool;
 }
@@ -47,8 +47,11 @@ const MISSING_UPDATE = 'The database is missing an update. Close the app and sta
 
 // What the user can do about a database error, or null when it is another kind.
 function explain(err) {
+  // All connections are taken: the database is there. pg words one that does not answer differently.
+  if (/timeout exceeded when trying to connect/i.test(err.message)) return 'The app is still working on earlier requests. Try again in a moment.';
+  if (err.code === '57014') return 'This took too long and was stopped. Try again in a moment.';
   if (['ECONNREFUSED', 'ECONNRESET', '57P01', '57P03'].includes(err.code) ||
-      /connection (terminated|timeout)|timeout exceeded when trying to connect|^timeout expired$/i.test(err.message)) {
+      /connection (terminated|timeout)|^timeout expired$/i.test(err.message)) {
     return 'The database is not answering. Close the app and start it again: that starts Docker and the database too.';
   }
   if (['42P01', '42703', '3F000'].includes(err.code)) {

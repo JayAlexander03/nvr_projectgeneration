@@ -4,6 +4,7 @@
 
 const { inTransaction } = require('./db');
 const { townshipName } = require('./township-name');
+const { keep } = require('./kept');
 const { LOCK_KEY, getSetting } = require('./sync/run');
 const { markChanged, GRID } = require('./sync/scores');
 const { COUNTED, rebuildBlocks, isBuilt, reading, judge, ringOf, RINGS, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS } = require('./sync/targets');
@@ -30,11 +31,11 @@ function tell(facts, rules) {
 }
 
 // Per commodity, which kinds of evidence there can be at all, and how many ("rank"): the USGS deposit list, for one, has no gold.
-async function possibleEvidence(db) {
+const possibleEvidence = (db) => keep(db, 'possible evidence', async () => {
   const rules = await reading(db);
   const { rows } = await db.query('SELECT commodity_code AS code, bit_or(facts) AS facts FROM app.section_evidence GROUP BY 1');
   return Object.fromEntries(rows.map((r) => { const { rank, record, deposit, geochem } = tell(r.facts, rules); return [r.code, { rank: rank ?? 0, record, deposit, geochem }]; }));
-}
+});
 
 // Of the same claims as the closeness that is stored.
 async function measureClose(db, sectionId) {
@@ -100,7 +101,7 @@ async function rankedGround(db) {
 
 // Per commodity, how many of them lie near new claims, as Ranked ground opens with them: the same sections as readNear counts.
 const USUAL_NEAR = { ring: 3, days: 90 }; // as USUAL in public/views.js
-async function nearGround(db) {
+const nearGround = (db) => keep(db, 'ground near new claims', async () => {
   const metres = RINGS.find(([, ring]) => ring === USUAL_NEAR.ring)[0];
   const least = Number(await getSetting(db, 'target_min_claims'));
   const { rows } = await db.query(
@@ -111,7 +112,7 @@ async function nearGround(db) {
     [USUAL_NEAR.days, metres, least]
   );
   return { ...USUAL_NEAR, least, sections: Object.fromEntries(rows.map((r) => [r.code, r.sections])) };
-}
+});
 
 // The commodity asked for, if it is one that is ranked.
 async function rankedCode(db, code) {

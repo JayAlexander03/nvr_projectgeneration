@@ -1,6 +1,7 @@
 // Copies remote sources into the local database.
 // Usage: npm run sync              everything that is built so far
 //        npm run sync -- claims    one step; the steps are listed in src/sync/steps.js
+//        npm run sync -- acec --accept=blm_acec:960    takes a source over that has far fewer records than before, but not under 960
 //        npm run sync -- --due     only what is due, if anything; Windows runs this daily (scripts/schedule-sync.ps1)
 'use strict';
 
@@ -11,6 +12,7 @@ const { stepsDue, stillDue } = require('../src/weekly-start');
 const { waiting, draftText } = require('../src/migrations');
 const { PROCESS_KEY } = require('../src/sync/run');
 const { note } = require('../src/due-log');
+const { acceptFewer, takenOverNote } = require('../src/sync/stage');
 
 function progress() {
   let shown = -1;
@@ -65,7 +67,12 @@ async function takeTurn(db, tries) {
 
 async function main() {
   if (onlyDue && process.env.NVR_AUTO_SYNC === 'off') return console.log('NVR_AUTO_SYNC is off: no sync starts by itself.');
-  const asked = process.argv.slice(2).filter((name) => !['--due', '--if-free'].includes(name));
+  const asked = process.argv.slice(2).filter((name) => !['--due', '--if-free'].includes(name) && !name.startsWith('--accept='));
+  for (const arg of process.argv.slice(2).filter((name) => name.startsWith('--accept='))) {
+    const m = /^--accept=([a-z_]+):(\d+)$/.exec(arg);
+    if (!m) throw new Error('--accept needs a source and a number of records: --accept=blm_acec:960');
+    acceptFewer(m[1], Number(m[2]));
+  }
   const unknown = asked.filter((name) => !Object.hasOwn(STEPS, name));
   if (unknown.length > 0) {
     throw new Error('unknown step ' + unknown.join(', ') + '. Steps: ' + Object.keys(STEPS).join(', '));
@@ -98,13 +105,15 @@ async function main() {
       const started = Date.now();
       try {
         const r = await whenFree(() => STEPS[name].run(db, arcgis, { onProgress: progress() }));
+        const taken = takenOverNote(STEPS[name].source);
+        if (taken) await db.query("UPDATE meta.sync_run SET message = concat_ws(' ', message, $2::text) WHERE id = $1", [r.runId, taken]);
         const seconds = Math.round((Date.now() - started) / 1000);
         const parts = [['read', r.read], ['new', r.new], ['changed', r.changed], ['closed', r.closed],
           ['without a shape', r.noShape]].filter(([, n]) => n != null);
         console.log('  ' + r.status + ' in ' + seconds + ' s: ' + parts.map(([l, n]) => n + ' ' + l).join(', '));
         if (r.message) console.log('  ' + r.message);
       } catch (err) {
-        if (explain(err)) throw err; // the database itself: nothing further can work
+        if (explain(err) && err.code !== '57014') throw err; // the database itself: nothing further can work
         console.log('  failed: ' + err.message);
         failed = true;
         failedSteps.push(name);
