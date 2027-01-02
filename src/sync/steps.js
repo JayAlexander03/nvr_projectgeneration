@@ -2,6 +2,7 @@
 'use strict';
 
 const { syncStates } = require('./states');
+const { syncCounties } = require('./counties');
 const { syncOpenClaims } = require('./open-claims');
 const { SOURCES: LISTINGS, BLM_LAYERS, syncClaimants } = require('./claimants');
 const { syncInferredOwners } = require('./inferred-owners');
@@ -53,6 +54,8 @@ const ESTATE = Object.keys(ESTATE_SOURCES).map(stepName); // minerals-co ... min
 const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'forest-rivers', 'rivers', 'las-vegas', 'acquired-land', 'surface'];
 const STEPS = {
   states: { source: 'blm_states', once: true, run: syncStates },
+  // To name the county in the files of a candidate.
+  counties: { source: 'census_counties', once: true, run: syncCounties() },
   claims: { source: 'blm_claims_open', run: syncOpenClaims },
   // One step per listing service, so one failing does not stop the others:
   // names-nv, names-az ... names-wy.

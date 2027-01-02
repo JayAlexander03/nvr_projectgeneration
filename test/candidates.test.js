@@ -97,7 +97,7 @@ test.beforeEach(async () => {
     feature('NV999999N9999E9SN010', 'A', 'NENE', ring(-100, 39, w, h)),
   );
   await db.query(`TRUNCATE claims.claim, claims.closed_claim, claims.claim_owner, claims.claim_holder, claims.claimant, claims.company, claims.claim_placement, land.state, land.township,
-                  land.section, land.surface, land.designation, land.withdrawal, land.mineral_estate, land.quarter_quarter, land.township_cells, app.candidate, app.alert, app.section_evidence, app.section_close, meta.sync_run CASCADE`);
+                  land.section, land.surface, land.designation, land.withdrawal, land.mineral_estate, land.county, land.quarter_quarter, land.township_cells, app.candidate, app.alert, app.section_evidence, app.section_close, meta.sync_run CASCADE`);
   await db.query("UPDATE meta.setting SET value = 'NV' WHERE key = 'states'");
   await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)})`);
   await db.query(`INSERT INTO land.township VALUES ('${T}', 'NV', '26N 48E', ${box(-117, 39, 3 * W, H)})`);
@@ -638,6 +638,9 @@ test('a candidate is exported as GeoJSON, KML and Shapefile', async () => {
   assert.equal(table.length, table.readUInt16LE(8) + table.readUInt16LE(10) + 1);
   assert.equal(table.toString('utf8', table.readUInt16LE(8) + 1, table.readUInt16LE(8) + 121).trim(), 'Tom & "Jerry" <Ñandú>/..');
 
+  assert.equal(parsed.features[0].properties.county, 'not loaded yet');
+  assert.equal(parsed.features[0].properties.legal_description, 'Mount Diablo Meridian, T. 26 N., R. 48 E., sec. 1, W1/2NE1/4, E1/2NW1/4, NW1/4SE1/4');
+
   // A claim since the last check, and private land, are told.
   await claim('NV9', box(-117 + w, 39 + 2 * h, w, h));
   const { id: mixed } = (await save(['NWNW'], { name: 'Mixed' })).data;
@@ -647,4 +650,41 @@ test('a candidate is exported as GeoJSON, KML and Shapefile', async () => {
   assert.equal((await fetch(base + '/api/candidates/' + mixed + '/export.geojson').then((r) => r.json())).features[0].properties.private_over_federal_minerals, 'not mapped');
   assert.equal((await fetch(base + '/api/candidates/' + id + '/export.dwg')).status, 404);
   assert.equal((await fetch(base + '/api/candidates/999999/export.kml')).status, 404);
+});
+
+test('a file names the legal description and the counties, and a county line close by', async () => {
+  await open();
+  // The line between Eureka and Lander runs through the middle of NENW; Elko begins 100 metres north of section 1.
+  const line = -117 + 1.5 * w;
+  await db.query(`INSERT INTO land.county VALUES ('1', 'NV', 'Lander County', ${box(line - 2, 38, 2, 1 + H + 0.0009)}), ('2', 'NV', 'Eureka County', ${box(line, 38, 2, 1 + H + 0.0009)}), ('3', 'NV', 'Elko County', ${box(line - 2, 39 + H + 0.0009, 4, 1)}), ('4', 'NV', 'Nye County', ${box(-117, 36, 1, 1)})`);
+  const { id } = (await save(['NENW', 'NWNE', 'Lot'], { cells: [cellId('NENW'), cellId('NWNE'), S1 + 'LL1', S2 + '~NENE', S3 + 'ASWSW'] })).data;
+  const get = async (format) => Buffer.from(await (await fetch(base + '/api/candidates/' + id + '/export.' + format)).arrayBuffer());
+  const p = JSON.parse(await get('geojson')).features[0].properties;
+  assert.equal(p.county, 'Eureka County, NV; Lander County, NV');
+  assert.equal(p.county_line_near, 'Elko County, NV');
+  const legal = 'T. 26 N., R. 48 E., sec. 1, lot 1, NW1/4NE1/4, NE1/4NW1/4; sec. 2 (not surveyed), approximately NE1/4NE1/4; sec. 3, SW1/4SW1/4';
+  assert.equal(p.legal_description, 'Mount Diablo Meridian, ' + legal);
+
+  const kml = (await get('kml')).toString();
+  assert.ok(kml.includes(legal + '. County: Eureka County, NV; Lander County, NV. The line of Elko County, NV is within 200 metres'));
+  assert.ok(kml.includes('<Data name="legal_description"><value>T. 26 N., R. 48 E., sec. 2 (not surveyed), approximately NE1/4NE1/4</value>'));
+
+  // A table of a Shapefile, as another program reads it.
+  const read = (data) => {
+    const [head, size] = [data.readUInt16LE(8), data.readUInt16LE(10)];
+    const fields = [];
+    for (let at = 32; data[at] !== 0x0d; at += 32) fields.push([data.toString('ascii', at, at + 11).replace(/\0.*/, ''), data[at + 16]]);
+    return Array.from({ length: data.readUInt32LE(4) }, (_, i) => {
+      let at = head + i * size + 1;
+      return Object.fromEntries(fields.map(([name, width]) => { const value = data.toString('utf8', at, at + width).trim(); at += width; return [name, value]; }));
+    });
+  };
+  const files = unzip(await get('zip'));
+  const [outline] = read(files['Pequop-North_outline.dbf']);
+  assert.deepEqual([outline.COUNTY, outline.COUNTYNEAR, outline.MERIDIAN], ['Eureka County, NV; Lander County, NV', 'Elko County, NV', 'Mount Diablo Meridian']);
+  assert.equal(outline.LEGAL, 'T. 26 N., R. 48 E., sec. 1, lot 1, NW1/4NE1/4, NE1/4NW1/4; T. 26 N., R. 48 E., sec. 2 (not surveyed), approximately NE1/4NE1/4; T. 26 N., R. 48 E., sec. 3, SW1/4SW1/4');
+  const cells = read(files['Pequop-North_cells.dbf']);
+  assert.equal(cells.length, 5);
+  assert.equal(cells.find((x) => x.CELL === cellId('NENW')).COUNTY.split('; ').length, 2);
+  assert.equal(cells.find((x) => x.CELL === S3 + 'ASWSW').LEGAL, 'T. 26 N., R. 48 E., sec. 3, SW1/4SW1/4');
 });

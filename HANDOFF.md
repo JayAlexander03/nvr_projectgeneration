@@ -53,7 +53,7 @@ docs/history.md, "Section 2, Where things stand".
 | `src/explorer.js`, `src/ranked.js`, `src/staking.js`, `src/falling-open.js`, `src/past.js`, `src/samples.js`, `src/geophysics.js` | What the Explorer asks for besides tiles: reports, rankings, lists. The search box is `src/find.js` and `src/find-place.js` |
 | `src/sync/targets.js`, `src/sync/lands.js` | Evidence, open ground, closeness and blocks; the view Open ground and lands |
 | `src/land-rules.js`, `src/rules-page.js`, `src/area-source.js` | The owner's settings laid over the land; the Rules page; own areas |
-| `src/cells.js`, `src/candidates.js`, `src/export.js`, `src/unmapped.js` | The 40-acre cells, candidates, their files, withdrawals without an outline |
+| `src/cells.js`, `src/candidates.js`, `src/export.js`, `src/legal.js`, `src/unmapped.js` | The 40-acre cells, candidates, their files with the legal description and county in them, withdrawals without an outline |
 | `src/activity.js`, `src/sync/activity.js`, `src/namings.js` | The Activity page, its rows, and holders named by hand |
 | `src/companies/` | Companies, tags, the review file |
 | `public/explorer.js`, `public/views.js`, `public/colours.js` | The map page; what each view offers and its usual settings; every colour the map shares |
@@ -205,6 +205,7 @@ Who decided and when stands in brackets; without them it is a default of the app
 | 40-acre cells where BLM has none | The app makes approximate ones, labelled approximate (`src/cells.js`) |
 | Size of a forest withdrawal case | The smaller of its outline and BLM's recorded acreage, ignoring acreages under 10. The six small sites this affects stay closed (owner, 24 December) |
 | Candidate | 40-acre cells saved for one commodity; never over an active claim or closed ground, checked again by the server. A cell is closed from half of it on. Its evidence is that of its best section, never added up. Distance to new claims stands beside it, never mixed |
+| Legal description and county | In every file of a candidate, as BLM writes them (owner, 2 January 2027). Ground the app divided itself is called approximate; a piece without a quarter is told by its acres only. A county line within 200 m is named. An aid to look up the plat and the county records, never a location notice |
 | Later conflict | After each sync a new claim or closure marks the candidate and raises an alert; the app never changes an outline (owner, 25 December) |
 | Candidate statuses | Candidate, Reviewing, then Project or Rejected; changed by hand, with comments |
 | Activity page | In place of alerts (owner, 31 December). One row per staking: claims of one holder within 50 m of each other, entered within a week of the first. Those of no tracked company show from 5 claims until asked for all. Filed after 90 days or by hand, never deleted; filing by hand stays. In the app only, no messages sent |
@@ -349,7 +350,7 @@ Search the file for a heading; most carry their date there.
 | Rankings | Phase 3, prospectivity; The owner's vision for the map and commodities; Ranked ground; Evidence near new staking, and the whole block; Only the strongest evidence; The best blocks in view; Pieces without section lines are ranked by squares |
 | Views of the Explorer | Explorer; Recent staking; Recent staking in steps; Open ground and lands; Geophysics overlays; Geology: rock units and faults; More detailed geologic maps; Falling open page and closed-claims sync; Activity and Falling open join the Explorer; Closed claims by company |
 | The panel, the report and words on screen | A shorter Explorer; A simpler panel; One meaning for each colour and stripe; The report, the menu and the other pages; Layers that belong to the view; A click takes the quarter section; Safer answers; Search; Wording, colours and folding; Back to usual settings; The signs cleared up; Simpler pages without losing information; Five steps after the second evaluation; Third evaluation; Claims the map does not show; Periods, filters and decisions |
-| Candidates | Phase 4: survey; Phase 4: candidates; From a report to a candidate; The whole block from the report |
+| Candidates | Phase 4: survey; Phase 4: candidates; Legal descriptions and counties; From a report to a candidate; The whole block from the report |
 | HANDOFF.md before it was shortened | Section 2, Where things stand; Section 3, Database: running; Section 4, How the owner wants to work; Section 5, Decisions; Section 6, Pages; Section 7, Architecture; Section 8, Phases; Section 11, Open items; Section 12, Risks to keep in view |
 
 ## 11. Open items
@@ -383,8 +384,7 @@ None of these blocks the work.
 7. AZGS mine files (AzMILS) at mininginfo.azgs.arizona.edu answered 503 on 26 December. They mostly repeat MRDS; try again some day.
 8. The USGS file of heavy mineral concentrates answers no program. It could be downloaded by hand and loaded; only 434 samples are held.
 9. Should a token for the Central Bank of Chile ever be set, check its first sync against the bank's own page: it was tested with made-up answers only.
-10. **Found by the evaluation of 2 January 2027, proposed and not yet agreed** (evidence in docs/history.md, "Third evaluation"; its two groups are built, "Claims the map does not show" and "Periods, filters and decisions"): legal descriptions and the county in exported files.
-11. Known and left: township NV210470N0450E0 has no outline and no colour zoomed out; two claims whose texts name townships over 100 km apart (CA106788658, NV106861013; the description wins); a State setting follows a mapped piece across a state line; the cobalt zone at Clear Creek, Idaho, is drawn closed.
+10. Known and left: township NV210470N0450E0 has no outline and no colour zoomed out; two claims whose texts name townships over 100 km apart (CA106788658, NV106861013; the description wins); a State setting follows a mapped piece across a state line; the cobalt zone at Clear Creek, Idaho, is drawn closed.
 
 ## 12. Risks to keep in view
 

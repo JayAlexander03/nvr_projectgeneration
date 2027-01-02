@@ -1113,6 +1113,20 @@ The second group of the third evaluation, asked for by the owner. Pages only, no
   stay open with a warning by the owner's word: they carry both marks.
 - Checks: 493 tests pass; each page tried in the browser on the test copy.
 
+### Legal descriptions and counties, 2 January 2027 (migration 077)
+
+The last proposal of the third evaluation, asked for by the owner: in the GeoJSON, KML and Shapefile of a candidate. Nothing on the pages changed.
+
+- **Description** (`src/legal.js`): meridian, township and range from BLM's township id, section, lots, then whole quarter-quarters joined into the usual
+  parts: `Mount Diablo Meridian, T. 20 N., R. 43 E., sec. 14, SW1/4`. A test joins all 65,535 choices of the 16 quarter-quarters and reads each text back to just its own ground.
+- **Doubt is said.** "Approximately" for cells the app cut itself; "part of" for a quarter-quarter under 30 acres, or one that shares its name with another cell of
+  an acre or more; "by the label of BLM only" for a BLM cell that lies in another section, in pieces apart or over 50 acres; "without a description" for pieces that are no quarter; "(not surveyed)"; BLM's own id where its townships or sections share a name.
+  "All" of a section never stands where BLM has the section in several pieces (some 3,500 have a surveyed and an unsurveyed one). Where the label of a section names another number than its id, the id is used and both are told.
+- Reviewed by two others than its builder, and their findings checked by two more: seven errors, all corrected. Checks: 500 tests pass; a real candidate of the test copy exported in all three formats.
+- **Counties**: `land.county`, 414 outlines of the Census Bureau (TIGERweb, public domain), step `counties`, read once in under a minute. A county counts from 5% of a
+  cell; one that begins within 200 m is named as near, because the lines are no survey. Checked against the county BLM's listings name for 71,763 claims: 99.8% agree, and most of the rest name the county next to it.
+- **Shapefile**: a field holds 254 letters. A longer description ends with how many sections are left out; every cell has its own in the second layer, and the GeoJSON and KML have it whole.
+
 ### More detailed geologic maps (looked into on 28 December 2026, not built: the owner said not now)
 
 - **Free to copy, as vectors**: Nevada 1:250,000 (USGS Data Series 249, `pubs.usgs.gov/ds/2007/249/downloads/249.zip`, 184 MB; about 1.75 times the areas of the present map in a test box); Washington 1:100,000 (69 MB); Oregon OGDC-8 (119 MB); parts of Idaho, Montana and eastern Washington (USGS OFR 2005-1235, 73 MB).

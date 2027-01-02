@@ -7,6 +7,7 @@ const { readFacts, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
 const { ranked, mean, availOf, stateOf, inDoubt, platCheck, unmappedFor, CLAIMS_ON, HOLDER, HOLDER_NAME } = require('./candidates');
 const { unmappedOn } = require('./unmapped');
 const { namedOnCandidates } = require('./named-claims');
+const { describe, readPlaces, readCounties } = require('./legal');
 const { getSetting } = require('./sync/run');
 const { CANDIDATE, reading } = require('./ranked');
 
@@ -69,6 +70,13 @@ async function readForExport(db, id) {
   c.unmapped = unmapped.closing.map((w) => w.case_number);
   c.named = (await namedOnCandidates(db, id)).map((n) => ({ serial: n.serial_number, name: n.claim_name }));
   c.platCheck = unmapped.doubtful.length > 0 || c.cells.some((x) => platCheck(x.facts, c));
+  const places = await readPlaces(db, id);
+  for (const x of c.cells) Object.assign(x, places.get(x.id));
+  Object.assign(c, describe(c.cells));
+  const counties = await readCounties(db, id);
+  c.county = counties === null ? 'not loaded yet' : counties.all.join('; ') || 'not known';
+  c.countyNear = counties === null ? '' : counties.near.join('; ');
+  for (const x of c.cells) x.county = counties === null ? 'not loaded yet' : counties.cells.get(x.id)?.join('; ') ?? 'not known';
   c.outlined = day(c.outlined_at);
   c.checked = day(new Date());
   return c;
@@ -81,16 +89,18 @@ const noticeOf = (c) => (c.holding_note ? c.holding_note + ' ' : '') + warningOf
 
 const claimText = (k) => k.serial + ' ' + (k.name || '(no name)') + ', ' + (k.holder || 'holder not known');
 // As many as go whole into a field of a Shapefile, 254 bytes, and how many do not.
-function fitting(texts) {
+function fitting(texts, what = 'claims') {
   for (let n = texts.length; n > 0; n -= 1) {
     const text = texts.slice(0, n).join('; ') + (n < texts.length ? '; and ' + (texts.length - n) + ' more, see the GeoJSON or KML' : '');
     if (Buffer.byteLength(text) <= 254) return text;
   }
-  return texts.length === 0 ? '' : texts.length + ' claims, see the GeoJSON or KML';
+  return texts.length === 0 ? '' : texts.length + ' ' + what + ', see the GeoJSON or KML';
 }
+// A section with many parts is named without them, so that the field always says where the ground is.
+const shortLegal = (c) => fitting(c.sections.map((s) => (Buffer.byteLength(s.text) > 190 ? s.short + ', parts: see the cells' : s.text)), 'sections');
 const round = (n) => (n === null ? null : Math.round(n));
 const facts = (c) => ({
-  name: c.name, commodity: c.commodity, status: c.status, acres: Math.round(c.acres * 100) / 100, cells: c.cells.length,
+  name: c.name, commodity: c.commodity, status: c.status, county: c.county, county_line_near: c.countyNear, legal_description: c.legal, acres: Math.round(c.acres * 100) / 100, cells: c.cells.length,
   evidence: c.evidence.rank ?? 0, recent_claims_km: c.close === null ? null : Math.round(c.close.metres / 100) / 10, room_for_claims: c.room, availability: round(c.availability), outlined: c.outlined, checked: c.checked,
   conflicts: c.conflicts, private_land: c.hasPrivate ? 'yes' : 'no', study_area: c.inStudyArea ? 'yes' : 'no',
   private_over_federal_minerals: c.split, federal_land_minerals_not_shown: c.unshown, closed_except_to_metals: c.metalsOnly ? 'yes' : 'no',
@@ -126,12 +136,12 @@ function kml(c) {
   return Buffer.from('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>' + xml(c.name) + '</name>' +
     '<Style id="outline"><LineStyle><color>ff1a28b0</color><width>3</width></LineStyle><PolyStyle><color>401a28b0</color></PolyStyle></Style>' +
     '<Style id="cell"><LineStyle><color>ffffffff</color><width>1</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>' +
-    '<Placemark><name>' + xml(c.name) + '</name><description>' + xml(c.commodity + ', ' + f.acres + ' acres. ' + (c.conflicts > 0 ? c.conflicts + ' of its cells now overlap a claim or closed ground. ' : '') +
+    '<Placemark><name>' + xml(c.name) + '</name><description>' + xml(c.commodity + ', ' + f.acres + ' acres. ' + c.legal + '. County: ' + c.county + '. ' + (c.countyNear ? 'The line of ' + c.countyNear + ' is within 200 metres: check in which county it lies. ' : '') + (c.conflicts > 0 ? c.conflicts + ' of its cells now overlap a claim or closed ground. ' : '') +
       (c.hasPrivate ? 'Holds private land: possible, not recommended. ' : '') + (c.split === 'yes' ? 'Holds private land over federal minerals: special rules apply. ' : '') + (c.unshown === 'yes' ? 'Federal minerals open to claims are not shown under all of its federal land. ' : '') +
       (c.metalsOnly ? 'Holds ground closed except to metals. ' + c.metals_doubt + ' ' : '') + (c.inStudyArea ? 'In a Wilderness Study Area: stricter surface rules. ' : '') + noticeOf(c)) +
     '</description><styleUrl>#outline</styleUrl>' + data(f) + polygons(c.shape) + '</Placemark>' +
     '<Folder><name>Quarter-quarter sections</name>' + c.cells.map((x) => '<Placemark><name>' + xml(x.label) + '</name><styleUrl>#cell</styleUrl>' +
-      data({ section: x.section, acres: x.acres, approximate: x.approximate ? 'yes' : 'no', conflict: x.conflict }) + polygons(x.shape) + '</Placemark>').join('') +
+      data({ legal_description: x.legal, county: x.county, section: x.section, acres: x.acres, approximate: x.approximate ? 'yes' : 'no', conflict: x.conflict }) + polygons(x.shape) + '</Placemark>').join('') +
     '</Folder></Document></kml>\n');
 }
 
@@ -232,11 +242,11 @@ function shapefile(c) {
   const base = fileName(c);
   return zip([
     ...layer(base + '_outline', [c.shape],
-      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['EVIDENCE', 'N', 4], ['RECENTKM', 'N', 6, 1], ['ROOM', 'N', 6], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['PARTCLAIM', 'N', 6], ['CLAIMS', 'C', 254], ['NAMEDHERE', 'C', 254], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['HOLDING', 'C', 254], ['NOTICE', 'C', 254]],
-      [[f.name, f.commodity, f.status, f.acres, f.cells, f.evidence, f.recent_claims_km, f.room_for_claims, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.cells_partly_claimed, fitting(c.claims.map(claimText)), fitting(c.named.map((k) => k.serial)), f.outlined, f.checked, c.holding_note, warningOf(c)]]),
+      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['COUNTY', 'C', 254], ['COUNTYNEAR', 'C', 254], ['MERIDIAN', 'C', 80], ['LEGAL', 'C', 254], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['EVIDENCE', 'N', 4], ['RECENTKM', 'N', 6, 1], ['ROOM', 'N', 6], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['PARTCLAIM', 'N', 6], ['CLAIMS', 'C', 254], ['NAMEDHERE', 'C', 254], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['HOLDING', 'C', 254], ['NOTICE', 'C', 254]],
+      [[f.name, f.commodity, f.status, f.county, f.county_line_near, c.meridian, shortLegal(c), f.acres, f.cells, f.evidence, f.recent_claims_km, f.room_for_claims, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.cells_partly_claimed, fitting(c.claims.map(claimText)), fitting(c.named.map((k) => k.serial)), f.outlined, f.checked, c.holding_note, warningOf(c)]]),
     ...layer(base + '_cells', c.cells.map((x) => x.shape),
-      [['CELL', 'C', 40], ['SECTION', 'C', 40], ['LABEL', 'C', 40], ['ACRES', 'N', 10, 2], ['APPROX', 'C', 3], ['CONFLICT', 'C', 10], ['PARTCLAIM', 'C', 3]],
-      c.cells.map((x) => [x.id, x.section, x.label, x.acres, x.approximate ? 'yes' : 'no', x.conflict, stateOf(x.facts, c) === 'part_claimed' ? 'yes' : 'no'])),
+      [['CELL', 'C', 40], ['SECTION', 'C', 40], ['LABEL', 'C', 40], ['LEGAL', 'C', 254], ['COUNTY', 'C', 254], ['ACRES', 'N', 10, 2], ['APPROX', 'C', 3], ['CONFLICT', 'C', 10], ['PARTCLAIM', 'C', 3]],
+      c.cells.map((x) => [x.id, x.section, x.label, x.legal, x.county, x.acres, x.approximate ? 'yes' : 'no', x.conflict, stateOf(x.facts, c) === 'part_claimed' ? 'yes' : 'no'])),
   ]);
 }
 
@@ -289,4 +299,4 @@ async function exportCandidate(db, id, format) {
   return { name: fileName(c) + '.' + format, type: FORMATS[format].type, data: FORMATS[format].make(c) };
 }
 
-module.exports = { exportCandidate };
+module.exports = { exportCandidate, shortLegal };
