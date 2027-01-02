@@ -48,7 +48,7 @@ function syncGrid(db, arcgis, { onProgress = () => {} } = {}) {
       await db.query('DELETE FROM land.township');
       // BLM stores some townships and sections in several pieces, up to 256 for
       // one id. They become one cell.
-      const township = await db.query(
+      await db.query(
         `INSERT INTO land.township (plss_id, state, label, geom)
          SELECT props->>'PLSSID', left(props->>'PLSSID', 2), min(props->>'TWNSHPLAB'), ${MERGED}
            FROM stage_township WHERE geom IS NOT NULL GROUP BY props->>'PLSSID'`
@@ -66,12 +66,15 @@ function syncGrid(db, arcgis, { onProgress = () => {} } = {}) {
                    FROM stage_section WHERE geom IS NOT NULL) AS pieces
           GROUP BY id`
       );
+      // BLM has sections of some townships without an outline of the township.
+      await db.query('SELECT land.complete_townships()');
+      const townshipCount = (await db.query('SELECT count(*)::int AS n FROM land.township')).rows[0].n;
       // Some withdrawals are drawn from the sections an order lists.
       await db.query('SELECT land.draw_listed_outlines()');
       const merged = {
         read,
         noShape,
-        message: township.rowCount.toLocaleString('en-US') + ' townships and ' +
+        message: townshipCount.toLocaleString('en-US') + ' townships and ' +
           section.rowCount.toLocaleString('en-US') + ' sections.',
         warnings: noShape > 0 ? [noShape + ' records had no shape and were skipped.'] : [],
       };

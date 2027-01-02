@@ -91,6 +91,30 @@ test('grid: pieces of one section become one cell, blank ids stay apart', async 
   assert.equal(cells.filter((c) => c.id.startsWith('NV1:')).length, 2);
 });
 
+test('grid: a township with sections and no outline gets one, also where BLM filed it under its neighbour', async () => {
+  const T = { lone: 'NV210470N0450E0', next: 'NV210470N0460E0', far: 'NV210100N0440E0', part: 'NV210100N0440EU', typo: 'NV210210N0720E0', right: 'NV210210N0072E0', within: 'NV210470N0450EU' };
+  const sec = (plss, id, west, size = 0.02) => section({ PLSSID: plss, FRSTDIVID: plss + id, geometry: box(west, 39, size) });
+  const r = await syncGrid(db, source({
+    '/1': [
+      // Two townships in one outline, 0.06 wide each, with the number of one and the name of the other.
+      { PLSSID: T.next, TWNSHPLAB: '47N 45E', geometry: box(-117.06, 39, 0.06) }, { PLSSID: T.next, TWNSHPLAB: '47N 46E', geometry: box(-117, 39, 0.06) },
+      { PLSSID: T.far, TWNSHPLAB: '10N 44E', geometry: box(-116, 39, 0.1) },
+      { PLSSID: T.right, TWNSHPLAB: '21N 7.5E', geometry: box(-115, 39, 0.02) },
+    ],
+    '/2': [sec(T.lone, 'SN010', -117.06), sec(T.next, 'SN010', -117, 0.06), sec(T.far, 'SN010', -116), sec(T.part, 'UP030', -115.95), sec(T.typo, 'SN010', -115),
+      // A second missing one inside the merged outline.
+      sec(T.within, 'UP040', -117.02, 0.01)],
+  }));
+  assert.match(r.message, /^6 townships and 6 sections/);
+  const held = Object.fromEntries((await rows('SELECT plss_id, label, state, round(ST_Area(geom)::numeric, 5)::float8 AS area, round(ST_XMin(geom)::numeric, 3)::float8 AS west FROM land.township')).map((t) => [t.plss_id, [t.label, t.area, t.west]]));
+  assert.deepEqual(held[T.lone], ['47N 45E', 0.0035, -117.06], 'with its land that has no section');
+  assert.deepEqual(held[T.next], ['47N 46E', 0.0036, -117], 'its own land and name');
+  assert.deepEqual([held[T.far], held[T.part]], [['10N 44E', 0.0096, -116], ['10N 44E', 0.0004, -115.95]], 'no ground is in two');
+  assert.deepEqual([held[T.typo], held[T.right]], [['21N 7.5E', 0.0004, -115], undefined], 'one township, with the better name');
+  assert.deepEqual(held[T.within], ['47N 45E', 0.0001, -117.02]);
+  assert.equal((await rows('SELECT land.complete_townships() AS n'))[0].n, 0, 'nothing is left to do');
+});
+
 test('land layers must be read completely, and may not shrink', async () => {
   const surface = (n) => Array.from({ length: n }, (_, i) => ({ ADMIN_ST: 'NV', ADMIN_AGENCY_CODE: 'BLM', geometry: box(-117 + i * 0.1, 39) }));
   await syncSurface(db, source({ '/1': surface(20) }));

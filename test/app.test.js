@@ -253,6 +253,23 @@ test('the bar of every page warns of old code and of trouble that needs the owne
   assert.deepEqual((await read(failedAt(72))).troubles, []); // a later sync went well
   await pool.query("UPDATE meta.sync_run SET finished_at = now() - interval '10 days' WHERE source_code = 'blm_claims_open'");
   assert.match((await read()).troubles.join(), /claims are 10 days old/);
+  // Closed land goes by the oldest source that is read every week, and by the last time it was read well.
+  const addOld = (source, days, status = 'ok') => pool.query("INSERT INTO meta.sync_run (source_code, started_at, finished_at, status) VALUES ($1, now() - $2::interval, now() - $2::interval, $3)", [source, days + ' days', status]);
+  await addOld('blm_claims_open', 1);
+  await addOld('blm_withdrawals', 2);
+  await addOld('sattitla', 300); // read once
+  await addOld('blm_plss', 300);
+  assert.deepEqual((await read()).troubles, []);
+  await addOld('blm_acec', 12);
+  await addOld('blm_acec', 1, 'failed');
+  assert.match((await read()).troubles.join(), /^the closed land is 12 days old \(.+\)$/);
+  const { landAge } = require('../src/land-age');
+  const age = await landAge(pool);
+  assert.deepEqual([age.claims.isLate, age.closures.days, age.closures.isLate, age.ground], [false, 12, true, null]);
+  await addOld('blm_acec', 1);
+  await addOld('cell_targets', 11);
+  assert.deepEqual((await read()).troubles, ['the likely open ground was last worked out 11 days ago']);
+  await addOld('cell_targets', 0);
   const gone = (await pool.query("DELETE FROM meta.migration WHERE name = '074_claim_namings.sql' RETURNING name")).rows[0].name;
   try {
     assert.equal((await read()).updated, true); // the database lacks an update

@@ -76,3 +76,53 @@ test('the list of best blocks says how near new claims lie, how many they are an
 test('the claim size is that of the ranking', async () => {
   assert.equal((await load()).CLAIM_ACRES, require('../src/sync/targets').CLAIM_ACRES);
 });
+
+test('the answer says in words what its colour means, one reason at a time', async () => {
+  const { verdict } = await load();
+  const say = (more) => { const { tone, text } = verdict({ state: 'free', kinds: 2, ...more }); return tone + ': ' + text; };
+  assert.equal(say(), 'yes: likely open');
+  assert.equal(say({ kinds: 0 }), 'maybe: likely open, but the evidence is weak');
+  assert.equal(say({ kinds: null }), 'maybe: likely open, but no evidence that counts');
+  assert.equal(say({ state: 'partly' }), 'maybe: partly claimed');
+  assert.equal(say({ state: 'partly', isNamed: true }), 'maybe: partly claimed, and the rest may be claimed too');
+  assert.equal(say({ state: 'little', isNamed: true }), 'maybe: too little open ground for a full claim');
+  assert.equal(say({ isNamed: true }), 'maybe: may be claimed');
+  assert.equal(say({ hasRoom: false }), 'maybe: no room for a full claim');
+  assert.equal(say({ doubt: 'closed' }), 'maybe: may not be open');
+  assert.equal(say({ doubt: 'closed', state: 'partly' }), 'maybe: may not be open; partly claimed');
+  assert.equal(say({ doubt: 'minerals', kinds: null }), 'maybe: may not be open, as no federal minerals are shown');
+  // Nothing open is the one "no" about the ground, whatever the evidence and the doubts.
+  for (const more of [{}, { kinds: null }, { doubt: 'closed' }]) assert.equal(say({ state: 'none', where: 'in this quarter section', ...more }), 'no: nothing likely open in this quarter section');
+  assert.equal(say({ holding: 'lease' }), 'no: not staked, but leased');
+});
+
+test('a part of the map that could not be read is told until it is read or out of view', async () => {
+  const { createTileTrouble } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(__dirname, '..', 'public', 'tile-trouble.js'), 'utf8')));
+  const said = [];
+  const trouble = createTileTrouble((text) => said.push(text));
+  trouble.failed('claims', 'a', { z: 1, x: 0, y: 0 });
+  trouble.failed('claims', 'b', { z: 1, x: 1, y: 0 });
+  trouble.failed('placed-claims', 'a');
+  assert.deepEqual(said.slice(0, 1), ['Part of the map could not be read: claims. Ground there can look open.'], 'from the first tile, and once');
+  trouble.failed('withdrawals', 'a');
+  assert.match(said.at(-1), /: claims and withdrawals\. Ground there can look open\. Is the database running\?/, 'many failed');
+  assert.deepEqual(trouble.missing().map(([source]) => source), ['claims', 'placed-claims', 'withdrawals']);
+  assert.deepEqual(trouble.missing()[0][1], [{ z: 1, x: 0, y: 0 }, { z: 1, x: 1, y: 0 }]);
+  trouble.gone('sections', 'a'); // most tiles never failed
+  for (const [source, tile] of [['claims', 'a'], ['placed-claims', 'a'], ['withdrawals', 'a']]) trouble.gone(source, tile);
+  assert.match(said.at(-1), /: claims\. /, 'one tile of it is still missing');
+  trouble.gone('claims', 'b');
+  assert.equal(said.at(-1), null);
+  // Layers that mislead nobody are told when many of them fail.
+  trouble.failed('mrds', 'a');
+  trouble.failed('sections', 'a');
+  assert.equal(said.at(-1), null);
+  trouble.failed('sections', 'b');
+  assert.match(said.at(-1), /^Some map data could not be read/);
+  trouble.failed('candidates', 'all');
+  assert.match(said.at(-1), /^Part of the map could not be read: your saved candidates\. Is the database/);
+  for (const [source, tile] of [['mrds', 'a'], ['sections', 'a'], ['sections', 'b']]) trouble.gone(source, tile);
+  assert.equal(said.at(-1), 'Part of the map could not be read: your saved candidates.');
+  trouble.failed('named-areas', 'a');
+  assert.match(said.at(-1), /: closed areas and your saved candidates\. Ground there can look open\.$/);
+});

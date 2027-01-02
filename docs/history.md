@@ -1160,6 +1160,22 @@ The last proposal of the third evaluation, asked for by the owner: in the GeoJSO
 - BLM's exchanges, `Land_Tenure/Exchanges_Case_Disp` on the same server, show land that came back to the government; four cases matched notes on two plats.
 - No open map of federal minerals was found for AZ, CA, ID and NV. The Forest Service "Mineral Rights" file covers forest parcels only, and marks some 390,000 acres of forest in those four states whose minerals someone else owns.
 
+### Fourth evaluation, 2 January 2027 (its first group is built, migration 078)
+
+61 findings, each checked a second time, in four groups: 1 trust; 2 a calmer Explorer and report; 3 calmer other pages; 4 speed and upkeep.
+Groups 2 to 4 are proposed, not ordered. Group 2 would fold some of the settings the owner asked to have in sight on 28 December: ask first.
+
+Group 1, what let ground look open, or a warning go unseen:
+
+- **The key of the claims** and "Coloured by" were hidden in every view until a candidate was saved, since the group had no tick to show. Now always there.
+- **What is not on the map** (6,826 claims, 104 withdrawals) stood only in the folded "About this map". It is one red line below the colours of every view.
+- **Old closures**: only the age of the claims was watched. The oldest source of closed land that is read weekly now counts too, and so does the day the open ground was last worked out. From 9 days on the bar, the red line and the report say so.
+- **A tile that could not be read** left a blank patch. The layer is named from the first failed tile where its absence makes ground look open, from the third for others. "Try again" uses `map.refreshTiles`: MapLibre 6.23.1 never asks again for a failed vector tile after `setTiles`, it waits for ever.
+- **The report's headline** gave the evidence and left the doubt to the colour. It now gives the verdict, and a test holds one case per reason.
+- **Townships without an outline**: BLM's file has sections of 11 townships and no outline of them; 7 have open ground, about 34,000 acres. For four, BLM filed the outline under the number of the next township, which so covered both and had its neighbour's name: T47N R46E in Nevada was shown as T47N R45E, and likewise T18N R10E and T26N R3E in New Mexico and T1N R5E in Wyoming. `land.complete_townships()` gives each its own land and name, also after a reload of the grid. An outline without sections on the same ground (T21N R7.5E in California, filed twice) goes; the number that stays is wrong, which the legal description says.
+
+Tried on a restored copy of the real data, where a candidate could be outlined in T47N R45E. Two reviewers found eleven points; nine held and were corrected, and one of the two refuted ones was made safe too.
+
 ## HANDOFF.md as it stood on 1 January 2027
 
 The sections that were shortened or corrected, as they were before. Sections 1 and 9, and the rules for remote services, stand in HANDOFF.md.

@@ -6,11 +6,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { backupState } = require('./backup');
 const { lastFailure } = require('./due-log');
+const { landAge } = require('./land-age');
 const { waiting } = require('./migrations');
 
 const ROOT = path.join(__dirname, '..');
 const DAY_MS = 24 * 3600 * 1000;
-const CLAIMS_DAYS = 9; // a week, and two days for a PC that was off
 const BACKUP_DAYS = 3; // as on the Data health page
 const LOOK_MS = 20 * 1000;
 
@@ -34,8 +34,11 @@ function createAppState(db, { startedAt = Date.now(), changedAt = codeChangedAt,
   return async function read({ syncError = null } = {}) {
     if (now() - seen.at > LOOK_MS) seen = { at: now(), changed: changedAt() };
     const troubles = [];
-    const claims = (await db.query("SELECT max(finished_at) AS at FROM meta.sync_run WHERE source_code = 'blm_claims_open' AND status IN ('ok', 'warning')")).rows[0].at;
-    if (claims && now() - claims > CLAIMS_DAYS * DAY_MS) troubles.push('the claims are ' + Math.floor((now() - claims) / DAY_MS) + ' days old');
+    const { claims, closures, ground } = await landAge(db, now());
+    if (claims?.isLate) troubles.push('the claims are ' + claims.days + ' days old');
+    if (closures?.isLate) troubles.push('the closed land is ' + closures.days + ' days old (' + closures.title + ')');
+    // Older than both: what the map colours was not worked out again, though they came in.
+    else if (ground?.isLate && !claims?.isLate) troubles.push('the likely open ground was last worked out ' + ground.days + ' days ago');
     // The log of the Windows sync knows nothing of a later sync that went well.
     const failed = failure();
     const isSettled = failed !== null && (await db.query("SELECT EXISTS (SELECT 1 FROM meta.sync_run WHERE started_at > $1 AND status IN ('ok', 'warning')) AS yes", [failed.at])).rows[0].yes;

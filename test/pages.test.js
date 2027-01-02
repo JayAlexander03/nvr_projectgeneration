@@ -106,3 +106,12 @@ test('the Explorer finds every part of its page it asks for, and uses the agreed
     for (const text of [html, ...files]) assert.ok(!text.split('\n').some((line) => !line.trim().startsWith('//') && line.includes(old)), old);
   }
 });
+
+test('the key of the claims stays without a saved candidate, and what the map leaves out is never folded', () => {
+  const html = fs.readFileSync(path.join(PUBLIC, 'explorer.html'), 'utf8');
+  const page = fs.readFileSync(path.join(PUBLIC, 'explorer.js'), 'utf8');
+  assert.match(page, /panel\.hidden = listed\.length === 0 && panel\.dataset\.panel !== 'claims';/);
+  assert.match(html.match(/<details class="group" data-panel="claims" open>([\s\S]*?)<\/details>/)[1], /id="claim-colour"/);
+  const folded = [...html.matchAll(/<details[\s\S]*?<\/details>/g)].map((m) => m[0]).join('');
+  for (const id of ['gaps', 'tile-problem']) assert.ok(html.includes('id="' + id + '"') && !folded.includes('id="' + id + '"'), id);
+});

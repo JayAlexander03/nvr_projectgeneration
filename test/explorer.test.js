@@ -428,7 +428,7 @@ test('tells the page what the map can show', async () => {
   assert.deepEqual(setup.commodities.map((c) => [c.code, c.is_metal, Boolean(c.metals_doubt)]),
     [['au', true, false], ['ag', true, false], ['cu', true, false], ['ree', true, false], ['f', true, true]]);
   assert.deepEqual(setup.extent, [-120, 35, -114, 42]);
-  assert.deepEqual({ ...setup.claims, asOf: null }, { open: 5, no_shape: 2, placed: 1, asOf: null });
+  assert.deepEqual({ ...setup.claims, asOf: null, days: 0 }, { open: 5, no_shape: 2, placed: 1, asOf: null, days: 0, isLate: false });
   assert.equal(setup.withdrawalsWithoutShape, 1);
   assert.ok(setup.layers.some((l) => l.name === 'claims' && l.minzoom === 10));
 

@@ -12,7 +12,8 @@ import { PAST_STRIPES_FROM, createPast, pastBlock, pastFills, pastMarks, pastSou
 import { FALLING_STRIPES_FROM, FAR, LISTS, WHENS, createFalling, fallingBlock, fallingFills } from '/falling.js';
 import { shortTable, unfoldingRow } from '/rows.js';
 import { byHolder, holdersText } from '/holders.js';
-import { kindsText, kindsUpTo, notColoured, onlySupport, openGround, roomText } from '/answer.js';
+import { kindsText, kindsUpTo, notColoured, onlySupport, openGround, roomText, verdict } from '/answer.js';
+import { createTileTrouble } from '/tile-trouble.js';
 import { readCoordinates } from '/coordinates.js';
 import { FAULT_GROUPS, createRocks, faultLines, rockBlock, rockFills } from '/rocks.js';
 import { MEDIA, createSamples, drawKey, sampleBlock, sampleLayers } from '/geochem.js';
@@ -504,9 +505,28 @@ function drawPanel() {
     if (panel.dataset.panel === 'geophysics') { panel.hidden = !isOffered('geophysics'); panel.querySelector('.on-count').textContent = overlay() ? 'on' : ''; continue; }
     const listed = boxes.filter((box) => panel.contains(box) && isListed(box.dataset.group));
     const drawn = listed.filter(({ dataset: { group } }) => isOn(group) && (drawsLands(group) ? !state.onlyOpen && !(group === 'surface' && takesGround()) : (group === 'designations' && edgesAreas()) || GROUPS[group].some((id) => !isUnder(id))));
-    panel.hidden = listed.length === 0;
-    panel.querySelector('.on-count').textContent = drawn.length + ' of ' + listed.length + ' on';
+    // The claims are always drawn, so their key stays even while there is no tick to set.
+    panel.hidden = listed.length === 0 && panel.dataset.panel !== 'claims';
+    panel.querySelector('.on-count').textContent = listed.length === 0 ? '' : drawn.length + ' of ' + listed.length + ' on';
   }
+  drawGaps();
+}
+
+// What the map leaves out or may have wrong, where ground then looks open. In every view, and never folded.
+function drawGaps() {
+  const { claims, closures, withdrawalsWithoutShape } = setup;
+  const unplaced = claims.no_shape - claims.placed;
+  const missing = [unplaced > 0 ? plural(unplaced, 'active claim') : null, withdrawalsWithoutShape > 0 ? plural(withdrawalsWithoutShape, 'withdrawal') : null].filter(Boolean);
+  const old = [claims.isLate ? 'The claims are ' + plural(claims.days, 'day') + ' old' : null, closures?.isLate ? (claims.isLate ? 'the closed land is ' : 'The closed land is ') + plural(closures.days, 'day') + ' old' : null].filter(Boolean);
+  const colours = (inRanked() && state.rank !== 'close') || inLands() || (showsStripesBox() && stripesOn());
+  const lines = [
+    claims.open === 0 ? 'No claims are loaded yet, so claimed ground looks open.' : null,
+    missing.length > 0 ? missing.join(' and ') + (unplaced + withdrawalsWithoutShape === 1 ? ' is' : ' are') + ' not on the map, as BLM does not say where. Ground there can look open.' : null,
+    old.length > 0 ? old.join(' and ') + ', so newer ones are not on the map.' : null];
+  const unsure = (inRanked() ? chosen() : [commodity()]).filter((c) => c.metals_doubt && isStaked(c));
+  if (unsure.length > 0 && colours && !outlining()) lines.push('On land closed except to metals, a claim for ' + unsure.map((c) => c.name.toLowerCase()).join(' or ') + ' may be void: ask the BLM state office.');
+  $('gaps').replaceChildren(...lines.filter(Boolean).map((text, i) => el('span', {}, text, ...(i === 0 ? [' ', el('a', { href: '/data-health.html' }, 'Data health')] : []))));
+  $('gaps').hidden = $('gaps').childElementCount === 0;
 }
 
 // The commodities whose samples can be compared, and those with a figure per township.
@@ -602,7 +622,7 @@ function placeShared() {
   // A warning about the ground: under the colours of the view, or where there are none, below its box.
   const box = inRanked() ? 'ranked-box' : inStaking() ? 'staking-box' : inFalling() ? 'falling-box' : inPast() ? 'past-box' : inRocks() ? 'rocks-box' : inLands() ? 'lands-box' : null;
   const home = document.querySelector(box ? '#' + box + ' .check-here' : '#check-home');
-  if (!home.contains($('check-key'))) home.append($('check-key'));
+  if (!home.contains($('check-key'))) home.append($('check-key'), $('gaps'));
   place('stripes', inFalling() && state.fallingList === 'closed' ? 'falling-box' : inRocks() ? 'rocks-box' : inPast() ? 'past-box' : inStaking() ? 'staking-box' : null, 'stripes-here');
 }
 
@@ -711,7 +731,7 @@ function applyLands() {
     }
   }
   $('lands-key').replaceChildren(...rows);
-  $('lands-note').textContent = [isFar ? 'Zoom in for the ' + (inSplit() ? 'open ' : '') + 'ground itself' + (state.onlyOpen || (inSplit() && !isOn('estate')) ? '.' : isOn('estate') ? ' and who owns the minerals.' : isOn('surface') ? ' and who manages the rest.' : '.') : 'Click the ground for its report.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
+  $('lands-note').textContent = [isFar ? 'Zoom in for the ' + (inSplit() ? 'open ' : '') + 'ground itself' + (state.onlyOpen || (inSplit() && !isOn('estate')) ? '.' : isOn('estate') ? ' and who owns the minerals.' : isOn('surface') ? ' and who manages the rest.' : '.') : 'Click the ground for its report.', c.holding_note].filter(Boolean).join(' ');
 }
 
 function applyRocks() {
@@ -891,7 +911,8 @@ function drawStripesKey() {
   const from = inFalling() ? FALLING_STRIPES_FROM : inPast() ? PAST_STRIPES_FROM : lands.nearFrom;
   $('stripes-name').textContent = inRocks() || inStaking() ? 'Stripes over ground likely open' : 'Stripes where this ground is likely open';
   $('stripes-key').textContent = !isStaked(c) ? c.holding_note
-    : [map.getZoom() < from ? 'Zoom in to see the stripes.' : 'Dark stripes: likely open to ' + c.name.toLowerCase() + '. Broken, with a dotted edge close in: partly claimed, check county records.', c.metals_doubt, c.holding_note].filter(Boolean).join(' ');
+    : [map.getZoom() < from ? 'Zoom in to see the stripes.' : 'Dark stripes: likely open to ' + c.name.toLowerCase() + '. Broken, with a dotted edge close in: partly claimed, check county records.', c.holding_note].filter(Boolean).join(' ');
+  drawGaps();
 }
 
 // The largest holders in view: the key to the names, and a way to them without a mouse.
@@ -915,10 +936,11 @@ function drawLargest(found) {
 // After a sync or an edit elsewhere: the new groups, and tiles that name them.
 async function refreshStaking() {
   const fresh = await ask('/api/explorer');
-  setup.version = fresh.version;
-  setup.staking = fresh.staking;
+  for (const key of ['version', 'staking', 'claims', 'closures', 'withdrawalsWithoutShape']) setup[key] = fresh[key];
+  readAgain(); // first: setTiles leaves a tile that failed waiting for ever
   for (const name of ['staking-groups', 'claims', 'placed-claims', 'operations']) map.getSource(name).setTiles(tiles(name));
   staking.refresh(fresh.staking.asOf);
+  drawGaps();
   applyStaking();
 }
 
@@ -1074,7 +1096,7 @@ function drawBest() {
 function drawRankedNote() {
   const close = state.rank === 'close';
   const first = commodity();
-  $('ranked-note').textContent = [nearText(), topText(), map.getZoom() < 10 ? (isNearOnly() ? 'Each township shows its best ground near new claims.' : 'Each township shows its best block.') + ' Click one to zoom in.' : 'Click the ground for its report.', first.metals_doubt && !close ? first.metals_doubt : null, first.holding_note && isStaked(first) && !close ? first.holding_note : null].filter(Boolean).join(' ');
+  $('ranked-note').textContent = [nearText(), topText(), map.getZoom() < 10 ? (isNearOnly() ? 'Each township shows its best ground near new claims.' : 'Each township shows its best block.') + ' Click one to zoom in.' : 'Click the ground for its report.', first.holding_note && isStaked(first) && !close ? first.holding_note : null].filter(Boolean).join(' ');
 }
 
 const smallKey = () => (setup.ranked.leastStaking > 1 ? '; fewer than ' + setup.ranked.leastStaking + ' together count as near only if by a tracked company' : '');
@@ -1404,7 +1426,7 @@ const mayBeClaimed = (place) => place.namedClaims.length > 0 && place.ranked?.pa
 
 // The answer for one commodity, and why: `first`, what may undo it, then its lines as [label, text, warnings].
 function rankedAnswer(place, c) {
-  if (!isStaked(c)) return { tone: 'no', text: 'not staked', why: { first: c.holding_note, lines: [] } };
+  if (!isStaked(c)) return { ...verdict({ holding: c.holding }), why: { first: c.holding_note, lines: [] } };
   const e = place.ranked.evidence[c.code];
   const kinds = e?.rank ?? null;
   const parts = openParts(place, c);
@@ -1421,8 +1443,9 @@ function rankedAnswer(place, c) {
   const ground = openGround({ free: free?.acres, partly: partly?.acres });
   const named = mayBeClaimed(place); // the line below the answer tells them
   const holds = parts.length === 0 || kinds === null ? null : roomText({ ground, where: groundOf(place), room, isPartly: (roomy?.part ?? parts[0].part) === 'partly', least: leastRoom() });
-  const evidence = ['Evidence', 'Within ' + place.ranked.km + ' km' + (place.quarter ? ' of the ' + wholeOf(place) : '') + ': ' + evidenceText(e) + '.'];
-  const open = ['Likely open', (parts.length === 0 ? 'None is left ' + (place.quarter ? 'in this quarter section' + (rest >= 1 ? '; the rest of the ' + wholeOf(place) + ' has about ' + plural(Math.round(rest), 'acre') : '') : 'here')
+  const found = kinds === null ? 'No evidence that counts' : (kinds === 0 ? weakText() : kindsText(kinds, mostKinds(c))).replace(/^./, (a) => a.toUpperCase());
+  const evidence = ['Evidence', found + '. Within ' + place.ranked.km + ' km' + (place.quarter ? ' of the ' + wholeOf(place) : '') + ': ' + evidenceText(e) + '.'];
+  const open = ['Ground', (parts.length === 0 ? 'Nothing likely open is left ' + (place.quarter ? 'in this quarter section' + (rest >= 1 ? '; the rest of the ' + wholeOf(place) + ' has about ' + plural(Math.round(rest), 'acre') : '') : 'here')
     : [free ? 'about ' + plural(Math.round(free.acres), 'acre') + ' free of claims' : null, partly ? 'about ' + plural(Math.round(partly.acres), 'acre') + ' left beside claims whose place in the quarter section is not known: check the county records' : null].filter(Boolean).join(', and ').replace(/^./, (a) => a.toUpperCase())) + '.',
   // Its own warnings, told for each commodity also where the ground is the same.
   [c.metals_doubt && metal - other >= 1 ? 'Part of it is open only if ' + c.name.toLowerCase() + ' counts as a metal.' : null,
@@ -1431,11 +1454,10 @@ function rankedAnswer(place, c) {
   const why = {
     first: unmapped.length > 0 && parts.length > 0 ? plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names ' : 'name ') + namedText(place) + ' and may close it (' + unmapped.map((w) => w.case_name || w.case_number).join(', ') + '): check the Master Title Plat.' : null,
     // The reason for a No comes first.
-    lines: [...(parts.length === 0 && kinds !== null ? [open, evidence] : [evidence, open]), ...(holds ? [['Room', holds]] : [])],
+    lines: [...(parts.length === 0 ? [open, evidence] : [evidence, open]), ...(holds ? [['Room', holds]] : [])],
   };
-  if (kinds === null) return { tone: 'no', text: 'no evidence that counts', why };
-  const found = kinds === 0 ? weakText() : kindsText(kinds, mostKinds(c));
-  if (parts.length === 0) return { tone: 'no', text: found + ', but nothing likely open' + (place.quarter ? ' in this quarter' : ''), why };
+  const mayClose = unmapped.length > 0 || plat >= 50 || (Boolean(c.metals_doubt) && metal - other >= metal / 2);
+  return { ...verdict({ state: ground.state, kinds, doubt: mayClose ? 'closed' : unshown >= 50 ? 'minerals' : null, isNamed: named, hasRoom: kinds === null || room !== null, where: place.quarter ? 'in this quarter section' : 'here' }), why };
   return { tone: named || kinds === 0 || ground.state !== 'free' || room === null || plat >= 50 || unshown >= 50 || unmapped.length > 0 || (c.metals_doubt && metal - other >= metal / 2) ? 'maybe' : 'yes', text: found + (ground.state === 'little' ? ', but too little likely open ground for a full claim' : ground.state === 'partly' ? ', partly claimed' : '') + (unmapped.length > 0 ? ', but it may be closed' : !named || ground.state === 'little' ? '' : ground.state === 'partly' ? ', and the rest may be claimed too' : ', but it may be claimed'), why };
 }
 
@@ -1694,7 +1716,9 @@ function drawReport(place) {
   if (place.state?.code === 'CA' && place.surface.some((s) => s.agency_code === 'USFS')) lines.push(el('li', {}, 'The Forest Service publishes few of its withdrawals in California: ask the ranger district.'));
   for (const x of place.candidates) lines.push(el('li', {}, 'In candidate ', el('a', { href: '/candidates.html?id=' + x.id }, x.name), ' (' + x.commodity.toLowerCase() + ', ' + x.status.toLowerCase() + ').'));
   if (lines.length > 0) body.push(el('ul', { className: 'facts' }, ...lines));
-  body.push(el('p', { className: 'note caution' }, (setup.claims.asOf ? 'Claims as of ' + date(setup.claims.asOf) + '. ' : '') + 'Likely, never confirmed. Check the plat and the county records before staking: BLM often shows a new claim only two to three months after it was staked.'));
+  const { claims: { asOf, isLate }, closures: shut } = setup;
+  body.push(el('p', { className: 'note caution' }, asOf ? el('span', { className: isLate ? 'bad' : null }, 'Claims as of ' + date(asOf) + '. ') : null,
+    shut?.isLate ? el('span', { className: 'bad' }, 'Closed land as of ' + date(shut.at) + ' (' + shut.title + '): later closures are not counted. ') : null, 'Likely, never confirmed. Check the plat and the county records before staking: BLM often shows a new claim only two to three months after it was staked.'));
   body.push(...ofView);
 
   const total = (list) => count(list.filter((x) => x.codes.includes(c.code)).length);
@@ -2107,30 +2131,15 @@ async function submitFind(event) {
 
 // ------------------------------------------------------------------- start
 
-function drawDataNote() {
-  const { claims, withdrawalsWithoutShape } = setup;
-  const missing = claims.no_shape - claims.placed;
-  const parts = [];
-  if (claims.open === 0) parts.push('No claims are loaded yet.');
-  if (missing > 0) {
-    parts.push(plural(missing, 'active claim has', 'active claims have') + ' no shape and no section the app could find, so ' +
-      (missing === 1 ? 'it is' : 'they are') + ' not on the map. Ground they cover can look open.');
-  }
-  if (withdrawalsWithoutShape > 0) {
-    parts.push(plural(withdrawalsWithoutShape, 'withdrawal that closes land has', 'withdrawals that close land have') + ' no shape either.');
-  }
-  $('data-note').replaceChildren(parts.join(' ') + (parts.length > 0 ? ' ' : ''),
-    el('a', { href: '/data-health.html' }, 'Data health'), ' has the counts by state.');
-}
-
 async function drawCandidates() {
   try {
     const shapes = await ask('/api/candidates/shapes');
     map.getSource('candidates').setData(shapes);
     hasCandidates = shapes.features.length > 0;
+    trouble.gone('candidates', 'all');
     drawPanel();
     drawUsual();
-  } catch { /* the map works without them */ }
+  } catch { trouble.failed('candidates', 'all'); }
 }
 
 function pickCommodity(code) {
@@ -2223,6 +2232,19 @@ function problem(message) {
   $('map-problem').hidden = false;
 }
 
+// What of the map could not be read, over the map, with a way to ask again.
+const trouble = createTileTrouble((text) => {
+  $('tile-problem').hidden = text === null;
+  $('tile-problem-text').textContent = text ?? '';
+});
+const readAgain = () => {
+  for (const [source, places] of trouble.missing()) {
+    if (source === 'candidates') drawCandidates();
+    else map.refreshTiles(source, places);
+  }
+};
+$('tile-again').addEventListener('click', readAgain);
+
 async function start() {
   try {
     setup = await ask('/api/explorer');
@@ -2249,7 +2271,6 @@ async function start() {
     panel.open = isUnfolded(panel);
     panel.addEventListener('toggle', () => { state.panels[panelKey(name, state.colour)] = panel.open; remember(); });
   }
-  drawDataNote();
 
   const linked = location.hash !== '';
   try {
@@ -2268,18 +2289,9 @@ async function start() {
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
-  let tileProblems = 0;
-  map.on('error', (event) => {
-    // A background tile that fails leaves the data layers standing.
-    if (event.sourceId === 'osm') return;
-    tileProblems += 1;
-    if (tileProblems === 3) problem('Some map data could not be read. Is the database running? See Data health.');
-  });
-  // Once the map has drawn a view without a failure, the warning goes.
-  map.on('idle', () => {
-    if (tileProblems === 0) $('map-problem').hidden = true;
-    tileProblems = 0;
-  });
+  // A tile that failed stays told until it is read or out of view: a blank patch looks like open ground. One of the background leaves the data standing.
+  map.on('error', ({ sourceId, tile }) => { if (tile && sourceId !== 'osm') trouble.failed(sourceId, tile.tileID.key, tile.tileID.canonical); });
+  for (const event of ['sourcedata', 'sourcedataabort']) map.on(event, ({ sourceId, tile }) => { if (tile) trouble.gone(sourceId, tile.tileID.key); });
   map.on('load', () => {
     ranked = createRanked(map, setup.ranked.asOf);
     map.addImage('plat-check', stripes(), { pixelRatio: 2 });

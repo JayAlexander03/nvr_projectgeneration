@@ -78,7 +78,7 @@ PostgreSQL 16 with PostGIS 3.4 in the Docker container `nvr-db`, host port 5433,
 - **Start:** `npm start`, or the shortcut on the desktop (`npm run shortcut` makes it), starts Docker, the database and the app.
   Pending migrations are applied then, after a backup, up to the first one that is not committed to git; `npm run db:migrate` applies any.
 - **Messages on every page:** a red line when the code on disk or the database is newer than the running app, and a mark beside
-  Data health for old claims, a sync that stopped, no recent backup or an unfinished migration (`src/app-state.js`). Smaller warnings stay on Data health.
+  Data health for old claims or closures, a sync that stopped, no recent backup or an unfinished migration (`src/app-state.js`). Smaller warnings stay on Data health.
 - **Run sync** reads what is due or failed; "Read everything again" is inside Sources. What rests on a source that failed is not worked out again.
 - **Code under work is live code:** the sync that Windows starts runs the files in this folder as they are. On 31 December it
   stopped halfway because new code met a database without its migration. A sync now refuses to start while one is pending,
@@ -201,7 +201,7 @@ Who decided and when stands in brackets; without them it is a default of the app
 | --- | --- |
 | One view at a time | Ranked ground (opens first), Recent staking, Falling open; then under More views Open ground and lands, Geology, Closed claims by company, and Active claims and land managers, which has every layer for a mix of one's own (owner, 27 to 29 December). Ask before adding a view |
 | A click | Takes the quarter section from zoom 11, with a button to the whole section (owner, 29 December). Not 40 acres: most claims are drawn by the quarter section |
-| Green answer | Only where a full claim fits on free ground of what was clicked, and no doubt hangs on it; otherwise amber |
+| Green answer | Only where a full claim fits on free ground of what was clicked, and no doubt hangs on it; otherwise amber. The headline says the same in words (`verdict` in `public/answer.js`): "likely open", "may not be open", "partly claimed", "nothing likely open". The evidence stands on the line below |
 | 40-acre cells where BLM has none | The app makes approximate ones, labelled approximate (`src/cells.js`) |
 | Size of a forest withdrawal case | The smaller of its outline and BLM's recorded acreage, ignoring acreages under 10. The six small sites this affects stay closed (owner, 24 December) |
 | Candidate | 40-acre cells saved for one commodity; never over an active claim or closed ground, checked again by the server. A cell is closed from half of it on. Its evidence is that of its best section, never added up. Distance to new claims stands beside it, never mixed |
@@ -242,6 +242,7 @@ The views of the Explorer:
 - One line per item, its detail a click away; the number always in sight; what repeats said once. **Warnings are never folded.** Before a page is changed, list what it shows, and look for each item afterwards.
 - A report has one order: the answer, the facts, what to beware of, what the view or click is about, the rest folded.
 - Dark stripes mean likely open and nothing else, broken where partly claimed; white lines, evidence on ground not open. Red ground is closed, except in Recent staking. All shared colours stand in `public/colours.js`.
+- What lets ground look open by mistake is said in red below the colours of every view (`drawGaps` in `public/explorer.js`): claims and withdrawals without a place, claims or closures over 9 days old (`src/land-age.js`), fluorite and tungsten on land closed except to metals. A part of the map that could not be read is named over the map, with Try again (`public/tile-trouble.js`).
 - No zoom numbers in notes: "Zoom in to see them" (`data-from`, or `closer` in `public/explorer.js`).
 - One name for doubtful ground, "May not be open". "Conditional" is only the setting on the Rules page.
 - A link sets the map for that visit only; the owner's own settings are kept. Filters that narrow Recent staking or Activity are not remembered, so nothing stays hidden unseen; on Activity they come back on the way back from another page, the same day. Periods, order and number of rows are remembered.
@@ -349,7 +350,7 @@ Search the file for a heading; most carry their date there.
 | Claim monitoring, Companies, Activity | Phase 2, claim monitoring: survey and foundations; Companies page; Companies corrected; Alerts; Alerts that help to choose, and closeness on the cards; Activity page; The Activity page; Notices and Plans of Operations; Acceptance checks of Phase 2; The app keeps itself fresh |
 | Rankings | Phase 3, prospectivity; The owner's vision for the map and commodities; Ranked ground; Evidence near new staking, and the whole block; Only the strongest evidence; The best blocks in view; Pieces without section lines are ranked by squares |
 | Views of the Explorer | Explorer; Recent staking; Recent staking in steps; Open ground and lands; Geophysics overlays; Geology: rock units and faults; More detailed geologic maps; Falling open page and closed-claims sync; Activity and Falling open join the Explorer; Closed claims by company |
-| The panel, the report and words on screen | A shorter Explorer; A simpler panel; One meaning for each colour and stripe; The report, the menu and the other pages; Layers that belong to the view; A click takes the quarter section; Safer answers; Search; Wording, colours and folding; Back to usual settings; The signs cleared up; Simpler pages without losing information; Five steps after the second evaluation; Third evaluation; Claims the map does not show; Periods, filters and decisions |
+| The panel, the report and words on screen | A shorter Explorer; A simpler panel; One meaning for each colour and stripe; The report, the menu and the other pages; Layers that belong to the view; A click takes the quarter section; Safer answers; Search; Wording, colours and folding; Back to usual settings; The signs cleared up; Simpler pages without losing information; Five steps after the second evaluation; Third evaluation; Claims the map does not show; Periods, filters and decisions; Fourth evaluation |
 | Candidates | Phase 4: survey; Phase 4: candidates; Legal descriptions and counties; From a report to a candidate; The whole block from the report |
 | HANDOFF.md before it was shortened | Section 2, Where things stand; Section 3, Database: running; Section 4, How the owner wants to work; Section 5, Decisions; Section 6, Pages; Section 7, Architecture; Section 8, Phases; Section 11, Open items; Section 12, Risks to keep in view |
 
@@ -384,7 +385,7 @@ None of these blocks the work.
 7. AZGS mine files (AzMILS) at mininginfo.azgs.arizona.edu answered 503 on 26 December. They mostly repeat MRDS; try again some day.
 8. The USGS file of heavy mineral concentrates answers no program. It could be downloaded by hand and loaded; only 434 samples are held.
 9. Should a token for the Central Bank of Chile ever be set, check its first sync against the bank's own page: it was tested with made-up answers only.
-10. Known and left: township NV210470N0450E0 has no outline and no colour zoomed out; two claims whose texts name townships over 100 km apart (CA106788658, NV106861013; the description wins); a State setting follows a mapped piece across a state line; the cobalt zone at Clear Creek, Idaho, is drawn closed.
+10. Known and left: two claims whose texts name townships over 100 km apart (CA106788658, NV106861013; the description wins); a State setting follows a mapped piece across a state line; the cobalt zone at Clear Creek, Idaho, is drawn closed.
 
 ## 12. Risks to keep in view
 
@@ -396,6 +397,6 @@ None of these blocks the work.
 | Claim footprints are quarter sections | "Partly claimed" and its warning, clear labelling, field verification outside the app |
 | MRDS is old and uneven, thin for rare earths and fluorite | USMIN, state records and geochemistry, added in Phase 5; still thin for gold, silver and copper after 2011. Unexplored ground stays blank |
 | The app says "likely open", never "confirmed open" | Keep that wording everywhere in the interface |
-| Withdrawals without an outline (104) and active claims without a place (about 6,900 in the 11 states, most in Wyoming) are on no map, so their ground can look open | Named in the report where known, counted on Data health |
+| Withdrawals without an outline (104) and active claims without a place (about 6,900 in the 11 states, most in Wyoming) are on no map, so their ground can look open | Counted below the colours of every view, named in the report where known, by state on Data health |
 | Database and backups both stand at one place, on C: and a USB disk | The owner knows; a copy elsewhere was declined for now |
 | The sync and the backup need Docker, which does not start with Windows | The app's start opens Docker; both tasks wait 15 minutes for it |

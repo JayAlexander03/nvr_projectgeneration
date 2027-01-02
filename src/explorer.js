@@ -9,6 +9,7 @@ const { readRanked, readEvidenceRules, possibleEvidence, closeAsOf, rankedGround
 const { readStakingSetup } = require('./staking');
 const { readPastSetup, pastOf } = require('./past');
 const { readFallingSetup, fallingAt } = require('./falling-open');
+const { landAge } = require('./land-age');
 const { mappedStates } = require('./sync/cell-minerals');
 const { PATENT_STATES } = require('./sync/mineral-estate');
 const { UNMAPPED, unmappedOn } = require('./unmapped');
@@ -53,12 +54,7 @@ async function readSetup(db) {
         WHERE is_current AND effect IS DISTINCT FROM 'open' AND geom IS NULL`
     )
   ).rows[0].n;
-  const asOf = (
-    await db.query(
-      `SELECT max(finished_at) AS at FROM meta.sync_run
-        WHERE source_code = 'blm_claims_open' AND status IN ('ok', 'warning')`
-    )
-  ).rows[0].at;
+  const age = await landAge(db);
   // The list is of critical minerals: gold, for one, is not on it.
   const inDeposits = (await db.query('SELECT coalesce(array_agg(DISTINCT mineral_code), ARRAY[]::text[]) AS codes FROM geo.deposit_mineral')).rows[0].codes;
   return {
@@ -85,7 +81,8 @@ async function readSetup(db) {
     mineralStates: (await mappedStates(db)).filter((s) => !PATENT_STATES.includes(s)), patentStates: (await mappedStates(db)).filter((s) => PATENT_STATES.includes(s)),
     geochem: { tested: TESTED, failed: FAILED, untested: UNTESTED, dots: (await db.query('SELECT EXISTS (SELECT 1 FROM app.sample_far) AS yes')).rows[0].yes },
     sampled: (await db.query('SELECT EXISTS (SELECT 1 FROM app.township_geochem) AS yes')).rows[0].yes,
-    claims: { ...claims, asOf },
+    claims: { ...claims, asOf: age.claims?.at ?? null, days: age.claims?.days ?? 0, isLate: age.claims?.isLate ?? false },
+    closures: age.closures, // the oldest copy of the land that is closed
     withdrawalsWithoutShape: hidden,
     // What is high among the analyses shown, per mineral with enough of them.
     assayLevels: Object.fromEntries((await db.query('SELECT mineral_code, high::text::float8 AS high, top::text::float8 AS top FROM app.assay_level' /* the decimals a tile holds */)).rows.map((r) => [r.mineral_code, { high: r.high, top: r.top }])),

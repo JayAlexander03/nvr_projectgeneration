@@ -64,3 +64,21 @@ export const AGENCIES = {
   DOD: 'Department of Defense', LG: 'Local government', USBR: 'Bureau of Reclamation',
   USACE: 'Army Corps of Engineers', DOE: 'Department of Energy', OTHFE: 'Other federal',
 };
+
+// The answer about the ground in words, so that its colour says nothing the words do not. `tone`: yes, maybe or no.
+//   state       of openGround
+//   kinds       how many kinds of evidence, 0 for samples that only support, null for none
+//   doubt       what may close it that the figures leave out: 'closed' for withdrawals and the plat, 'minerals' where no federal ones are shown
+//   isNamed     claims name this ground that BLM draws elsewhere
+//   hasRoom     its block holds a full claim
+//   holding     'lease' or 'sale' for a mineral that is not staked
+export function verdict({ holding = null, state, kinds, doubt = null, isNamed = false, hasRoom = true, where = 'here' }) {
+  if (holding) return { tone: 'no', text: 'not staked, but ' + (holding === 'sale' ? 'sold' : 'leased') };
+  if (state === 'none') return { tone: 'no', text: 'nothing likely open ' + where };
+  const taken = state === 'little' ? 'too little open ground for a full claim'
+    : state === 'partly' ? 'partly claimed' + (isNamed ? ', and the rest may be claimed too' : '')
+    : isNamed ? 'may be claimed' : hasRoom ? null : 'no room for a full claim';
+  if (doubt) return { tone: 'maybe', text: 'may not be open' + (doubt === 'minerals' ? ', as no federal minerals are shown' : '') + (taken ? '; ' + taken : '') };
+  if (taken) return { tone: 'maybe', text: taken };
+  return kinds ? { tone: 'yes', text: 'likely open' } : { tone: 'maybe', text: 'likely open, but ' + (kinds === 0 ? 'the evidence is weak' : 'no evidence that counts') };
+}

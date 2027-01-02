@@ -228,6 +228,7 @@
       <ul class="key scores" id="check-key" hidden>
         <li><span class="swatch plat-check" id="check-stripes"></span><span class="swatch" id="check-edge"></span>May not be open: check the Master Title Plat</li>
       </ul>
+      <p id="gaps" class="gaps" hidden></p>
     </div>
     <p id="zoom-note" class="note" role="status"></p>
 
@@ -388,13 +389,15 @@
       <p id="about-colour" class="note"></p>
       <p id="about-figure" class="note"></p>
       <p class="note">BLM maps most claims to the quarter section, not by their true outline. Mineral records come from USGS MRDS, which ended in 2011, and newer USGS and state lists. Black sand, phosphate and traces are shown but not counted. Land marked to check has an old order, an unclear law, or was acquired by the government.</p>
-      <p id="data-note" class="note"></p>
     </details>
   </aside>
 
   <div id="map-wrap">
     <div id="map" role="application" aria-label="Map of claims and land status"></div>
-    <p id="map-problem" role="alert" hidden></p>
+    <div id="map-says">
+      <p id="map-problem" role="alert" hidden></p>
+      <div id="tile-problem" role="alert" hidden><span id="tile-problem-text"></span> <button id="tile-again" type="button" class="quiet">Try again</button></div>
+    </div>
   </div>
 
   <section id="report" aria-labelledby="report-title" hidden>

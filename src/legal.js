@@ -19,8 +19,12 @@ const WHOLE_TO = 50; // a larger one is not what its label says
 
 const meridianOf = (plss) => MERIDIANS[plss.slice(2, 4)] ?? 'meridian ' + plss.slice(2, 4) + ' of BLM';
 
+// Filed by BLM under a number that is not its place: 87 acres of T21N R7.5E in California.
+const MISNUMBERED = { CA210210N0720E0: 'CA210210N0072E0' };
+
 // 'T. 26 N., R. 48 E.' of NV210260N0480E0. The last sign tells apart townships of one name, so it is said.
 function townshipOf(plss) {
+  if (plss in MISNUMBERED) return townshipOf(MISNUMBERED[plss]) + ' (' + plss + ' of BLM, a wrong number: check the plat)';
   const m = /^[A-Z]{2}\d{2}(\d{3})(\d)([NS])(\d{3})([0-9A-Z])([EW])(.)$/.exec(plss);
   if (!m || !(m[2] in FRACTION)) return 'township ' + plss + ' of BLM';
   const range = Number(m[4]) + (FRACTION[m[5]] ?? m[5]);

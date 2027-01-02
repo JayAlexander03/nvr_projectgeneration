@@ -84,6 +84,7 @@ test('townships and sections are read from the ids of BLM', () => {
   assert.equal(townshipOf('WY060280N1172W0'), 'T. 28 N., R. 117 1/2 W.');
   assert.equal(townshipOf('OR330352S0323E0'), 'T. 35 1/2 S., R. 32 3/4 E.');
   assert.match(townshipOf('CO230340N0030WA'), /^T\. 34 N\., R\. 3 W\. \(CO230340N0030WA of BLM\)$/);
+  assert.match(townshipOf('CA210210N0720E0'), /^T\. 21 N\., R\. 7 1\/2 E\. \(CA210210N0720E0 of BLM, a wrong number/);
   assert.match(townshipOf('NV210010S033AEA'), /^T\. 1 S\., R\. 33A E\. \(NV/);
   const section = (part, label, surveyed = true) => sectionOf(T + part, T, label, surveyed);
   assert.equal(section('SN010', '01'), 'sec. 1');
