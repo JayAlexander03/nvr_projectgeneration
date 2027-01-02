@@ -66,11 +66,15 @@ test('up to three reasons to look at the plat make one line', async () => {
 test('the list of best blocks says how near new claims lie, how many they are and of which period', async () => {
   const source = (name) => fs.readFileSync(path.join(__dirname, '..', 'public', name), 'utf8');
   const uri = (text) => 'data:text/javascript,' + encodeURIComponent(text);
-  const { newClaims, headingOf } = await import(uri(source('best.js').replace("'/answer.js'", "'" + uri(source('answer.js')).replaceAll("'", '%27') + "'")));
+  const { newClaims, headingOf, isThin, moreText } = await import(uri(source('best.js').replace("'/answer.js'", "'" + uri(source('answer.js')).replaceAll("'", '%27') + "'")));
   assert.deepEqual(newClaims({ metres: 0, claims: 1 }), ['touching', '1 claim']);
   assert.deepEqual(newClaims({ metres: 620, claims: 1240 }), ['600 m', '1,240 claims']);
   assert.deepEqual(newClaims({ metres: null, claims: 0 }), ['over 5 km']);
   assert.deepEqual([90, 365].map(headingOf), ['New claims, 90 days', 'New claims, 12 months']);
+  const rest = [{ metres: 0, claims: 1 }, { metres: 900, claims: 40 }, { metres: null, claims: 0 }];
+  assert.deepEqual(rest.map(isThin), [true, false, false]);
+  assert.equal(moreText(rest), 'Show 3 more, 1 near fewer than 5 new claims');
+  assert.equal(moreText(rest.slice(1)), 'Show 2 more');
 });
 
 test('the claim size is that of the ranking', async () => {
@@ -125,4 +129,23 @@ test('a part of the map that could not be read is told until it is read or out o
   assert.equal(said.at(-1), 'Part of the map could not be read: your saved candidates.');
   trouble.failed('named-areas', 'a');
   assert.match(said.at(-1), /: closed areas and your saved candidates\. Ground there can look open\.$/);
+});
+
+test('the settings of Ranked ground in one line name every choice', async () => {
+  const { settingsText } = await load();
+  assert.equal(settingsText({ rank: 'evidence', near: 3, days: 90 }), 'By evidence, within 1 km of new claims, last 90 days');
+  assert.equal(settingsText({ rank: 'evidence', near: 4, days: 365 }), 'By evidence, touching new claims, last 12 months');
+  assert.equal(settingsText({ rank: 'evidence', near: 0, days: 30 }), 'By evidence, near new claims or not, last 30 days');
+  assert.equal(settingsText({ rank: 'close', near: 3, days: 180 }), 'By closeness to claims of the last 180 days');
+});
+
+test('the report gives the distance to new claims from the same ground as the list, and names the other part only where it is nearer', async () => {
+  const { stakingText } = await load();
+  const near = { metres: 760, claims: 69, parts: { free: { metres: 970, claims: 60 }, partly: { metres: 760, claims: 69 } } };
+  assert.equal(stakingText({ near, part: 'free', days: 90 }), '970 m away; 760 m away from the partly claimed ground here; 60 claims within 5 km, entered in the last 90 days.');
+  assert.equal(stakingText({ near, part: 'partly', days: 90, whole: 'section' }), '760 m away (from the whole section); 69 claims within 5 km, entered in the last 90 days.');
+  assert.equal(stakingText({ near: { ...near, parts: { partly: near.parts.partly } }, part: 'free', days: 30 }), 'Over 5 km away; 760 m away from the partly claimed ground here; 69 claims within 5 km, entered in the last 30 days.');
+  assert.equal(stakingText({ near: { metres: 0, claims: 1 }, days: 365 }), 'Touching; 1 claim within 5 km, entered in the last 12 months.', 'measured where nothing is open');
+  assert.equal(stakingText({ near: { metres: 0, claims: 5, parts: { free: { metres: 400, claims: 5 }, partly: { metres: 0, claims: 5 } } }, part: 'free', days: 90 }), '400 m away; touching the partly claimed ground here; 5 claims within 5 km, entered in the last 90 days.');
+  assert.equal(stakingText({ near: undefined, part: 'free', days: 90 }), 'None within 5 km in the last 90 days.');
 });

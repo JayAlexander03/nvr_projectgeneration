@@ -84,20 +84,36 @@
       </div>
     </section>
     <div id="ranked-box" hidden>
-      <label for="rank">Ranked by</label>
-      <select id="rank">
-        <option value="evidence">Evidence</option>
-        <option value="close">Closeness to recent claims</option>
-      </select>
-      <div id="near-box">
-        <label for="near">Only near new claims</label>
-        <select id="near"><option value="0">No, show all evidence</option><option value="4">Touching them</option><option value="3">Up to 1 km away</option><option value="2">Up to 2.5 km away</option><option value="1">Up to 5 km away</option></select>
-      </div>
-      <label for="rank-days">Claims entered in the last</label>
-      <select id="rank-days"><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">12 months</option></select>
+      <details class="group" data-panel="ranked-set" id="ranked-set">
+        <summary id="ranked-says"></summary>
+        <label for="rank">Ranked by</label>
+        <select id="rank">
+          <option value="evidence">Evidence</option>
+          <option value="close">Closeness to recent claims</option>
+        </select>
+        <div id="near-box">
+          <label for="near">Only near new claims</label>
+          <select id="near"><option value="0">No, show all evidence</option><option value="4">Touching them</option><option value="3">Up to 1 km away</option><option value="2">Up to 2.5 km away</option><option value="1">Up to 5 km away</option></select>
+        </div>
+        <label for="rank-days">Claims entered in the last</label>
+        <select id="rank-days"><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">12 months</option></select>
+      </details>
       <ul class="key scores" id="ranked-key"></ul>
+      <p id="ranked-note" class="note" role="status"></p>
+      <details class="group" data-panel="ranked-means" id="ranked-means">
+        <summary>What the colours mean</summary>
+        <p id="ranked-counts" class="note"></p>
+        <p id="ranked-not" class="note"></p>
+        <p id="ranked-new" class="note"></p>
+      </details>
       <div class="check-here"></div>
-      <p id="ranked-note" class="note"></p>
+      <div id="best-box" hidden>
+        <h2 class="small" id="best-title">Best blocks in view</h2>
+        <p id="best-head" class="best-head" hidden><span>Block</span><span></span><span title="Full lode claims of 20.66 acres that fit">Room</span></p>
+        <ol id="best" aria-labelledby="best-title"></ol>
+        <button id="best-more" type="button" class="quiet" hidden></button>
+        <p id="best-note" class="note" role="status"></p>
+      </div>
       <details class="group" data-panel="more-ranked" id="more-ranked">
         <summary>More settings <span class="changed"></span></summary>
         <label for="least">Room for at least this many claims</label>
@@ -113,12 +129,6 @@
           <p class="note"><a href="/rules.html#evidence">What counts as evidence</a> is set on the Rules page.</p>
         </div>
       </details>
-      <div id="best-box" hidden>
-        <h2 class="small" id="best-title">Best blocks in view</h2>
-        <p id="best-head" class="best-head" hidden><span>Block</span><span></span><span title="Full lode claims of 20.66 acres that fit">Room for claims</span></p>
-        <ol id="best" aria-labelledby="best-title"></ol>
-        <p id="best-note" class="note" role="status"></p>
-      </div>
     </div>
     <div id="staking-box" hidden>
       <label for="staking-by">Claims by the day they were</label>
@@ -138,11 +148,15 @@
       <ul class="key scores" id="staking-key"></ul>
       <div class="check-here"></div>
       <ul class="key scores" id="operations-key">
-        <li><span class="dot notice"></span>Notice</li>
-        <li><span class="dot plan"></span>Plan of Operations</li>
+        <li><span class="dot notice"></span><span>Notice<span class="operations-when"></span></span></li>
+        <li><span class="dot plan"></span><span>Plan of Operations<span class="operations-when"></span></span></li>
       </ul>
       <p id="operations-note" class="note" hidden></p>
       <p id="missing-note" class="note" hidden></p>
+      <h2 class="small" id="busiest-title">Busiest in view</h2>
+      <ol id="busiest"></ol>
+      <p id="busiest-note" class="note" role="status"></p>
+      <button id="busiest-more" type="button" class="quiet" hidden></button>
       <div class="stripes-here"></div>
       <details class="group" data-panel="more-staking" id="more-staking">
         <summary>More settings <span class="changed"></span></summary>
@@ -151,10 +165,6 @@
         <label class="layer"><input type="checkbox" id="operations"> Notices and Plans of Operations</label>
         <label class="layer"><input type="checkbox" id="earlier"> Also the older of them, fainter</label>
       </details>
-      <h2 class="small" id="busiest-title">Busiest in view</h2>
-      <ol id="busiest"></ol>
-      <p id="busiest-note" class="note" role="status"></p>
-      <button id="busiest-more" type="button" class="quiet" hidden></button>
     </div>
     <div id="falling-box" hidden>
       <label for="falling-list">Claims</label>
@@ -235,7 +245,7 @@
     <fieldset id="layers">
       <legend>Layers</legend>
 
-      <details class="group" data-panel="claims" open>
+      <details class="group" data-panel="claims">
         <summary>Claims <span class="on-count"></span></summary>
         <label class="layer"><input type="checkbox" data-group="candidates" checked> Candidates</label>
         <ul class="key" data-for="candidates">
@@ -408,10 +418,12 @@
       </div>
       <button id="report-close" class="plain" type="button" aria-label="Close the report">Close</button>
     </div>
-    <button id="report-part" type="button" class="quiet" hidden>Show the whole section</button>
-    <button id="report-outline" type="button" hidden>Outline a candidate here</button>
-    <button id="report-block" type="button" class="quiet" hidden>Outline the whole block</button>
+    <button id="report-part" type="button" class="plain" hidden>Show the whole section</button>
     <div id="report-body"></div>
+    <div class="report-foot">
+      <button id="report-outline" type="button" hidden>Outline here</button>
+      <button id="report-block" type="button" class="quiet" hidden>Outline the block</button>
+    </div>
   </section>
 </main>
 <script type="module" src="/explorer.js"></script>

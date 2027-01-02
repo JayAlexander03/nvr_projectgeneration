@@ -260,7 +260,9 @@ test('a section without open ground left still tells the claims entered near it'
   const { readRanked } = require('../src/ranked');
   const r = await readRanked(db, 'S00');
   assert.deepEqual([r.parts, r.close.map((c) => [c.days, c.metres, c.claims, c.rank])], [[], [[30, 0, 1, 4], [90, 0, 1, 4], [180, 0, 2, 4], [365, 0, 2, 4]]]);
-  assert.ok((await readRanked(db, 'S10')).close[0].metres < 50, 'measured the stored way where ground is open');
+  const [open] = (await readRanked(db, 'S10')).close;
+  assert.ok(open.metres < 50, 'measured the stored way where ground is open');
+  assert.deepEqual([Object.keys(open.parts), open.parts.free.metres, open.parts.free.claims], [['free'], open.metres, open.claims], 'and for each part by itself');
 });
 
 test('room for other minerals never joins across ground closed to them', async () => {

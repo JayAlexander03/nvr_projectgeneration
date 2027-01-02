@@ -62,7 +62,7 @@ async function readRanked(db, sectionId) {
        FROM app.section_open o LEFT JOIN app.section_target t USING (section_id, part) WHERE o.section_id = $1 ORDER BY o.part`, [sectionId])).rows;
   // Closeness is stored for open ground only; where none is left it is measured here, from the whole section.
   const close = parts.length === 0 ? await measureClose(db, sectionId) : (await db.query(
-    'SELECT days, min(metres)::float8 AS metres, max(claims)::float8 AS claims FROM app.section_close WHERE section_id = $1 GROUP BY days ORDER BY days', [sectionId])).rows;
+    `SELECT days, min(metres)::float8 AS metres, max(claims)::float8 AS claims, jsonb_object_agg(part, jsonb_build_object('metres', metres, 'claims', claims)) AS parts FROM app.section_close WHERE section_id = $1 GROUP BY days ORDER BY days`, [sectionId])).rows;
   return { evidence, parts, close: close.map((c) => ({ ...c, rank: ringOf(c.metres) })), km: Number(await getSetting(db, 'evidence_km')) };
 }
 

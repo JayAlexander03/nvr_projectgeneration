@@ -153,7 +153,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #busiest, #largest, #best { list-style: none; margin: 0; padding: 0; }
 #busiest li + li, #largest li + li, #best li + li { border-top: 1px solid var(--line); }
 #busiest button, #largest button, #best button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14px; padding: 4px; }
-#best button, .best-head { display: grid; grid-template-columns: minmax(0, 1fr) 72px 44px; gap: 0 6px; }
+#best button, .best-head { display: grid; grid-template-columns: minmax(0, 1fr) 57px 30px; gap: 0 4px; }
 #best .many { display: block; font-size: 12px; color: var(--muted); }
 #best button { font-size: 13px; padding: 4px 0; align-items: baseline; }
 .best-head[hidden] { display: none; }
@@ -162,7 +162,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #best .alike { padding: 8px 0 2px; font-size: 13px; font-weight: 600; }
 #best .alike + li { border-top: 0; }
 .key .counted { flex: none; margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
-#best .swatch { display: inline-block; vertical-align: -1px; margin-right: 6px; }
+#best .swatch { display: inline-block; vertical-align: -1px; margin-right: 5px; width: 9px; }
 #best button > span + span { font-variant-numeric: tabular-nums; }
 #best button[aria-current] { box-shadow: inset 3px 0 0 var(--contour); padding-left: 6px; }
 #best-note button { display: block; margin-top: 6px; }
@@ -227,9 +227,26 @@ button.plain:hover:not(:disabled) { filter: none; background: var(--wood); }
 .maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale:has(+ .maplibregl-ctrl-scale) { margin-bottom: 0; }
 .maplibregl-ctrl-scale + .maplibregl-ctrl-scale { margin-top: -2px; border-style: solid solid none; border-width: 2px 2px 0; }
 
-#report { border-left: 1px solid var(--line); font-size: 15px; }
+#report { border-left: 1px solid var(--line); font-size: 15px; scroll-padding-bottom: 120px; } /* what has the keyboard is not left under the foot */
 .report-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; }
-#report-outline, #report-part, #report-block { margin-top: 12px; }
+#report-part { min-height: 28px; padding: 0; text-decoration: underline; width: auto; }
+/* The two ways to a candidate stay in sight at the foot, below the warnings. */
+.report-foot { position: sticky; bottom: -28px; display: flex; flex-wrap: wrap; gap: 8px; margin: 18px -18px -28px; padding: 10px 18px; background: var(--paper); border-top: 1px solid var(--line); }
+.report-foot:not(:has(> :not([hidden]))) { display: none; }
+.report-foot button { padding: 0 14px; width: auto; }
+.clicked { margin: 10px 0 0; }
+.answer + p { margin-top: 12px; }
+.clicked .jump { padding: 0; min-height: 0; text-align: left; text-decoration: underline; width: auto; }
+/* A fact in one line; most open to what they rest on. */
+.short-facts { margin-top: 14px; border-bottom: 1px solid var(--line); }
+#report .fact { margin: 0; border-top: 1px solid var(--line); }
+#report div.fact, #report .fact > summary { display: grid; grid-template-columns: 76px 1fr 14px; gap: 0 12px; padding: 7px 0; }
+#report .fact > summary::after { content: "+" / ""; display: block; text-align: right; color: var(--muted); }
+#report .fact[open] > summary::after { content: "\2212" / ""; }
+.fact > summary { list-style: none; }
+.fact > summary::-webkit-details-marker { display: none; }
+#report .fact h3.label { margin: 0; font: inherit; color: var(--muted); }
+#report .fact[open] { padding-bottom: 14px; }
 #report-close { border: 1px solid var(--line); flex: none; }
 #report h2 { margin-bottom: 4px; }
 #report h3 { font-family: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; font-size: 17px; margin: 22px 0 4px; }
@@ -265,7 +282,8 @@ button.plain:hover:not(:disabled) { filter: none; background: var(--wood); }
   .explorer, .explorer:has(#report:not([hidden])) { display: block; }
   #panel { border-right: 0; border-bottom: 1px solid var(--line); }
   #map-wrap { height: 70dvh; }
-  #report { border-left: 0; border-top: 1px solid var(--line); }
+  #report { border-left: 0; border-top: 1px solid var(--line); overflow: visible; } /* the page scrolls, and the foot holds to the window */
+  .report-foot { bottom: 0; }
   #find-results button { width: 100%; }
 }
 

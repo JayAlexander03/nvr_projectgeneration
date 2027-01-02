@@ -240,7 +240,8 @@ The views of the Explorer:
 **Rules for every page**
 
 - One line per item, its detail a click away; the number always in sight; what repeats said once. **Warnings are never folded.** Before a page is changed, list what it shows, and look for each item afterwards.
-- A report has one order: the answer, the facts, what to beware of, what the view or click is about, the rest folded.
+- A report has one order: the answer, the facts, what to beware of, what the view or click is about, the rest folded. Each fact (Claims, Land, Minerals, Records) is one line that opens to its own tables; rocks, earlier holders, reports and the like stand under "More", whose line says what there is. The two outline buttons stay in sight at the foot. What was unfolded in a report stays so until the browser tab is closed.
+- Ranked ground shows the view, the commodity, one line with the ranking, the distance and the period (`settingsText` in `public/answer.js`; a click unfolds the three), the colours, the warnings and the first 8 best blocks (owner, 2 January 2027; it changed the choice of 28 December to keep main settings in sight, for this view only).
 - Dark stripes mean likely open and nothing else, broken where partly claimed; white lines, evidence on ground not open. Red ground is closed, except in Recent staking. All shared colours stand in `public/colours.js`.
 - What lets ground look open by mistake is said in red below the colours of every view (`drawGaps` in `public/explorer.js`): claims and withdrawals without a place, claims or closures over 9 days old (`src/land-age.js`), fluorite and tungsten on land closed except to metals. A part of the map that could not be read is named over the map, with Try again (`public/tile-trouble.js`).
 - No zoom numbers in notes: "Zoom in to see them" (`data-from`, or `closer` in `public/explorer.js`).

@@ -94,6 +94,7 @@ test('Ranked ground and Recent staking each have a period of their own', async (
 test('geochemistry keeps one choice of folding for Geology and one for the other views', async () => {
   const { panelKey } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(PUBLIC, 'views.js'), 'utf8')));
   assert.deepEqual([panelKey('geochemistry', 'rocks'), panelKey('geochemistry', 'ranked'), panelKey('geochemistry', ''), panelKey('land', 'ranked')], ['geochemistry', 'geochemistry-elsewhere', 'geochemistry-elsewhere', 'land']);
+  assert.deepEqual([panelKey('claims', ''), panelKey('claims', 'ranked')], ['claims', 'claims-elsewhere'], 'the view that shows them unfolds them for itself only');
 });
 
 test('the Explorer finds every part of its page it asks for, and uses the agreed words', () => {
@@ -111,7 +112,27 @@ test('the key of the claims stays without a saved candidate, and what the map le
   const html = fs.readFileSync(path.join(PUBLIC, 'explorer.html'), 'utf8');
   const page = fs.readFileSync(path.join(PUBLIC, 'explorer.js'), 'utf8');
   assert.match(page, /panel\.hidden = listed\.length === 0 && panel\.dataset\.panel !== 'claims';/);
-  assert.match(html.match(/<details class="group" data-panel="claims" open>([\s\S]*?)<\/details>/)[1], /id="claim-colour"/);
+  assert.match(html.match(/<details class="group" data-panel="claims">([\s\S]*?)<\/details>/)[1], /id="claim-colour"/);
   const folded = [...html.matchAll(/<details[\s\S]*?<\/details>/g)].map((m) => m[0]).join('');
-  for (const id of ['gaps', 'tile-problem']) assert.ok(html.includes('id="' + id + '"') && !folded.includes('id="' + id + '"'), id);
+  for (const id of ['gaps', 'tile-problem', 'ranked-note', 'missing-note', 'best-note', 'check-key']) assert.ok(html.includes('id="' + id + '"') && !folded.includes('id="' + id + '"'), id);
+});
+
+test('the settings of Ranked ground are folded under a line that names them, and the best blocks come before the other settings', () => {
+  const html = fs.readFileSync(path.join(PUBLIC, 'explorer.html'), 'utf8');
+  const box = /<details class="group" data-panel="ranked-set" id="ranked-set">([\s\S]*?)<\/details>/.exec(html)[1];
+  for (const id of ['ranked-says', 'rank', 'near', 'rank-days']) assert.ok(box.includes('id="' + id + '"'), id);
+  assert.ok(!box.includes('id="commodity"'));
+  const at = (id) => html.indexOf('id="' + id + '"');
+  const order = ['colour', 'commodity', 'ranked-set', 'ranked-key', 'ranked-note', 'best', 'more-ranked', 'layers'].map(at);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.ok(at('report-body') < at('report-outline') && at('report-outline') < at('report-block'), 'what to do comes after what to beware of');
+});
+
+test('each fact of the report opens to what it rests on, and none of its parts is lost', () => {
+  const page = fs.readFileSync(path.join(PUBLIC, 'explorer.js'), 'utf8');
+  const report = page.slice(page.indexOf('function drawReport('), page.indexOf('let cameFrom'));
+  for (const part of ['claimsBlock(', 'estateBlock(', 'depositBlock(', 'mineralBlock(', 'geochemBlock(', 'assayBlock(', 'rockBlock(', 'pastBlock(', 'fallingBlock(', 'reportBlock(', 'potentialBlock(', 'surveyBlock(', 'takenText(', "'Withdrawals without an outline'", "'About these figures'"]) assert.ok(report.includes(part), part);
+  // The warnings are drawn as they are, between the facts and what opens.
+  assert.match(report, /body\.push\(el\('ul', \{ className: 'facts' \}, \.\.\.lines\)\)/);
+  assert.ok(!page.includes("state.panels['report-"), 'what was opened is kept for the browser tab only');
 });

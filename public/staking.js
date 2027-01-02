@@ -19,13 +19,13 @@ const dayOf = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000);
 const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 export const spanText = (year, span) => (span === 1 ? String(year) : year - span + 1 + ' to ' + year);
 
-// The steps, the newest first: the first day of each in days since 1970, its colour, and what the key says.
+// The steps, the newest first: the first day of each in days since 1970, its colour, what the key says, and that first day in words.
 function enteredSteps(days, asOf) {
   const [unit, one, n] = days === 365 ? ['years', 'year', 1] : ['months', 'month', days / 30];
   return [...RAMP.slice(0, OLDER), PALE].map((colour, i) => {
     const from = dayOf(asOf) - days * (i + 1);
     return i === OLDER ? { from: -Infinity, colour, text: 'Older than ' + n * i + ' ' + unit }
-      : { from, colour, text: (i === 0 ? 'Up to ' + n + ' ' + (n === 1 ? one : unit) : n * i + ' to ' + n * (i + 1) + ' ' + unit) + ', from ' + shortDate.format(from * 86400000) };
+      : { from, colour, text: (i === 0 ? 'Up to ' + n + ' ' + (n === 1 ? one : unit) : n * i + ' to ' + n * (i + 1) + ' ' + unit), since: shortDate.format(from * 86400000) };
   });
 }
 function locatedSteps(year, span) {

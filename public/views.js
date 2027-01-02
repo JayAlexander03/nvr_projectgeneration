@@ -56,7 +56,8 @@ export const periodsOf = ({ days, step }) => {
 
 // Geochemistry is part of the Geology view, where it starts unfolded, and a layer like the rest elsewhere, where it starts folded: so
 // the choice of the geologist is kept under one name for that view and another for the rest.
-export const panelKey = (name, view) => (name === 'geochemistry' && view !== 'rocks' ? 'geochemistry-elsewhere' : name);
+// The claims likewise start unfolded only in the view of active claims and land managers ('').
+export const panelKey = (name, view) => ((name === 'geochemistry' && view !== 'rocks') || (name === 'claims' && view !== '') ? name + '-elsewhere' : name);
 
 // Puts one view back: its settings, its ticks and picture, and the ticks every view shares. Gives the settings it touched.
 export function backToUsual(state, view) {

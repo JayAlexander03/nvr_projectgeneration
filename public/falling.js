@@ -7,7 +7,7 @@ import { OPEN_STRIPES, holdsFor, partlyPaint } from '/lands.js';
 // Not "claimed again": most claims are drawn as their whole quarter section, and most of these were there before.
 const SAME_QUARTER = 'Active claims on the same quarter section';
 // Not green: the background map has its forests in green. Not purple or red either: those are closures.
-const GROUND = { free: ['#0091b3', 'No active claim on it now'], partly: ['#f0b429', 'Active claims on part of it'], claimed: ['#a9a9a9', SAME_QUARTER] };
+const GROUND = { free: ['#0091b3', 'No active claim now, may still be closed'], partly: ['#f0b429', 'Active claims on part of it'], claimed: ['#a9a9a9', SAME_QUARTER] };
 const OVERDUE = [['#e08214', 'Due in the last 12 months'], ['#7f2704', 'Due longer ago']];
 export const LISTS = ['closed', 'overdue'];
 export const WHENS = ['recent', 'alt', 'all'];

@@ -82,3 +82,27 @@ export function verdict({ holding = null, state, kinds, doubt = null, isNamed = 
   if (taken) return { tone: 'maybe', text: taken };
   return kinds ? { tone: 'yes', text: 'likely open' } : { tone: 'maybe', text: 'likely open, but ' + (kinds === 0 ? 'the evidence is weak' : 'no evidence that counts') };
 }
+
+// The settings of Ranked ground in one line, which stands over them while they are folded: every choice, usual or not.
+const NEAR = { 4: 'touching new claims', 3: 'within 1 km of new claims', 2: 'within 2.5 km of new claims', 1: 'within 5 km of new claims' };
+const lastDays = (days) => 'last ' + (days === 365 ? '12 months' : days + ' days');
+export const settingsText = ({ rank, near, days }) => (rank === 'close' ? 'By closeness to claims of the ' + lastDays(days)
+  : 'By evidence, ' + (NEAR[near] ?? 'near new claims or not') + ', ' + lastDays(days));
+
+// How far new claims lie, in words.
+export const far = (metres) => (metres < 50 ? 'touching' : metres < 1000 ? Math.round(metres / 10) * 10 + ' m away' : (metres / 1000).toFixed(1) + ' km away');
+
+// The nearest new staking, from the ground the answer speaks of: `part` 'free' or 'partly', or null where nothing is open. The other
+// part is named only where it lies nearer, so that the report and the list of best blocks give one distance for one block.
+//   near    { metres, claims, parts: { free, partly } } of the period, or undefined for none within 5 km
+export function stakingText({ near, part = null, days, whole = null }) {
+  const when = ', entered in the ' + lastDays(days);
+  const from = whole ? ' (from the whole ' + whole + ')' : '';
+  const many = (n) => { const c = Math.max(1, Math.round(n)); return number.format(c) + (c === 1 ? ' claim' : ' claims') + ' within 5 km'; };
+  if (!near) return 'None within 5 km in the ' + lastDays(days) + '.';
+  const other = part && near.parts?.[part === 'free' ? 'partly' : 'free'];
+  const own = part && near.parts ? near.parts[part] ?? null : near;
+  const ground = part === 'free' ? 'partly claimed ground' : 'ground free of claims';
+  const nearer = other && (!own || (other.metres < own.metres && far(other.metres) !== far(own.metres)));
+  return (own ? far(own.metres) + from : 'over 5 km away' + from).replace(/^./, (a) => a.toUpperCase()) + (nearer ? '; ' + far(other.metres) + (other.metres < 50 ? ' the ' : ' from the ') + ground + ' here' : '') + '; ' + many((own ?? other).claims) + when + '.';
+}

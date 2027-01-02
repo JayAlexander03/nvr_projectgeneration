@@ -1160,10 +1160,10 @@ The last proposal of the third evaluation, asked for by the owner: in the GeoJSO
 - BLM's exchanges, `Land_Tenure/Exchanges_Case_Disp` on the same server, show land that came back to the government; four cases matched notes on two plats.
 - No open map of federal minerals was found for AZ, CA, ID and NV. The Forest Service "Mineral Rights" file covers forest parcels only, and marks some 390,000 acres of forest in those four states whose minerals someone else owns.
 
-### Fourth evaluation, 2 January 2027 (its first group is built, migration 078)
+### Fourth evaluation, 2 January 2027 (its first two groups are built, migration 078)
 
 61 findings, each checked a second time, in four groups: 1 trust; 2 a calmer Explorer and report; 3 calmer other pages; 4 speed and upkeep.
-Groups 2 to 4 are proposed, not ordered. Group 2 would fold some of the settings the owner asked to have in sight on 28 December: ask first.
+Groups 3 and 4 are proposed, not ordered.
 
 Group 1, what let ground look open, or a warning go unseen:
 
@@ -1175,6 +1175,19 @@ Group 1, what let ground look open, or a warning go unseen:
 - **Townships without an outline**: BLM's file has sections of 11 townships and no outline of them; 7 have open ground, about 34,000 acres. For four, BLM filed the outline under the number of the next township, which so covered both and had its neighbour's name: T47N R46E in Nevada was shown as T47N R45E, and likewise T18N R10E and T26N R3E in New Mexico and T1N R5E in Wyoming. `land.complete_townships()` gives each its own land and name, also after a reload of the grid. An outline without sections on the same ground (T21N R7.5E in California, filed twice) goes; the number that stays is wrong, which the legal description says.
 
 Tried on a restored copy of the real data, where a candidate could be outlined in T47N R45E. Two reviewers found eleven points; nine held and were corrected, and one of the two refuted ones was made safe too.
+
+Group 2, a calmer Explorer and report. Pages only, and one more answer from `readRanked`; no migration:
+
+- **Ranked ground** opened with about 370 words, the best blocks below settings, key and notes. Now about 200, in a panel under two screens tall instead of three: one line states the ranking, the distance to new claims and the period, and unfolds to the three choices (the owner agreed; on 28 December the main settings were to stay in sight). What is not coloured, how much ground there is and what a new claim is stand under "What the colours mean". A read that fails and a doubt about the mineral stay in sight.
+- **Best blocks**: the first 8, one line each, the rest at a click. How many new claims lie near is in the title of each line, and in sight only under 5, also on the button for the lines not shown.
+- **The report** told claims, surface and closures twice, above and in folds of their own. Each fact is now one line that opens to its tables; 14 folds became four facts and "More". The outline buttons moved from above the answer to the foot, where they stay in sight.
+- **One distance for one block**: the list measured from the block, the report from the nearest part of the section. The report goes by the part its answer speaks of, and names the other where it is nearer.
+- A click on a staking names the staker under the title, with a way to its card. While a report is read the map marks the point clicked, no longer the ground before.
+- What is unfolded in the report is kept for the browser tab, not for good.
+- **Recent staking**: the key gives the periods, their first days in the title of each line; Busiest in view stands above the settings. **Falling open**: "No active claim now, may still be closed".
+- The Claims group of the layers, with the key of lode, placer and site, starts folded but in Active claims and land managers.
+
+Reviewed by three others than its builder, and their findings checked by three more: eleven held and were corrected, among them a line that said "no mineral record" over records that do not count.
 
 ## HANDOFF.md as it stood on 1 January 2027
 
