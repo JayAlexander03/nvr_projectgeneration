@@ -3,6 +3,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 let page;
 test.before(async () => { page = await import('../public/stakers.js'); });
@@ -37,6 +39,13 @@ test('a doubt of the research file stands until the owner has saved the company'
   assert.deepEqual(order({ show: 'doubt' }).map(([name]) => name), ['Alpha']);
   assert.deepEqual(order({ show: 'tracked' }).map(([name]) => name), ['Alpha', 'Gamma']);
   assert.deepEqual(order({ show: 'untracked' }).map(([name]) => name), ['Beta']);
+});
+
+test('the page offers the companies in doubt and no list of companies to check', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'companies.html'), 'utf8');
+  const offered = [...html.match(/<select id="show">([\s\S]*?)<\/select>/)[1].matchAll(/value="([a-z]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(offered, ['all', 'tracked', 'doubt', 'untracked']);
+  assert.ok(offered.every((show) => show in page.SHOWS));
 });
 
 test('the spreadsheet has every row, Private Individuals last, and no name runs as a formula', () => {

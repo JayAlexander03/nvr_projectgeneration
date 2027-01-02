@@ -6,10 +6,11 @@ const zlib = require('node:zlib');
 const { readFacts, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
 const { ranked, mean, availOf, stateOf, inDoubt, platCheck, unmappedFor, CLAIMS_ON, HOLDER, HOLDER_NAME } = require('./candidates');
 const { unmappedOn } = require('./unmapped');
+const { namedOnCandidates } = require('./named-claims');
 const { getSetting } = require('./sync/run');
 const { CANDIDATE, reading } = require('./ranked');
 
-const NOTICE = 'Likely open, never confirmed. Check the Master Title Plat and the ground before staking.';
+const NOTICE = 'Likely open, never confirmed. Check the plat, the county records (new claims show late at BLM) and the ground before staking.';
 const FORMATS = {
   geojson: { type: 'application/geo+json', make: geojson },
   kml: { type: 'application/vnd.google-earth.kml+xml', make: kml },
@@ -66,6 +67,7 @@ async function readForExport(db, id) {
   c.unshown = minerals('unshown', UNSHOWN_FROM);
   const unmapped = unmappedFor(await unmappedOn(db, [...new Set(c.cells.map((x) => x.section))]), c);
   c.unmapped = unmapped.closing.map((w) => w.case_number);
+  c.named = (await namedOnCandidates(db, id)).map((n) => ({ serial: n.serial_number, name: n.claim_name }));
   c.platCheck = unmapped.doubtful.length > 0 || c.cells.some((x) => platCheck(x.facts, c));
   c.outlined = day(c.outlined_at);
   c.checked = day(new Date());
@@ -74,7 +76,7 @@ async function readForExport(db, id) {
 
 // What every file says about itself.
 // All of it has to fit a field of a Shapefile, 254 bytes: of the two warnings about closures, the stronger.
-const warningOf = (c) => (c.partClaimed > 0 ? 'Partly claimed: active claims lie in its quarter sections, check the county records. ' : '') + (c.unmapped.length > 0 ? 'A withdrawal without an outline may close it. ' : c.platCheck ? 'Part of this ground may not be open to claims, and a claim there could be void. ' : '') + NOTICE;
+const warningOf = (c) => (c.partClaimed > 0 ? 'Partly claimed: active claims lie in its quarter sections. ' : c.named.length > 0 ? 'Active claims drawn elsewhere name its sections. ' : '') + (c.unmapped.length > 0 ? 'A withdrawal without an outline may close it. ' : c.platCheck ? 'Part of it may not be open, and a claim there could be void. ' : '') + NOTICE;
 const noticeOf = (c) => (c.holding_note ? c.holding_note + ' ' : '') + warningOf(c);
 
 const claimText = (k) => k.serial + ' ' + (k.name || '(no name)') + ', ' + (k.holder || 'holder not known');
@@ -93,6 +95,7 @@ const facts = (c) => ({
   conflicts: c.conflicts, private_land: c.hasPrivate ? 'yes' : 'no', study_area: c.inStudyArea ? 'yes' : 'no',
   private_over_federal_minerals: c.split, federal_land_minerals_not_shown: c.unshown, closed_except_to_metals: c.metalsOnly ? 'yes' : 'no',
   withdrawals_without_outline: c.unmapped.join('; '), cells_partly_claimed: c.partClaimed, active_claims: c.claims.map(claimText).join('; '),
+  claims_named_here_drawn_elsewhere: c.named.map((k) => k.serial + ' ' + (k.name || '(no name)')).join('; '),
 });
 
 // --------------------------------------------------------------- GeoJSON
@@ -229,8 +232,8 @@ function shapefile(c) {
   const base = fileName(c);
   return zip([
     ...layer(base + '_outline', [c.shape],
-      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['EVIDENCE', 'N', 4], ['RECENTKM', 'N', 6, 1], ['ROOM', 'N', 6], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['PARTCLAIM', 'N', 6], ['CLAIMS', 'C', 254], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['HOLDING', 'C', 254], ['NOTICE', 'C', 254]],
-      [[f.name, f.commodity, f.status, f.acres, f.cells, f.evidence, f.recent_claims_km, f.room_for_claims, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.cells_partly_claimed, fitting(c.claims.map(claimText)), f.outlined, f.checked, c.holding_note, warningOf(c)]]),
+      [['NAME', 'C', 120], ['COMMODITY', 'C', 40], ['STATUS', 'C', 12], ['ACRES', 'N', 12, 2], ['CELLS', 'N', 6], ['EVIDENCE', 'N', 4], ['RECENTKM', 'N', 6, 1], ['ROOM', 'N', 6], ['AVAILABLE', 'N', 4], ['CONFLICTS', 'N', 6], ['PRIVATE', 'C', 3], ['STUDYAREA', 'C', 3], ['SPLITEST', 'C', 10], ['NOTSHOWN', 'C', 10], ['METALSONLY', 'C', 3], ['PARTCLAIM', 'N', 6], ['CLAIMS', 'C', 254], ['NAMEDHERE', 'C', 254], ['OUTLINED', 'C', 10], ['CHECKED', 'C', 10], ['HOLDING', 'C', 254], ['NOTICE', 'C', 254]],
+      [[f.name, f.commodity, f.status, f.acres, f.cells, f.evidence, f.recent_claims_km, f.room_for_claims, f.availability, f.conflicts, f.private_land, f.study_area, f.private_over_federal_minerals, f.federal_land_minerals_not_shown, f.closed_except_to_metals, f.cells_partly_claimed, fitting(c.claims.map(claimText)), fitting(c.named.map((k) => k.serial)), f.outlined, f.checked, c.holding_note, warningOf(c)]]),
     ...layer(base + '_cells', c.cells.map((x) => x.shape),
       [['CELL', 'C', 40], ['SECTION', 'C', 40], ['LABEL', 'C', 40], ['ACRES', 'N', 10, 2], ['APPROX', 'C', 3], ['CONFLICT', 'C', 10], ['PARTCLAIM', 'C', 3]],
       c.cells.map((x) => [x.id, x.section, x.label, x.acres, x.approximate ? 'yes' : 'no', x.conflict, stateOf(x.facts, c) === 'part_claimed' ? 'yes' : 'no'])),

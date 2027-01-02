@@ -1,5 +1,5 @@
 import { atBlm } from '/blm.js';
-import { namedLines } from '/naming.js';
+import { namedLines, OPTIONAL } from '/naming.js';
 import { unfoldingRow, shortTable } from '/rows.js';
 import { TIERS, SORTS, doubtOf, rankStakers, stakersCsv, SHOWS } from '/stakers.js';
 
@@ -144,7 +144,7 @@ const USUAL = { sort: 'recent', dir: 'desc', show: 'all', rows: '25' };
 const KEEP = 'nvr.companies'; // remembered between visits; the name looked for only while the page is open
 const view = { ...USUAL, find: '' };
 const ROWS = ['25', '50', '100', 'all'];
-const ALLOWED = { sort: Object.keys(SORTS), dir: ['asc', 'desc'], show: Object.keys(SHOWS), rows: ROWS };
+const ALLOWED = { sort: Object.keys(SORTS), dir: ['asc', 'desc'], show: [...$('show').options].map((o) => o.value), rows: ROWS };
 let limit = null; // rows asked for with "Show more", until a choice changes
 let ranking = null;
 let ranked = [];
@@ -174,8 +174,8 @@ function drawRanking() {
   const d = ranking;
   const t = d.totals;
   $('summary').replaceChildren(claims(t.open) + '. BLM entered ' + count(t.recent) + ' of them in ' + span(d.days) + ' before the last copy (since ' + date(t.recentSince) + ') and ' + count(t.alt) + ' in ' + span(d.altDays) +
-    ' (since ' + date(t.altSince) + '). No holder is known yet for ' + count(t.unheldRecent) + ' and ' + count(t.unheldAlt) + ' of those. ', ...(t.unheldRecent > 0 ? [el('a', { href: '/activity.html?holder=unknown&days=90&sort=claims' }, 'Name them on Activity')] : []));
-  for (const [show, text] of [['review', 'Companies to check'], ['doubt', 'Companies in doubt']]) document.querySelector('#show option[value="' + show + '"]').textContent = text + ' (' + count(d.stakers.filter(SHOWS[show]).length) + ')';
+    ' (since ' + date(t.altSince) + '). No holder is known yet for ' + count(t.unheldRecent) + ' and ' + count(t.unheldAlt) + ' of those. ', ...(t.unheldRecent > 0 ? [OPTIONAL + ' ', el('a', { href: '/activity.html?holder=unknown&days=90&sort=claims' }, 'Look one up on Activity')] : []));
+  document.querySelector('#show option[value="doubt"]').textContent = 'Companies in doubt (' + count(d.stakers.filter(SHOWS.doubt).length) + ')';
 
   ranked = rankStakers(d.stakers, view);
   const rows = limit ?? view.rows;
@@ -369,9 +369,10 @@ function showCompany(p) {
   document.title = c.name + ' - Companies';
   $('summary').textContent = TIERS[c.tier] + '. ' + drawCommon(p);
   $('company-title').replaceChildren('Company', ...(doubtOf(c) ? [' ', doubtTag(c)] : []));
-  $('company-status').textContent = (c.reviewStatus === 'provisional'
-    ? 'Proposed by the research file and not yet checked by you. Saving confirms it: a later reload of the file then leaves it as you set it.'
-    : 'Checked by you. A reload of the research file leaves it as it is.') +
+  const isDoubted = doubtOf(c) !== null;
+  $('company-status').textContent = (isDoubted ? 'The research file is not sure of this company. Saving confirms it: a later reload of the file then leaves it as you set it.'
+    : c.reviewStatus === 'provisional' ? 'From the research file. What you change here stays when the file is loaded again.'
+    : 'Saved by you. A reload of the research file leaves it as it is.') +
     (c.identityNote ? ' The research file says: ' + c.identityNote.replaceAll('_', ' ') + '.' : '') + (c.kind ? ' Kind: ' + c.kind.replaceAll('_', ' ') + '.' : '');
 
   const facts = [
@@ -382,11 +383,11 @@ function showCompany(p) {
   ].filter(([, value]) => value);
   $('company-facts').replaceChildren(...facts.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)]));
   $('company-facts').hidden = facts.length === 0;
-  $('company-edit').firstElementChild.textContent = c.reviewStatus === 'provisional' ? 'Check and confirm, or change' : 'Change the details, or delete';
+  $('company-edit').firstElementChild.textContent = isDoubted ? 'Check and confirm, or change' : 'Change the details, or delete';
 
   const form = $('company-form');
   const remove = el('button', { type: 'button', className: 'quiet' }, 'Delete company');
-  const read = companyForm(form, c, [el('button', { type: 'submit' }, c.reviewStatus === 'provisional' ? 'Save and confirm' : 'Save'), remove]);
+  const read = companyForm(form, c, [el('button', { type: 'submit' }, isDoubted ? 'Save and confirm' : 'Save'), remove]);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     withButtons(form, async () => {

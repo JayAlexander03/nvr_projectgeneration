@@ -129,5 +129,5 @@ export function fallingBlock({ el, tag, table, row, block, part, plural, date },
         el('td', {}, date(c.closed), c.basis === 'seen' ? tag('seen', 'The first sync that found this claim gone from the active claims. BLM’s closed list does not hold it.') : null),
         el('td', {}, GROUND_NOW[c.ground], outline && (['free', 'partly'].includes(c.ground) || (c.ground === 'claimed' && c.open)) ? el('div', {}, outline(c)) : null), c.holder || 'Not known']),
       el('p', { className: 'note' }, 'BLM gives no closing day and no reason: the day is that of its last change to the record. ' +
-        (closed.claims.some((c) => c.ground === 'claimed') ? 'BLM draws most claims as their whole quarter section, so active claims there may lie beside the closed one, not on it, and may be older. ' : '') + 'No active claim does not mean open land: the rest of this report says what is likely open.')));
+        (closed.claims.some((c) => c.ground === 'claimed') ? 'BLM draws most claims as their whole quarter section, so active claims there may lie beside the closed one, not on it, and may be older. ' : '') + 'No active claim does not mean open: the rest of this report says what is likely open.')));
 }

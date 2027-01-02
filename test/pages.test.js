@@ -49,12 +49,43 @@ test('back to usual settings puts back one view, and leaves the commodity and th
   assert.deepEqual(Object.keys(SETTINGS).sort(), ['', ...Object.keys(OFFERS)].sort());
   assert.deepEqual(Object.keys(USUAL).filter((key) => key !== 'claimColour' && !Object.values(SETTINGS).flat().includes(key)), [], 'every setting belongs to a view');
   assert.deepEqual(Object.values(SETTINGS).flat().filter((key) => !Object.hasOwn(USUAL, key)), []);
-  const state = { ...USUAL, commodity: 'cu', colour: 'ranked', near: 3, least: 300, top: true, also: ['ag'], onlyOpen: true, claimColour: 'tier',
+  const state = { ...USUAL, commodity: 'cu', colour: 'ranked', near: 0, least: 300, top: true, also: ['ag'], onlyOpen: true, claimColour: 'tier',
     layers: { grid: false }, ticks: { ranked: { withdrawals: false }, lands: { surface: false } }, overlays: { rocks: 'magnetic' } };
   backToUsual(state, 'ranked');
   assert.deepEqual(state, { ...USUAL, commodity: 'cu', colour: 'ranked', onlyOpen: true, layers: {}, ticks: { lands: { surface: false } }, overlays: { rocks: 'magnetic' } });
+  assert.equal(state.near, 3, 'only evidence up to 1 km from new claims');
   state.also.push('ag');
   assert.deepEqual(USUAL.also, [], 'a later tick does not change what is usual');
   backToUsual(state, 'rocks');
   assert.deepEqual(state.overlays, {});
+});
+
+test('a saved "no, show all evidence" from before it had to be chosen gives way once to the new usual setting', async () => {
+  const { MARK, USUAL, nearOf } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(PUBLIC, 'views.js'), 'utf8')));
+  const html = fs.readFileSync(path.join(PUBLIC, 'explorer.html'), 'utf8');
+  assert.match(html, new RegExp('<option value="' + USUAL.near + '">Up to 1 km away</option>'));
+  assert.equal(nearOf({}), 3);
+  assert.equal(nearOf({ near: 0 }), 3, 'kept without being chosen');
+  assert.equal(nearOf({ near: 1 }), 1, 'chosen before');
+  assert.equal(nearOf({ near: 0, mark: MARK }), 0, 'chosen since');
+  // What the page keeps carries the mark, or the choice would not last.
+  const page = fs.readFileSync(path.join(PUBLIC, 'explorer.js'), 'utf8');
+  assert.match(page, /JSON\.stringify\(\{ mark: MARK,/);
+  assert.match(page, /near: nearOf\(saved\)/);
+});
+
+test('geochemistry keeps one choice of folding for Geology and one for the other views', async () => {
+  const { panelKey } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(PUBLIC, 'views.js'), 'utf8')));
+  assert.deepEqual([panelKey('geochemistry', 'rocks'), panelKey('geochemistry', 'ranked'), panelKey('geochemistry', ''), panelKey('land', 'ranked')], ['geochemistry', 'geochemistry-elsewhere', 'geochemistry-elsewhere', 'land']);
+});
+
+test('the Explorer finds every part of its page it asks for, and uses the agreed words', () => {
+  const html = fs.readFileSync(path.join(PUBLIC, 'explorer.html'), 'utf8');
+  const files = ['explorer.js', 'best.js', 'outline.js', 'geochem.js'].map((f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8'));
+  // The link to more results is made when there are some.
+  const asked = new Set(files.flatMap((text) => [...text.matchAll(/\$\('([a-z-]+)'\)/g)].map((m) => m[1])));
+  assert.deepEqual([...asked].filter((id) => !html.includes('id="' + id + '"')), []);
+  for (const old of ['draft rule', 'strongest evidence', 'Carried samples alone', 'carried samples alone', 'count as support', 'Check before staking', 'Excluded', 'open land']) {
+    for (const text of [html, ...files]) assert.ok(!text.split('\n').some((line) => !line.trim().startsWith('//') && line.includes(old)), old);
+  }
 });

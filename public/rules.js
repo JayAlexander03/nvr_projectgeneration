@@ -1,4 +1,4 @@
-'use strict';
+import { evidenceText } from '/page-words.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -207,12 +207,13 @@ function drawNational() {
     group('surface', 'Who manages the surface', of('surface'), plural(of('surface').length, 'manager'), 'Who manages the surface'),
     group('designation', 'Areas set apart', of('designation'), plural(of('designation').length, 'kind'), 'Areas set apart'),
     group('checked', 'Withdrawals, types checked by the geologist', checked, plural(checked.length, 'type'), 'Withdrawal types checked'),
-    group('unchecked', 'Withdrawals, types to check', unchecked, plural(unchecked.length, 'type') + ', largest first', 'Withdrawal types to check'),
+    unchecked.length > 0 && !isLooking() ? el('p', { className: 'note' }, 'You need not check these types: the app works without it. Reviewing the largest can free ground it now counts as closed.') : null,
+    group('unchecked', 'Withdrawals, types not checked yet', unchecked, plural(unchecked.length, 'type') + ', largest first', 'Withdrawal types not checked yet'),
     group('locked', 'Withdrawals, closed for good by law', locked, plural(locked.length, 'type') + (looseCases > 0 ? ', ' + plural(looseCases, 'case') + ' in them not read as Closed' : ''), 'Withdrawal types closed for good by law',
       el('p', { className: 'note' }, 'The app\'s own reading of the kind, not checked yet. None can be opened here.' + (looseCases > 0 ? ' In ' + plural(locked.filter((c) => loose(c) > 0).length, 'of these types BLM\'s entry leaves', 'of these types BLM\'s entry leaves') + ' some cases Conditional or Metals only: you can set those types to Closed.' : ''))),
   ].filter(Boolean);
   $('national-list').replaceChildren(
-    data.measured ? '' : el('p', { className: 'bad' }, 'The layers are not measured yet. Run: npm run sync -- rules'),
+    data.measured ? '' : el('p', { className: 'bad' }, 'The layers are not measured yet. This is done with the next sync.'),
     ...(lostShown.length > 0 ? [el('p', {}, 'Your settings on layers that hold nothing at present:'), table(HEADS, lostShown.map(ruleLine), 'Settings on empty layers')] : []),
     ...(groups.length > 0 ? groups : lostShown.length > 0 ? [] : [NONE()]));
 }
@@ -265,9 +266,7 @@ function drawState() {
     ...data.areas.filter((a) => a.level === 'state' && passes(areaRow(a))).map(areaLine),
     ...cases.filter(passes).map((c) => line(c)),
   ];
-  // Not those a law closes for good: they are a group of their own.
-  const unchecked = data.categories.filter((c) => c.layer === 'withdrawal' && isToCheck(c) && !ruleOf(c)?.setting).length;
-  $('undecided').hidden = data.undecided.length === 0 && unchecked === 0;
+  $('undecided').hidden = data.undecided.length === 0;
   $('undecided-list').replaceChildren(...data.undecided.map((u) => {
       const load = el('button', { type: 'button' }, 'Load this area');
       load.addEventListener('click', () => act('Reading the outlines from BLM.', async () => {
@@ -276,18 +275,6 @@ function drawState() {
       }));
       return el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, u.name + ' (' + u.state + '). '), u.why), load);
   }));
-  if (unchecked > 0) {
-    const show = el('button', { type: 'button', className: 'show' }, 'Show them');
-    show.addEventListener('click', () => {
-      clearLook();
-      unfolded.add('unchecked');
-      drawNational();
-      const summary = $('national-list').querySelector('[data-fold="unchecked"] > summary');
-      summary.focus({ preventScroll: true });
-      summary.scrollIntoView({ block: 'center' });
-    });
-    $('undecided-list').append(el('div', { className: 'undecided' }, el('p', {}, el('strong', {}, plural(unchecked, 'type') + ' of withdrawal to check. '), 'Each counts by the app\'s own reading, which you have not confirmed, unless you give it a setting. The largest come first.'), show));
-  }
   $('state-list').replaceChildren(rows.length > 0 ? table(HEADS, rows, 'State cases') : NONE());
 }
 
@@ -307,7 +294,7 @@ function drawSpecial() {
 function drawLists() { drawNational(); drawState(); drawSpecial(); drawLook(); holdButtons(); }
 // While a sync runs, what would start another change is off.
 function holdButtons() {
-  if (data.waiting.running) for (const b of document.querySelectorAll('.history button, .undecided button:not(.show), #area-add button, #state-list .buttons button, #special-list .buttons button')) b.disabled = true;
+  if (data.waiting.running) for (const b of document.querySelectorAll('.history button, .undecided button, #area-add button, #state-list .buttons button, #special-list .buttons button')) b.disabled = true;
   else document.querySelector('#area-add button')?.removeAttribute('disabled');
 }
 function drawLook() {
@@ -315,7 +302,7 @@ function drawLook() {
   const known = new Set(all.map(key));
   all.push(...extra((r) => !known.has(key(r))).map((r) => ({ ...r, basis: 'yours' })));
   const n = (choice) => all.filter(CHOICES[choice]).length;
-  for (const [choice, text] of [['check', 'To check'], ['doubt', 'In doubt'], ['mine', 'With a setting of mine']]) $('finder-choice').querySelector('[value="' + choice + '"]').textContent = text + ' (' + number.format(n(choice)) + ')';
+  for (const [choice, text] of [['check', 'Not checked yet'], ['doubt', 'In doubt'], ['mine', 'With a setting of mine']]) $('finder-choice').querySelector('[value="' + choice + '"]').textContent = text + ' (' + number.format(n(choice)) + ')';
   $('finder-choice').value = look.choice;
   $('finder-clear').hidden = !isLooking();
   $('finder-said').textContent = isLooking() ? number.format(all.filter(passes).length) + ' of ' + number.format(all.length) + ' layers, cases and areas match. They are listed below.' : number.format(all.length) + ' layers, cases and areas, in the three lists below.';
@@ -367,7 +354,7 @@ function drawDrafts() {
     drafts.clear();
     touched.clear();
     preview = null;
-    return 'Saved. The map and the scores follow in some minutes.';
+    return 'Saved. The map and the ranked ground follow in some minutes.';
   }));
   box.replaceChildren(el('h2', {}, plural(drafts.size, 'change') + ' not applied yet'), el('ul', {}, list), preview ? effect(preview) : el('p', { className: 'note' }, 'Preview the effect first. Nothing has changed so far.'),
     el('div', { className: 'buttons' }, look, go));
@@ -381,7 +368,6 @@ function effect(p) {
   return el('div', { className: 'effect', tabIndex: -1 }, el('p', {}, el('strong', {}, 'Likely open ground: '), same ? moved(p.acres.metal) : moved(p.acres.metal) + ' for metals; ' + moved(p.acres.nonMetal) + ' for other minerals', '.'),
     el('p', {}, el('strong', {}, 'Ranked ground, roughly: '), ground.length === 0 ? 'no section gained or lost.' : ground.map((g) => g.name + ' ' + [g.gained > 0 ? '+' + number.format(g.gained) : null, g.lost > 0 ? '−' + number.format(g.lost) : null].filter(Boolean).join(' and ') + ' sections').join('; ') + '.'),
     [...drafts.values()].some((d) => d.layer !== 'area' && !d.whole && ['open', 'conditional'].includes(d.setting)) ? el('p', { className: 'note' }, 'Ground that another layer also closes stays closed.') : null,
-    ground.length > 0 || p.sections > 0 ? el('p', { className: 'note' }, 'Ranked ground that is only partly claimed is not in these figures.') : null,
     p.exact ? null : el('p', { className: 'note' }, 'Worked out from a sample, so these figures are rounded.'));
 }
 
@@ -472,10 +458,11 @@ const MEDIA = {
   concentrate: ['Heavy mineral concentrates', 'Panned from stream sediment, so carried too. Few are available as open data.'],
 };
 const RECORDS = { producer: 'Producers', past: 'Past producers', prospect: 'Prospects', occurrence: 'Occurrences', plant: 'Plants', unknown: 'Without a status' };
-const ROLES = [['evidence', 'Counts as evidence'], ['support', 'Support only'], ['off', 'Left out']];
+const ROLES = [['evidence', 'Counts as evidence'], ['support', 'Only beside other evidence'], ['off', 'Left out']];
 
 function drawEvidence(e) {
-  $('evidence-how').textContent = 'For Ranked ground on the Explorer. A sample counts within ' + e.km + ' km, with a real value in the upper ' + (100 - e.least) + '% of its kind. "Support only" adds to ground that already has other evidence, and never makes ground good on its own. Reports always show every kind.';
+  $('evidence-how').textContent = 'For Ranked ground on the Explorer. A sample counts within ' + e.km + ' km, with a real value in the upper ' + (100 - e.least) + '% of its kind. "Only beside other evidence" adds to ground that already has some, and never makes ground good on its own. Reports always show every kind.';
+  $('evidence-now').textContent = evidenceText(e);
   const picks = Object.entries(MEDIA).map(([m, [name, about]]) => {
     const select = el('select', { name: m }, ROLES.map(([value, text]) => el('option', { value }, text)));
     select.value = e.samples[m];
@@ -542,7 +529,7 @@ function draw() {
   $('summary').textContent = (n === 0 ? 'You have no setting of your own: every layer counts as the app reads it.' : plural(n, 'setting') + ' of your own in force.');
   const stuck = w.waits && !w.running; // cut off or failed: it is taken up again by itself
   if (stuck) $('notice').textContent = 'Your last change is saved but not worked out yet. The app tries again by itself; Data health shows what went wrong. You can undo it.';
-  else if (w.waits || w.running) $('notice').textContent = w.waits ? 'Your last change is being worked out' + (w.land_states.length > 0 ? ' for ' + w.land_states.join(', ') : '') + '. The map and the scores follow in some minutes.' : 'A sync is running. Settings can be changed when it has finished.';
+  else if (w.waits || w.running) $('notice').textContent = w.waits ? 'Your last change is being worked out' + (w.land_states.length > 0 ? ' for ' + w.land_states.join(', ') : '') + '. The map and the ranked ground follow in some minutes.' : 'A sync is running. Settings can be changed when it has finished.';
   drawLists();
   drawHistory();
   drawDrafts();
@@ -560,12 +547,19 @@ function follow() {
       const moved = JSON.stringify(next.waiting) !== JSON.stringify(data.waiting);
       if (!busy && moved) {
         data = next;
-        if (ended) $('notice').textContent = 'Done. The map and the scores are up to date.';
+        if (ended) $('notice').textContent = 'Done. The map and the ranked ground are up to date.';
         draw();
       }
     } catch { /* the next look tries again */ }
     follow();
   }, 4000);
+}
+
+// The Explorer and Commodities link to the evidence form, which is folded.
+function followHash() {
+  if (location.hash !== '#evidence') return;
+  $('evidence').open = true;
+  $('evidence').scrollIntoView();
 }
 
 (async () => {
@@ -575,7 +569,8 @@ function follow() {
     draw();
     follow();
     drawEvidence(await ask('/api/rules/evidence'));
-    if (location.hash === '#evidence') $('evidence').scrollIntoView();
+    followHash();
+    addEventListener('hashchange', followHash);
   } catch (err) {
     $('summary').textContent = err.message;
     $('summary').classList.add('bad');

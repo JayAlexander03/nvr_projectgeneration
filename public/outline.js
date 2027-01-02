@@ -4,12 +4,12 @@
 import { platDoubt, mayCloseTo } from '/plat.js';
 import { HUES } from '/ranked.js';
 import { COLOR, onPaper } from '/colours.js';
-import { kindsText, kindsUpTo } from '/answer.js';
+import { kindsText, kindsUpTo, platLine } from '/answer.js';
 
 // What the map and the key show for each state of a cell. The last two cannot be picked. No orange or brown: the evidence
 // shows through from below in those, and a free cell has no tint, so that its colour stays true. The number is the opacity.
 const STATES = {
-  free: ['#ffffff', 'No tint, free: open land, no closure, no active claim', 0],
+  free: ['#ffffff', 'No tint, free: likely open, under no active claim', 0],
   partly: ['#7d4fb0', 'Free in part: a closure covers some of it', 0.3],
   split: [COLOR.mineral, 'Private land over federal minerals: possible, under special rules', 0.35],
   private: ['#8d8d8d', 'Private: possible, not recommended', 0.35],
@@ -31,7 +31,7 @@ export const cellLayers = [
   { id: 'cells-line', type: 'line', source: 'cells', paint: { 'line-color': COLOR.ink, 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.3, 14, 1] } },
 ];
 
-export function createOutline({ map, el, ask, send, commodity, isRanked, isNearOnly, mostKinds, setCommodity, refusal, sectionShown, onMode, onSaved }) {
+export function createOutline({ map, el, ask, send, commodity, isRanked, isNearOnly, mostKinds, weakText, setCommodity, refusal, sectionShown, onMode, onSaved }) {
   const $ = (id) => document.getElementById(id);
   const count = (n) => new Intl.NumberFormat('en-US').format(n);
   const plural = (n, one, many = one + 's') => count(n) + ' ' + (n === 1 ? one : many);
@@ -58,7 +58,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, isNearO
   // Withdrawals BLM draws nowhere that name the section of the cell.
   const unmappedOn = (x) => x.unmapped.filter((w) => mayCloseTo(w, { isMetal: commodity().is_metal, metalsDoubt: commodity().metals_doubt }));
   // What is known near the section of a cell.
-  const evidenceNear = (c) => { const kinds = c.sectionRow?.evidence?.[commodity().code]; return !isRanked() ? '' : ' ' + (kinds > 0 ? kindsText(kinds, mostKinds()) + ' there.' : kinds === 0 ? 'Only samples that count as support there.' : 'No evidence that counts there.'); };
+  const evidenceNear = (c) => { const kinds = c.sectionRow?.evidence?.[commodity().code]; return !isRanked() ? '' : ' ' + (kinds > 0 ? kindsText(kinds, mostKinds()) + ' there.' : kinds === 0 ? weakText().replace(/^o/, 'O') + ' there.' : 'No evidence that counts there.'); };
   const list = () => [...picked].map((id) => cells.get(id));
   // The name of what is picked: 'T33N R53E sec. 31 and 32'. The section it began on leads where there are many.
   function nameOf(chosen) {
@@ -112,19 +112,24 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, isNearO
       const room = Math.floor((acres * mean((x) => (c.is_metal ? x.availMetal : x.availNonMetal))) / 20.66);
       const notes = c.holding_note ? [c.holding_note] : [];
       const unmapped = [...new Set(chosen.flatMap((x) => unmappedOn(x).map((w) => w.name)))];
-      if (unmapped.length > 0) notes.push('May not be open: ' + plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names' : 'name') + ' ground picked here, not counted in the figures (' + unmapped.join(', ') + '). Check the Master Title Plat.');
+      const doubts = [unmapped.length > 0 ? plural(unmapped.length, 'withdrawal') + ' without an outline ' + (unmapped.length === 1 ? 'names' : 'name') + ' ground picked here, not counted in the figures (' + unmapped.join(', ') + ')' : null,
+        chosen.some((x) => x.unshown >= 0.1) ? 'the mineral map shows no federal minerals open to claims under some of it' : null,
+        chosen.some(mayClose) ? 'an old order, an unclear law or a purchase by the government may close some of it, and a claim there could be void' : null].filter(Boolean);
+      if (doubts.length > 0) notes.push(platLine(doubts));
       const beside = chosen.filter((x) => stateOf(x) === 'part_claimed').length;
+      // One drawn on another cell picked here counts there already.
+      const drawn = new Set(chosen.flatMap((x) => x.namedDrawn));
+      const named = new Set(chosen.flatMap((x) => x.named).filter((serial) => !drawn.has(serial))).size;
+      if (named > 0) notes.push(plural(named, 'active claim names', 'active claims name') + ' sections picked here in BLM\'s text, but BLM draws ' + (named === 1 ? 'it' : 'them') + ' elsewhere. ' + (named === 1 ? 'It is' : 'They are') + ' not counted in the figures: check BLM\'s records and the county.');
       if (beside > 0) notes.push(plural(beside, 'cell is', 'cells are') + ' partly claimed: BLM names only the quarter section of the claims, so check the county records before staking.');
       if (chosen.some((x) => x.private >= 0.01)) notes.push('Includes private land: possible, not recommended.');
       if (chosen.some((x) => x.split >= 0.01)) notes.push('Includes private land over federal minerals: special rules apply, and it is not counted as likely open.');
-      if (chosen.some((x) => x.unshown >= 0.1)) notes.push('Includes federal land where the mineral map shows no federal minerals open to claims: check the Master Title Plat.');
       if (c.metals_doubt && chosen.some((x) => x.metalsOnly >= 0.01)) notes.push('Includes ground closed except to metals. ' + c.metals_doubt);
-      if (chosen.some(mayClose)) notes.push('Includes ground that may not be open to claims: check the Master Title Plat. A claim there could be void.');
       if (chosen.some((x) => stateOf(x) === 'partly')) notes.push('Includes cells that are closed in part.');
       if (chosen.some((x) => x.study >= 0.01)) notes.push('Inside a Wilderness Study Area: open, with stricter surface rules.');
       if (chosen.some((x) => x.approximate)) notes.push('Includes approximate cells: BLM has no 40-acre cells there.');
       $('outline-sum').textContent = plural(chosen.length, 'cell') + ', ' + count(Math.round(acres)) + ' acres, ' + open + '% likely open.' +
-        ' Room for about ' + plural(room, 'claim') + '. ' + (!isRanked() ? 'Not ranked yet.' : kinds > 0 ? kindsText(kinds, mostKinds()) + ' at best.' : kinds === 0 ? 'Only samples that count as support.' : 'No evidence that counts nearby.') + (notes.length ? ' ' + notes.join(' ') : '');
+        ' Room for about ' + plural(room, 'claim') + '. ' + (!isRanked() ? 'Not ranked yet.' : kinds > 0 ? kindsText(kinds, mostKinds()) + ' at best.' : kinds === 0 ? weakText().replace(/^o/, 'O') + '.' : 'No evidence that counts nearby.') + (notes.length ? ' ' + notes.join(' ') : '');
     }
     if (!editing && !isNamed) $('outline-name').value = nameOf(chosen).slice(0, 120);
     const bad = stuck().length;
@@ -293,7 +298,7 @@ export function createOutline({ map, el, ask, send, commodity, isRanked, isNearO
       const block = await ask('/api/explorer/block?' + new URLSearchParams({ section, commodity: code, ...(part ? { part } : {}) }));
       if (mine !== turn) return;
       if (commodity().code !== code) { say('The commodity was changed, so no block was taken.', true); return; }
-      if (block.part === null) { say('There is no block at ' + name + ': no open ground with evidence that counts and room for a full claim.', true); return; }
+      if (block.part === null) { say('There is no block at ' + name + ': no likely open ground with evidence that counts and room for a full claim.', true); return; }
       const isPartly = block.part === 'partly';
       // A cell of open ground can still touch a claim: it counts as partly claimed then, and is told as such.
       const wanted = new Set(block.cells);

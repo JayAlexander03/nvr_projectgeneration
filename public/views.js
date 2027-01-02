@@ -22,9 +22,9 @@ export const isOnAtFirst = (view, group) => (['faults', 'samples'].includes(grou
   : group === 'designations' ? !['ranked', 'falling'].includes(view) : !OFF_AT_FIRST.includes(group));
 
 // The settings as they are until the geologist changes them, and which of them each view has. The commodity is a choice, not
-// a setting, and has no usual one. `least` null stands for the room the ranking itself asks for.
+// a setting, and has no usual one. `least` null stands for the room the ranking itself asks for; `near` 3 is up to 1 km.
 export const USUAL = {
-  rank: 'evidence', near: 0, days: 90, least: null, top: false, carried: false, shut: false, also: [], // ranked ground
+  rank: 'evidence', near: 3, days: 90, least: null, top: false, carried: false, shut: false, also: [], // ranked ground
   operations: true, earlier: false, older: true, span: 1, year: null, who: null, type: '', tier: '', // recent staking
   fallingList: 'closed', fallingWhen: 'recent', fallingFree: false, // falling open
   onlyOpen: false, // open ground and lands
@@ -40,6 +40,15 @@ export const SETTINGS = {
   past: ['years', 'pastHidden'],
   '': ['media', 'strength'],
 };
+
+// How near to new claims evidence must lie, from what the browser kept: 4 touching to 1 up to 5 km, 0 anywhere. Until 1 January 2027
+// 0 was the usual setting and was kept without being chosen, so a 0 without the mark is not taken for a choice.
+export const MARK = 2; // kept with the settings from then on
+export const nearOf = ({ near, mark }) => ([1, 2, 3, 4].includes(near) || (near === 0 && mark >= MARK) ? near : USUAL.near);
+
+// Geochemistry is part of the Geology view, where it starts unfolded, and a layer like the rest elsewhere, where it starts folded: so
+// the choice of the geologist is kept under one name for that view and another for the rest.
+export const panelKey = (name, view) => (name === 'geochemistry' && view !== 'rocks' ? 'geochemistry-elsewhere' : name);
 
 // Puts one view back: its settings, its ticks and picture, and the ticks every view shares. Gives the settings it touched.
 export function backToUsual(state, view) {

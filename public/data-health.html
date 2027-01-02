@@ -44,23 +44,25 @@
     <details id="notes" hidden><summary></summary><ul id="notes-list"></ul></details>
 
     <section aria-labelledby="states-title">
-      <h2 id="states-title">Active claims by state</h2>
+      <details id="states-fold"><summary><h2 id="states-title">Active claims by state</h2> <span id="states-sum" class="note"></span></summary>
       <p class="note">BLM publishes some claims without a shape. Those whose listing or land description names a section are placed on it. The rest cannot be drawn on the map, so the ground they cover can look open.</p>
       <div class="scroll"><table id="states" class="states">
         <thead><tr><th scope="col">State</th><th scope="col">Active claims</th><th class="n" scope="col">Without a shape</th><th class="n" scope="col">Placed on a section</th><th class="n" scope="col">Not on the map</th><th class="n" scope="col">Share</th></tr></thead>
         <tbody></tbody>
       </table></div>
       <p id="outside" class="note"></p>
+      </details>
     </section>
 
     <section aria-labelledby="checks-title">
-      <h2 id="checks-title">Checks of the copy</h2>
+      <details id="checks-fold"><summary><h2 id="checks-title">Checks of the copy</h2> <span id="checks-sum" class="note"></span></summary>
       <p id="checks"></p>
       <div class="scroll"><table id="figures" hidden>
         <thead><tr><th scope="col">Claims entered by BLM</th><th class="n" scope="col">Here</th><th class="n" scope="col">At BLM</th><th class="n" scope="col">Difference</th></tr></thead>
         <tbody></tbody>
       </table></div>
       <p id="checks-rest"></p>
+      </details>
     </section>
 
     <section aria-labelledby="backup-title">
@@ -75,6 +77,8 @@
         <tbody></tbody>
       </table></div>
       <details id="planned"><summary></summary><ul></ul></details>
+      <p class="note">Run sync, at the top, reads what is due or failed last time.</p>
+      <button id="run-all" type="button" class="quiet" disabled>Read everything again</button>
       </details>
     </section>
 

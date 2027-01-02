@@ -13,6 +13,7 @@ const { mappedStates } = require('./sync/cell-minerals');
 const { PATENT_STATES } = require('./sync/mineral-estate');
 const { isExact, FULL_FROM } = require('./sync/targets');
 const { RANK } = require('./ranked');
+const { namedInTownship } = require('./named-claims');
 const { unmappedOn } = require('./unmapped');
 const { townshipName } = require('./tiles');
 
@@ -347,7 +348,7 @@ async function readTownshipCells(db, plss) {
     )
   ).rows;
   const facts = await readFacts(db, cells.map((c) => c.qq_id));
-  const unmapped = await unmappedOn(db, [...new Set(cells.map((c) => c.section_id))]);
+  const [unmapped, named] = [await unmappedOn(db, [...new Set(cells.map((c) => c.section_id))]), await namedInTownship(db, plss)];
   const sections = (
     await db.query(
       `SELECT s.section_id AS id, s.label, (SELECT jsonb_object_agg(e.commodity_code, ${RANK('e.facts')}) FROM app.section_evidence e WHERE e.section_id = s.section_id) AS evidence
@@ -365,6 +366,8 @@ async function readTownshipCells(db, plss) {
         metal: f.metal, nonMetal: f.nonMetal, availMetal: f.avail_metal, availNonMetal: f.avail_nonmetal,
         claims: f.claims, used: f.used, private: f.private, split: f.split, unshown: f.unshown, study: f.study, designation: f.designation, withdrawn: f.withdrawn, nonmetal: f.nonmetal, metalsOnly: f.metals_only, open: f.open, plat: f.plat, platNonMetal: f.plat_nonmetal,
         unmapped: unmapped.filter((w) => w.places.includes(c.section_id)).map((w) => ({ name: w.case_name || w.case_number, effect: w.effect, plat_effect: w.plat_effect })),
+        // Active claims whose text names its section and whose shape does not reach that section, and those of the township's that are drawn on this cell.
+        named: named.names.get(c.section_id) ?? [], namedDrawn: named.drawn.get(c.qq_id) ?? [],
       };
     }),
   };

@@ -26,7 +26,7 @@ Who held a claim that has closed: the claimant BLM had for it in March 2025, or 
 A parent company maintained by the geologist, with ticker and market capitalization. Large means above US$100 million.
 
 **Commodity**
-The mineral target. At launch: gold, silver, copper, rare earth elements, fluorite.
+A mineral the company follows: it is on the Explorer and ranked. At launch: gold, silver, copper, rare earth elements, fluorite. Others are added and removed on the Commodities page, from the minerals named in the mineral records. Each is staked with a claim, leased, sold, or depends on the kind; only what can be staked is ranked.
 
 **Critical mineral**
 A mineral on the 2025 US List of Critical Minerals. Silver, copper, the rare earths and fluorspar are on it; gold is not.
@@ -41,7 +41,13 @@ Shown by default and flagged "possible, not recommended".
 Designated wilderness, national monuments, national conservation areas and similar units, Areas of Critical Environmental Concern, strips along wild rivers, other designations that bar mining, withdrawals, land with an undetermined surface manager, and every other surface manager.
 
 **Acquired land**
-Land the government bought, was given or had transferred to it, as opposed to original public domain. Minerals that came with it are leased, not claimed. Counted as open, with the warning Check before staking.
+Land the government bought, was given or had transferred to it, as opposed to original public domain. Minerals that came with it are leased, not claimed. Counted as open, with the warning May not be open.
+
+**Likely open**
+Open land under no closing designation, closing withdrawal or active claim. Never "confirmed open": county records, the Master Title Plat and a field check can still say otherwise.
+
+**May not be open**
+The one name for doubtful ground: it counts as likely open, because no map service shows it closed, but an order or the Master Title Plat could. The reason is given beside it. Gold stripes or a dashed gold edge on the map.
 
 **Withdrawal rule**
 A table, reviewed by the geologist, that says which withdrawal types and statuses close land to location.
@@ -53,10 +59,10 @@ Who owns the minerals, which can differ from who manages the surface. Mapped for
 Private surface under which the United States kept the hardrock minerals. A category of its own: possible under special rules, can be picked for a candidate, never counted as likely open. A tick in Open ground and lands.
 
 **Minerals not shown**
-Federal land where the map shows no federal minerals open to claims. Flagged; it stays open in the scores, because the maps have gaps.
+Federal land where the map shows no federal minerals open to claims. Flagged; it still counts as likely open, because the maps have gaps.
 
 **Not counted**
-A mineral record that is shown and does not enter the score: black sand of Idaho's own list, fluorine in phosphate rock, a trace, or a sample of ordinary ground.
+A mineral record that is shown and does not count as evidence: black sand of Idaho's own list, fluorine in phosphate rock, a trace, or a sample of ordinary ground.
 
 **Lode and placer**
 The two kinds of mining claim. A lode claim holds minerals in solid rock, a placer claim those in loose sand and gravel. A mineral record is called one or the other only where its source says so.
@@ -83,7 +89,7 @@ A kind of sample that adds to ground which has other evidence, and lifts nothing
 How near open ground lies to claims BLM entered in the last 30, 90, 180 or 365 days: touching, then up to 1, 2.5 and 5 km. Many claims, new ones and larger companies count more within a step. A ranking of its own, never mixed with evidence.
 
 **Availability**
-The share of a grid cell, 0 to 100, that is open land under no closing designation, closing withdrawal or active claim. Ground closed except to metals counts as open to every commodity; for fluorite, and other minerals the government may not call metals, it carries a warning. Rare earths are metals (owner, 26 December 2026).
+The share of a grid cell, 0 to 100, that is likely open. Ground closed except to metals counts as open to every commodity; for fluorite, and other minerals the government may not call metals, it carries a warning. Rare earths are metals (owner, 26 December 2026).
 
 **Dark stripes**
 Likely open, on any view of the Explorer and with no other meaning; broken where partly claimed. Evidence on ground that is not open has white lines through it instead.
@@ -101,16 +107,19 @@ A setting of the owner over a land layer, made on the Rules page: Closed, Metals
 How far a rule reaches: every state, one state, or one named area or withdrawal. A State case replaces a National one, a Special case replaces both.
 
 **Conditional**
-Counted as open, with a warning to check something before staking, usually the Master Title Plat.
+A setting of the Rules page: counted as open, with the warning May not be open and what to check, usually the Master Title Plat.
 
 **Own area**
 An outline the owner added on the Rules page. It decides the ground inside it, except what a law closes for good.
 
-**Commodity**
-A mineral the company follows: it is on the Explorer and ranked. Added and removed on the Commodities page, from the minerals named in the mineral records. Each is staked with a claim, leased, sold, or depends on the kind; only what can be staked is ranked.
-
 **Ranked ground**
-What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims. The evidence can be narrowed to ground near new claims, or to the strongest evidence: that hides the rest and changes no rank.
+What the map opens on: likely open ground coloured by one of two rankings, evidence (how many kinds agree) or closeness to recent claims. The evidence is usually narrowed to ground within 1 km of new claims, and can be narrowed to ground with every kind of evidence: that hides the rest and changes no rank.
+
+**Near new claims**
+Ground up to 1 km, or as far as is asked for, from claims BLM entered in the period picked. Only claims of a staking of five or more, or of a tracked company, make ground near: one claim on its own says little.
+
+**Named here, drawn elsewhere**
+An active claim whose land description names a section that its shape does not reach. Its text or its shape is wrong, so the ground may be taken. The app warns and closes nothing.
 
 **Square**
 A part, about a mile wide, of a piece of the BLM grid that has no section lines and is far larger than a section. The app cuts these pieces for ranking only: a square is no legal section, and is called "square 4", never "section 4".
@@ -118,8 +127,8 @@ A part, about a mile wide, of a piece of the BLM grid that has no section lines 
 **Best blocks in view**
 The list beside Ranked ground by evidence: up to 20 blocks of the commodity picked, by kinds of evidence, then ground under no claim before partly claimed, then room for claims. The distance to new claims is told, not ranked.
 
-**Strongest evidence**
-As many kinds of evidence as a commodity can have: 2 for gold, 3 for the others at launch. Still no grade.
+**Only ground with every kind of evidence**
+A tick of Ranked ground. It leaves the ground with as many kinds of evidence as a commodity can have: 2 for gold, 3 for the others at launch.
 
 **Recent staking**
 The view of the active claims coloured by age, red the newest and blue the oldest, with who staked the newest ones and the Notices and Plans of Operations. Dated by the day BLM entered the claim, in steps of 1, 3, 6 or 12 months, or by the day it was located, over 1, 3, 5 or 10 years.

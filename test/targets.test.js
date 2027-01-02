@@ -7,7 +7,8 @@ const { connect, createPool, inTransaction } = require('../src/db');
 const { createApp } = require('../src/app');
 const { LAND_INPUTS } = require('../src/sync/scores');
 const targets = require('../src/sync/targets');
-const { possibleEvidence } = require('../src/ranked');
+const { possibleEvidence, rankedGround } = require('../src/ranked');
+const { rebuildGroups, followGroups } = require('../src/sync/staking-groups');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
 let scratch;
@@ -21,7 +22,9 @@ const box = (x, y, w, h) => `ST_Multi(ST_MakeEnvelope(${x}, ${y}, ${x + w}, ${y 
 const at = (col, row, dx = 0, dy = 0, w = 1, h = 1) => box(-117 + (col + dx) * W, 39 + (row + dy) * H, w * W, h * H);
 const rows = async (sql, args) => (await db.query(sql, args)).rows;
 const near = (actual, expected, within = 1.5) => assert.ok(Math.abs(actual - expected) <= within, actual + ' is not ' + expected);
-const run = async () => { const r = await targets.syncTargets(db); return r; };
+// Ranked ground asks which of the recent claims belong to a staking worth the name; here each does, but where a test says otherwise.
+const stakings = () => inTransaction(db, () => rebuildGroups(db));
+const run = async () => { await stakings(); return targets.syncTargets(db); };
 const point = (col, row, east = 0.5, north = 0.5) => `ST_SetSRID(ST_MakePoint(${-117 + (col + east) * W}, ${39 + (row + north) * H}), 4326)`;
 const target = async (id, part = 'free') => (await rows('SELECT found FROM app.section_target WHERE section_id = $1 AND part = $2', [id, part]))[0]?.found ?? null;
 const ground = async (id) => Object.fromEntries((await rows('SELECT part, acres::float8 AS acres, acres_nm::float8 AS nm FROM app.section_open WHERE section_id = $1', [id])).map((r) => [r.part, [r.acres, r.nm]]));
@@ -54,14 +57,15 @@ test.after(async () => {
 // Two rows of six sections, S00 to S51 (column, row), all BLM land; the last column is another township.
 test.beforeEach(async () => {
   await db.query(`TRUNCATE claims.claim, claims.claim_owner, claims.claim_placement, land.state, land.township, land.section, land.surface, land.designation, land.withdrawal, geo.mrds, geo.sample,
-                  geo.assay, geo.deposit, app.section_evidence, app.section_open, app.section_link, app.section_close, app.section_target, app.township_target, app.open_manager, app.township_open, app.named_area, meta.sync_run CASCADE`);
+                  geo.assay, geo.deposit, app.section_evidence, app.section_open, app.section_link, app.section_close, app.section_target, app.township_target, app.open_manager, app.township_open, app.named_area, app.staking_group, app.staking_state, meta.sync_run CASCADE`);
+  await db.query("UPDATE meta.setting SET value = '1' WHERE key = 'activity_least_claims'");
   await db.query("UPDATE meta.setting SET value = 'NV' WHERE key = 'states'");
   await db.query("UPDATE app.commodity SET mrds_aliases = '{Gold}' WHERE code = 'au'");
   await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)})`);
   await db.query(`INSERT INTO land.township VALUES ('T1', 'NV', '1N 1E', ${at(0, 0, 0, 0, 5, 2)}), ('T2', 'NV', '1N 2E', ${at(5, 0, 0, 0, 1, 2)})`);
   for (let c = 0; c < 6; c += 1) for (let r = 0; r < 2; r += 1) await db.query(`INSERT INTO land.section (section_id, plss_id, state, label, geom) VALUES ($1, $2, 'NV', $1, ${at(c, r)})`, ['S' + c + r, c === 5 ? 'T2' : 'T1']);
   await db.query(`INSERT INTO land.surface (agency_code, admin_state, land_class, geom) VALUES ('BLM', 'NV', 'open', ${at(0, 0, 0, 0, 6, 2)})`);
-  for (const source of new Set(['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_plss', ...LAND_INPUTS])) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
+  for (const source of new Set(['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'staking_groups', 'blm_plss', ...LAND_INPUTS])) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
 });
 
 test('each kind of evidence counts once, whatever its grade, and support alone never lifts ground', () => {
@@ -184,11 +188,66 @@ test('closeness: touching first, by period, stronger with size; other kinds of c
   const near30 = async () => (await rows('SELECT 1 FROM app.section_close WHERE days = 30')).length;
   assert.ok(await near30() > 0);
   await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ('blm_claims_open', 'ok', now() + interval '40 days')");
+  await stakings();
   await inTransaction(db, () => targets.rebuildClose(db));
   assert.equal(await near30(), 0);
   assert.deepEqual(await rows("SELECT as_of = ((now() + interval '40 days') AT TIME ZONE 'UTC')::date AS yes FROM app.close_state"), [{ yes: true }]);
   await db.query("DELETE FROM meta.sync_run WHERE finished_at > now() + interval '30 days'");
+  await stakings();
   await inTransaction(db, () => targets.rebuildClose(db));
+});
+
+test('only a staking of several claims, or of a tracked company, makes ground near; an edit counts at once', async () => {
+  await db.query("UPDATE meta.setting SET value = '5' WHERE key = 'activity_least_claims'");
+  const { readRanked } = require('../src/ranked');
+  // A lone claim on S00 and a staking of five on S40, by two claimants.
+  await db.query("INSERT INTO claims.company (id, name, is_tracked) VALUES (71, 'Small Co', false), (72, 'Five Co', false)");
+  await db.query("INSERT INTO claims.claimant (id, name_raw, name_norm, is_masked, company_id, company_basis) VALUES (71, 'SMALL', 'SMALL', false, 71, 'owner'), (72, 'FIVE', 'FIVE', false, 72, 'owner')");
+  const own = async (serial, id) => {
+    await db.query("INSERT INTO claims.claim_owner (serial_number, holders, tier, claimant_id, company_id) VALUES ($1, 1, 'untracked', $2, $2)", [serial, id]);
+    await db.query("INSERT INTO claims.claim_holder (serial_number, claimant_id, basis, source_code, first_seen, last_seen) VALUES ($1, $2, 'source', 'claims_nv', now(), now())", [serial, id]);
+  };
+  await claim('LONE', at(0, 0, 0, 0, 0.5, 0.5), { days: 10 }); await own('LONE', 71);
+  for (let i = 0; i < 5; i += 1) { await claim('F' + i, at(4, 0, 0, 0, 0.5, 0.5), { days: i === 0 ? 100 : 10 }); await own('F' + i, 72); }
+  await run();
+  const close = async (id) => Object.fromEntries((await readRanked(db, id)).close.map((c) => [c.days, [c.rank, Math.round(c.claims)]]));
+  assert.deepEqual(await close('S00'), { 180: [1, 5], 365: [1, 5] }, 'one claim is no staking: only the five 4.6 km away count');
+  assert.deepEqual(await close('S40'), { 180: [4, 5], 365: [4, 5] }, 'four of its five claims are of the last 90 days');
+  const all = () => rows('SELECT section_id, part, days, round(metres::numeric, 1) AS m, round(claims::numeric, 3) AS n, round(weight::numeric, 4) AS w FROM app.section_close ORDER BY 1, 2, 3');
+  // Tracked, the lone claim counts: as after an edit, for that company alone, and as worked out anew.
+  await db.query('UPDATE claims.company SET is_tracked = true WHERE id = 71');
+  await inTransaction(db, async () => targets.followClaims(db, [71], null, await followGroups(db, [71])));
+  assert.deepEqual((await close('S00'))[30], [4, 1]);
+  const some = await all();
+  await inTransaction(db, () => targets.rebuildClose(db));
+  assert.deepEqual(some, await all());
+  // The same rule where no open ground is left and the distance is measured.
+  await db.query("DELETE FROM app.section_target WHERE section_id IN ('S00', 'S40')");
+  await db.query("DELETE FROM app.section_open WHERE section_id IN ('S00', 'S40')");
+  assert.deepEqual([(await close('S00'))[30], (await close('S40'))[180]], [[4, 1], [4, 5]]);
+  await db.query('DELETE FROM claims.claim_holder WHERE claimant_id IN (71, 72)');
+  await db.query('DELETE FROM claims.claim_owner WHERE claimant_id IN (71, 72)');
+  await db.query('DELETE FROM claims.claimant WHERE id IN (71, 72)');
+  await db.query('DELETE FROM claims.company WHERE id IN (71, 72)');
+});
+
+test('the counts the Explorer opens with are kept until the blocks are made again', async () => {
+  await mine('1', 'Gold', point(0, 0));
+  await run();
+  const gold = async () => (await rankedGround(pool)).find((g) => g.code === 'au')?.sections ?? 0;
+  const before = await gold();
+  assert.ok(before > 0);
+  await db.query('DELETE FROM app.section_target');
+  assert.equal(await gold(), before, 'kept');
+  await db.query('DELETE FROM app.section_evidence');
+  await inTransaction(db, () => targets.rebuildBlocks(db));
+  assert.equal(await gold(), 0);
+  await mine('2', 'Gold', point(0, 0));
+  await db.query("UPDATE meta.setting SET value = '99999' WHERE key = 'target_min_claims'");
+  await run();
+  assert.equal(await gold(), 0, 'another least room');
+  await db.query("UPDATE meta.setting SET value = '20' WHERE key = 'target_min_claims'");
+  assert.equal(await gold(), before);
 });
 
 test('a section without open ground left still tells the claims entered near it', async () => {
@@ -312,6 +371,8 @@ test('the best blocks in view: evidence first, then ground under no claim, then 
   assert.deepEqual([three.section, three.part], ['S00', 'free'], 'opened at its section nearest to the new claim');
   assert.equal(three.room, (await target('S00')).r_au);
   near(three.metres, Number((await rows("SELECT min(metres) AS m FROM app.section_close WHERE days = 90 AND part = 'free' AND section_id IN ('S00', 'S10', 'S20')"))[0].m), 0.1);
+  assert.equal(three.claims, 1, 'one claim lies within 5 km');
+  assert.deepEqual(blocks.map((b) => b.claims > 0), blocks.map((b) => b.metres !== null));
   assert.match(three.name, /^T1N R1E.*, NV$/);
   assert.equal((await rows("SELECT ST_Intersects(geom, ST_SetSRID(ST_MakePoint($1, $2), 4326)) AS on FROM app.section_open WHERE section_id = 'S00' AND part = 'free'", [three.lon, three.lat]))[0].on, true, 'the point lies on its open ground');
   assert.deepEqual((await bestOf({ low: 0 })).blocks.map((b) => b.rank), [2, 2, 1, 0]);

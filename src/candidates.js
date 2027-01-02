@@ -9,6 +9,7 @@ const { CANDIDATE, tell, reading, possibleEvidence, ringOf, CLAIM_ACRES } = requ
 const { townshipName } = require('./tiles');
 const { WITHDRAWAL_COLUMNS, WITHDRAWAL_RULE, TYPE_NAME } = require('./explorer');
 const { unmappedOn, mayCloseTo } = require('./unmapped');
+const { namedOnCandidates } = require('./named-claims');
 const { readFacts, requireLand, PICKABLE, UNSHOWN_FROM, refuse } = require('./cells');
 
 const STATUSES = ['Candidate', 'Reviewing', 'Project', 'Rejected'];
@@ -145,10 +146,11 @@ async function list(db) {
     )
   ).rows.map((c) => ranked(c, rules, c.availability));
   const grounds = (await db.query('SELECT x.candidate_id AS id, array_agg(DISTINCT q.section_id) AS sections FROM app.candidate_cell x JOIN land.quarter_quarter q USING (qq_id) GROUP BY 1')).rows;
-  const cases = await unmappedOn(db, [...new Set(grounds.flatMap((g) => g.sections))]);
+  const [cases, named] = [await unmappedOn(db, [...new Set(grounds.flatMap((g) => g.sections))]), await namedOnCandidates(db)];
   for (const c of candidates) {
     const sections = new Set(grounds.find((g) => g.id === c.id)?.sections);
     c.unmapped = unmappedFor(cases.filter((w) => w.places.some((s) => sections.has(s))), { is_metal: c.isMetal, metals_doubt: c.metalsDoubt }).closing.length;
+    c.namedClaims = named.filter((n) => n.candidate === c.id).length;
   }
   const commodities = (await db.query('SELECT code, name, followed FROM app.commodity_shown ORDER BY followed DESC, priority, code')).rows;
   return { statuses: STATUSES, candidates, commodities, scored: await isBuilt(db), possible: await possibleEvidence(db), asOf: await claimsAsOf(db) };
@@ -250,6 +252,7 @@ async function read(db, id) {
   ];
   const rules = await reading(db);
   const unmapped = unmappedFor(await unmappedOn(db, [...new Set(cells.map((c) => c.section))]), commodity);
+  const named = await namedOnCandidates(db, id);
   const labels = new Map(cells.map((c) => [c.section, c.sectionLabel]));
   const availability = 100 * mean(judgedCells, (c) => availOf(c.facts, commodity));
   return {
@@ -260,11 +263,12 @@ async function read(db, id) {
     platChecks: [...(judgedCells.some((c) => platCheck(c.facts, commodity))
       ? [...withdrawals.rows.filter((w) => platDoubt(w.plat_effect, commodity)), ...designations.rows.filter((d) => d.plat_note).map((d) => ({ case_number: d.name, plat_note: d.plat_note, share: d.share }))] : []),
       ...unmapped.doubtful.map((w) => ({ case_number: w.case_number, plat_note: w.plat_note, share: null }))],
+    namedClaims: named.map((n) => ({ serial: n.serial_number, name: n.claim_name, type: n.claim_type, metres: n.metres, sections: n.sections.map((s) => labels.get(s)).filter(Boolean) })),
     claimsOn: claims.rows, claimsOnTotal: claims.rows[0]?.total ?? 0,
     // Private individuals share one row, and so do claims with no known holder: neither is one holder.
     neighbours: { km, holders: neighbours.rows.filter((r) => r.holder !== null && !r.masked).length, listed: neighbours.rows.length,
       masked: neighbours.rows.find((r) => r.masked)?.claims ?? 0, unknown: neighbours.rows.find((r) => r.holder === null)?.claims ?? 0, claims: neighbours.rows.reduce((sum, r) => sum + r.claims, 0), rows: neighbours.rows.slice(0, 20) },
-    sections: sections.rows.map(({ facts: f, ...s }) => ({ ...s, evidence: tell(f, rules) })), commentList: comments.rows, scored: await isBuilt(db), possible: await possibleEvidence(db), evidenceKm: Number(await getSetting(db, 'evidence_km')), asOf: await claimsAsOf(db),
+    sections: sections.rows.map(({ facts: f, ...s }) => ({ ...s, evidence: tell(f, rules) })), commentList: comments.rows, scored: await isBuilt(db), leastStaking: Number(await getSetting(db, 'activity_least_claims')), possible: await possibleEvidence(db), evidenceKm: Number(await getSetting(db, 'evidence_km')), asOf: await claimsAsOf(db),
   };
 }
 

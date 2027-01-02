@@ -17,12 +17,11 @@ const { syncActivity } = require('./activity');
 const { syncChecks } = require('./checks');
 const { syncMrds } = require('./mrds');
 const { syncCandidates } = require('./candidates');
-const { syncAvailability, syncProspectivity } = require('./scores');
 const { syncTargets } = require('./targets');
 const { syncStakingGroups } = require('./staking-groups');
 const { createHubClient } = require('../hub');
 const { syncUsfsWithdrawals } = require('./usfs-withdrawals');
-const { SOURCES: MINE_SOURCES, ONCE: MINES_ONCE, syncMines } = require('./mines');
+const { SOURCES: MINE_SOURCES, ONCE: MINES_ONCE, syncMines, syncMineRepeats } = require('./mines');
 const { SOURCES: ESTATE_SOURCES, syncMineralEstate } = require('./mineral-estate');
 const { syncCellMinerals } = require('./cell-minerals');
 const { syncLandRules, waiting } = require('./land-rules');
@@ -92,6 +91,8 @@ const STEPS = {
   mrds: { source: 'usgs_mrds', once: true, run: syncMrds },
   // The minerals that can be followed, from newer sources; after MRDS, whose record of a mine is the one that counts.
   ...Object.fromEntries(MINE_SOURCES.map((source) => [stepName(source), { source, once: MINES_ONCE.includes(source), run: syncMines(source) }])),
+  // Which of all those records are of one mine.
+  'mine-repeats': { source: 'mine_repeats', after: ['mrds', ...MINES], run: syncMineRepeats },
   // Who owns the minerals, a step per BLM state office. A layer not edited since is not read again.
   ...Object.fromEntries(Object.keys(ESTATE_SOURCES).map((source) => [stepName(source), { source, run: syncMineralEstate(source) }])),
   // The USGS samples are read again only when the USGS changed them.
@@ -99,15 +100,15 @@ const STEPS = {
   'township-geochem': { source: 'township_geochem', after: ['geochem', 'grid'], run: syncTownshipGeochem },
   // The same samples as dots of the Geology view. Shown only.
   'sample-dots': { source: 'sample_dots', after: ['geochem'], run: syncSampleDots },
-  // The USGS publishes prices once a year: each sync asks whether there is a new file. No score reads them.
+  // The USGS publishes prices once a year: each sync asks whether there is a new file. No ranking reads them.
   prices: { source: 'usgs_prices', run: (db) => syncPrices(createScienceBase())(db) },
   // Metal prices of the day. The bank publishes in the morning of Chile, so half a day apart catches each one.
   'market-prices': { source: 'bcch_prices', days: 0.5, ready: () => readToken() !== null, run: syncMarketPrices() },
   // Monthly averages, which need no account. A new month comes in the first days of the next; asked for once a day.
   'monthly-prices': { source: 'wb_prices', days: 0.8, run: syncMonthlyPrices(createWorldBank({ timeoutMs: 20000, retries: 1 })) },
-  // Known deposits, shown beside the scores. After the grid, whose sections it marks.
+  // Known deposits: evidence of ranked ground, and drawn on the map.
   deposits: { source: 'usgs_deposits', run: (db) => syncDeposits(createScienceBase())(db) },
-  // More that is shown beside the scores; no step of a score follows them. Earth MRI and Utah are read again only when
+  // Analyses are evidence of ranked ground; the reports and Utah's minerals are shown only. Earth MRI and Utah are read again only when
   // they changed; the tables of New Mexico and Oregon are finished. After the grid, which places Oregon's, and after the
   // samples, to tell which are there already.
   'assays-emri': { source: 'assays_emri', run: (db) => syncEmri(createScienceBase({ timeoutMs: 300000 }))(db) },
@@ -115,7 +116,7 @@ const STEPS = {
   'assays-or': { source: 'assays_or', once: true, run: syncOregon },
   'reports-nv': { source: 'reports_nv', run: syncReports },
   'potential-ut': { source: 'potential_ut', run: syncPotential },
-  // Dated editions of the Arizona survey, shown only; the districts above all may never reach a score.
+  // Dated editions of the Arizona survey, shown only; the districts above all may never count as evidence.
   'mines-active-az': { source: 'mines_active_az', once: true, run: syncActiveMines() },
   'cores-az': { source: 'cores_az', once: true, run: syncCores() },
   'districts-az': { source: 'districts_az', once: true, run: syncDistricts() },
@@ -132,23 +133,18 @@ const STEPS = {
   // Notices and Plans of Operations; after the grid, which gives each its township.
   notices: { source: 'blm_notices', after: ['grid'], run: syncOperations('blm_notices') },
   plans: { source: 'blm_plans', after: ['grid'], run: syncOperations('blm_plans') },
-  // The two scores of every township and section, after everything they rest on.
-  availability: {
-    source: 'cell_land', run: syncAvailability,
-    after: ['claims', 'claims-on-grid', ...CLOSURES, 'grid'],
-  },
+  // Private land over federal minerals, in every township and section.
   'cell-minerals': { source: 'cell_minerals', after: [...ESTATE, 'claims', 'claims-on-grid', ...CLOSURES, 'grid'], run: syncCellMinerals },
-  prospectivity: { source: 'cell_prospectivity', after: ['mrds', ...MINES, 'deposits', 'claims', 'claim-owners', 'claims-on-grid', 'grid'], run: syncProspectivity },
   // The settings of the Rules page: laid over the land by every step that stores land, and by this one when one was changed.
   // `isWaiting`: due at once when a change was saved and not worked out, because the PC went off, say.
   rules: { source: 'land_rules', after: CLOSURES, run: syncLandRules, isWaiting: async (db) => (await waiting(db)).waits },
+  // The claims entered lately, joined by holder, for the Explorer; before the ranking, which asks which of them are of a staking worth the name.
+  staking: { source: 'staking_groups', after: [...HOLDERS, 'inferred-owners', 'claim-owners', 'claims-on-grid'], run: syncStakingGroups },
   // Ranked ground: evidence, open ground around the claims, closeness to recent ones, and the blocks of both rankings.
   targets: {
     source: 'cell_targets', run: syncTargets,
-    after: ['mrds', ...MINES, 'deposits', 'geochem', 'assays-emri', 'assays-nm', 'assays-or', 'claims', 'claim-owners', 'claims-on-grid', ...CLOSURES, 'grid', 'rules'],
+    after: ['mrds', ...MINES, 'mine-repeats', 'deposits', 'geochem', 'assays-emri', 'assays-nm', 'assays-or', 'claims', 'claim-owners', 'claims-on-grid', 'staking', ...CLOSURES, 'grid', 'rules'],
   },
-  // The claims entered lately, joined by holder, for the Explorer.
-  staking: { source: 'staking_groups', after: [...HOLDERS, 'inferred-owners', 'claim-owners', 'claims-on-grid'], run: syncStakingGroups },
   // Saved candidates against the new claims and closures; the holders, to name who claimed.
   candidates: {
     source: 'candidate_check', run: syncCandidates,

@@ -97,7 +97,7 @@ test.beforeEach(async () => {
     feature('NV999999N9999E9SN010', 'A', 'NENE', ring(-100, 39, w, h)),
   );
   await db.query(`TRUNCATE claims.claim, claims.closed_claim, claims.claim_owner, claims.claim_holder, claims.claimant, claims.company, claims.claim_placement, land.state, land.township,
-                  land.section, land.surface, land.designation, land.withdrawal, land.mineral_estate, land.quarter_quarter, land.township_cells, app.candidate, app.alert, app.cell_mrds, app.cell_staking, app.section_evidence, app.section_close, meta.sync_run CASCADE`);
+                  land.section, land.surface, land.designation, land.withdrawal, land.mineral_estate, land.quarter_quarter, land.township_cells, app.candidate, app.alert, app.section_evidence, app.section_close, meta.sync_run CASCADE`);
   await db.query("UPDATE meta.setting SET value = 'NV' WHERE key = 'states'");
   await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)})`);
   await db.query(`INSERT INTO land.township VALUES ('${T}', 'NV', '26N 48E', ${box(-117, 39, 3 * W, H)})`);
@@ -120,7 +120,7 @@ test.beforeEach(async () => {
 });
 
 const scoreSections = async () => {
-  for (const source of ['cell_land', 'cell_prospectivity', 'cell_targets', 'blm_claims_open']) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
+  for (const source of ['cell_targets', 'blm_claims_open']) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
   // Near section 1 a producer and rock samples, near section 2 a known deposit and stream sediment.
   await db.query(`INSERT INTO app.section_evidence VALUES ('${S1}', 'au', 65), ('${S2}', 'au', ${1024 + 256})`);
   await db.query(`INSERT INTO app.section_close VALUES ('${S1}', 'free', 365, 2000, 3, 1), ('${S2}', 'free', 365, 900, 3, 1)`);
@@ -347,9 +347,9 @@ test('ground that a withdrawal may close stays open, with the warning on the pag
     assert.equal(made.status, 201);
     const c = (await send('/api/candidates/' + made.data.id)).data;
     const file = async (format) => Buffer.from(await (await fetch(base + '/api/candidates/' + made.data.id + '/export.' + format)).arrayBuffer());
-    const warns = [await file('geojson'), await file('kml')].map((b) => /Part of this ground may not be open to claims/.test(b.toString()));
+    const warns = [await file('geojson'), await file('kml')].map((b) => /Part of it may not be open/.test(b.toString()));
     const dbf = Object.entries(unzip(await file('zip'))).find(([name]) => name.endsWith('_outline.dbf'))[1].toString();
-    warns.push(/Part of this ground may not be open to claims.*before staking\./.test(dbf));
+    warns.push(/Part of it may not be open.*before staking\./.test(dbf));
     return [c.availability > 99, (c.candidate ?? c).platChecks.map((x) => x.case_number), (c.candidate ?? c).withdrawals.some((x) => x.case_number === 'W3'), ...warns];
   };
   assert.deepEqual(await read('NWNE'), [true, ['W3'], false, true, true, true]);
@@ -429,6 +429,39 @@ test('after a sync, new claims and closures mark the candidate and alert once', 
   assert.deepEqual((await rows('SELECT count(*)::int AS n FROM app.candidate_cell WHERE conflict IS NOT NULL AND candidate_id = $1', [id]))[0].n, 0);
   await send('/api/candidates/' + id, 'DELETE');
   assert.equal((await send('/api/activity')).data.candidates.length, 2, 'alerts outlive the candidate');
+});
+
+test('claims whose text names the ground but that BLM draws elsewhere are told everywhere, and close nothing', async () => {
+  await open();
+  const { id } = (await save(['SWNE'])).data;
+  const read = async () => (await send('/api/candidates/' + id)).data;
+  const before = await read();
+  assert.deepEqual(before.namedClaims, []);
+  for (const n of ['A', 'B']) await claim('AWAY' + n, box(-117 + 2 * W, 39, w, h), { type: 'lode' });
+  await claim('OLD', box(-117 + 2 * W, 39, w, h), { type: 'lode', open: false });
+  await db.query(`INSERT INTO claims.claim_named_section VALUES ('AWAYA', '${S1}', 800), ('AWAYB', '${S1}', 1200), ('OLD', '${S1}', 900), ('AWAYA', '${S2}', 300)`);
+  const full = await read();
+  assert.deepEqual(full.namedClaims.map((n) => [n.serial, n.metres, n.sections]), [['AWAYA', 800, ['01']], ['AWAYB', 1200, ['01']]]);
+  assert.deepEqual([full.claimed, full.partClaimed, full.availability], [before.claimed, before.partClaimed, before.availability]);
+  assert.equal((await send('/api/candidates')).data.candidates.find((c) => c.id === id).namedClaims, 2);
+  const cells = (await open()).data.townships[0].cells;
+  assert.deepEqual([cells.find((c) => c.id === cellId('SWNE')).named, cells.find((c) => c.id === cellId('SWNE')).metal], [['AWAYA', 'AWAYB'], 'free']);
+  // One that is drawn on another of its cells counts there, and is no warning.
+  await claim('HERE', box(-117 + W + w, 39, w, h), { type: 'lode' });
+  await db.query(`INSERT INTO claims.claim_named_section VALUES ('HERE', '${S1}', 300)`);
+  const east = (await open()).data.townships[0].cells.filter((c) => c.section === S2);
+  assert.deepEqual(east.filter((c) => c.namedDrawn.includes('HERE')).length, 1);
+  assert.equal((await read()).namedClaims.length, 3);
+  const beside = east.find((c) => c.namedDrawn.includes('HERE')).id;
+  await db.query('INSERT INTO app.candidate_cell (candidate_id, qq_id) VALUES ($1, $2)', [id, beside]);
+  await db.query(`UPDATE app.candidate SET geom = ST_Multi(ST_Union(geom, ${box(-117 + W + w, 39, w, h)})) WHERE id = ${id}`);
+  assert.deepEqual((await read()).namedClaims.map((n) => [n.serial, n.metres]), [['AWAYA', 300], ['AWAYB', 1200]]);
+  await db.query('DELETE FROM app.candidate_cell WHERE qq_id = $1', [beside]);
+  await db.query("DELETE FROM claims.claim WHERE serial_number = 'HERE'");
+  const p = (await fetch(base + '/api/candidates/' + id + '/export.geojson').then((r) => r.json())).features[0].properties;
+  assert.match(p.claims_named_here_drawn_elsewhere, /^AWAYA .*; AWAYB /);
+  assert.match(await fetch(base + '/api/candidates/' + id + '/export.kml').then((r) => r.text()), /Active claims drawn elsewhere name its sections/);
+  assert.equal((await fetch(base + '/api/candidates/' + id + '/export.zip')).status, 200);
 });
 
 test('beside a claim whose place BLM only names, ground stays pickable, with the warning everywhere', async () => {

@@ -146,6 +146,8 @@ async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
     const result = await inTransaction(db, async () => {
       const before = (await db.query('SELECT count(*)::int AS n FROM geo.mrds WHERE source_code = $1', [SOURCE])).rows[0].n;
       // Deleted, not truncated, so that the map can go on reading. The other sources of mine records keep theirs.
+      const marks = require('./mines'); // here, since mines.js needs this file
+      await marks.keepMarks(db, SOURCE);
       await db.query('DELETE FROM geo.mrds WHERE source_code = $1', [SOURCE]);
       const kept = await db.query(
         `INSERT INTO geo.mrds (dep_id, site_name, dev_status, grade, url, state, is_district, duplicate_of, geom, source_code)
@@ -174,7 +176,7 @@ async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
                 SELECT 1 FROM geo.mrds_commodity p WHERE p.dep_id = c.dep_id AND p.name = 'Phosphorus-Phosphates' AND p.importance = 'Primary')`,
         [SOURCE]
       );
-      await require('./mines').markMineRepeats(db); // here, since mines.js needs this file
+      await marks.giveBackMarks(db);
       const tally = (
         await db.query(
           `SELECT count(*) FILTER (WHERE state = ANY ($1))::int AS inside, count(*) FILTER (WHERE is_district)::int AS districts,
@@ -188,7 +190,7 @@ async function syncMrds(db, arcgis, { onProgress = () => {} } = {}) {
       const merged = {
         read: done, new: Math.max(kept.rowCount - before, 0),
         message: say(tally.inside) + ' records in the covered states and ' + say(kept.rowCount - tally.inside) + ' just outside them. ' +
-          say(twins) + ' repeat another record of the same mine and ' + say(tally.districts) + ' sum up a whole district; neither counts in scores. ' +
+          say(twins) + ' repeat another record of the same mine and ' + say(tally.districts) + ' sum up a whole district; neither counts as evidence. ' +
           say(tally.ungridded) + ' lie on ground without townships.',
         warnings: unusable > 0 ? [say(unusable) + ' records had no number or no position.'] : [],
       };

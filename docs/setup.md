@@ -1,5 +1,17 @@
 # Setup on Windows
 
+## Every day
+
+Double-click **NV Resources** on the desktop. It starts Docker and the database when they are off, applies an
+update of the database after making a backup, starts the app and opens the browser. Keep its window open while
+you use the app; close it to stop the app. Syncs and backups run by themselves.
+
+- A red line at the top of a page says the app was updated: close its window and double-click the shortcut again.
+- A red mark beside **Data health** says something needs you: old claims, a sync that stopped, or no backup.
+- No shortcut yet, or the project folder has moved: run `npm run shortcut` once in the project folder.
+
+The rest of this page is for setting the app up, moving it, and repairs.
+
 The app needs Node.js 22 or later and Docker Desktop. The database
 (PostgreSQL 16 with PostGIS) runs in a Docker container.
 
@@ -9,9 +21,13 @@ In the project folder:
 
     npm install
 
-## 2. Start the database
+## 2. Make the shortcut
 
-Make sure Docker Desktop is running, then:
+    npm run shortcut
+
+Then use it as above. The next three sections say what it does, step by step; `npm start` does the same without opening the browser.
+
+## 3. The database
 
     npm run db:up
 
@@ -26,13 +42,14 @@ The command returns once the database is ready.
   wherever the project folder is; see "Moving to another computer".
 - `npm run db:down` stops the database without deleting data.
 
-## 3. Create the tables
+## 4. The tables
 
     npm run db:migrate
 
-The first run prints one `applying` line per file, then how many were applied. Running it again prints `database is up to date`.
+Prints one `applying` line per file, then how many were applied, or `database is up to date`. Starting the app does this by
+itself, after a backup; files that are still being written (not in Git) it leaves alone.
 
-## 4. Start the app
+## 5. The app
 
     npm start
 
@@ -40,8 +57,8 @@ Open http://localhost:3210. The first start copies every source into the
 database: open claims, claimant names, the grid, land status, withdrawals, mineral
 ownership, mine records and rock samples. That takes about 45 minutes; the page shows the progress. After that the
 app syncs by itself: at start and every half hour it looks whether a source is more than 7 days
-old, and reads along what falls due within two days. **Run sync** does it at once. `npm run sync` copies every source again without the app, whether
-it is due or not. To start the app without a sync, put the line
+old, and reads along what falls due within two days. **Run sync** on the Data health page reads at once what is due or failed;
+**Read everything again**, there under Sources, and `npm run sync` copy every source, which takes about an hour. To start the app without a sync, put the line
 `NVR_AUTO_SYNC=off` in a file named `.env` in the project folder.
 
 Press Ctrl+C in the window to stop the app. Stopping it during a sync is safe:
@@ -71,7 +88,7 @@ the first run also fetches GDAL as a Docker image (about 150 MB). `npm run geoph
 Then, at the `nvr=#` prompt:
 
     SELECT postgis_version();
-    SELECT count(*) FROM meta.source;     -- 72
+    SELECT count(*) FROM meta.source;     -- about 90
     SELECT code, name FROM app.commodity ORDER BY priority;
     \q
 
@@ -80,7 +97,7 @@ Then, at the `nvr=#` prompt:
 | Message | Cause | Fix |
 | --- | --- | --- |
 | `role "nvr" does not exist` | The command reached a different PostgreSQL, not the app's container | Check that no `.env` file sets `PGPORT=5432`; the app's database is on 5433 |
-| `cannot connect to the database` | The container is not running | Start Docker Desktop, then `npm run db:up` |
+| `cannot connect to the database` | The container is not running | Close the app and start it again |
 | `port is already allocated` | Something else uses port 5433 | Create `.env` with `PGPORT=5434`, then `npm run db:up` again |
 | `port 3210 is in use` | The app is already running, or another program uses the port | Open http://localhost:3210, or set `APP_PORT` in `.env` |
 

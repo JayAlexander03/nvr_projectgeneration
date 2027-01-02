@@ -14,6 +14,7 @@ function createSyncProcess({ script = SCRIPT, env = process.env, log = console.l
   let child = null;
   let lastError = null;
   let lastErrorAt = null;
+  let place = null; // { step, steps } of the sync started here
 
   // Runs the named steps, or every step a plain sync runs. Returns false when
   // a sync started here is still running.
@@ -21,10 +22,15 @@ function createSyncProcess({ script = SCRIPT, env = process.env, log = console.l
   function start(steps = [], { byItself = false } = {}) {
     if (child) return false;
     lastError = null;
+    place = null;
     let errorText = '';
     const started = spawn(process.execPath, [script, ...(byItself ? ['--if-free'] : []), ...steps], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     child = started;
-    started.stdout.on('data', (chunk) => log(String(chunk).trimEnd()));
+    started.stdout.on('data', (chunk) => {
+      const at = [...String(chunk).matchAll(/^sync \S+ \((\d+) of (\d+)\)$/gm)].at(-1);
+      if (at) place = { step: Number(at[1]), steps: Number(at[2]) };
+      log(String(chunk).trimEnd());
+    });
     started.stderr.on('data', (chunk) => { errorText = (errorText + chunk).slice(-4000); });
     // 'error' (could not start) may come without 'close', and either may come first.
     const end = (message) => {
@@ -41,6 +47,7 @@ function createSyncProcess({ script = SCRIPT, env = process.env, log = console.l
 
   return {
     start,
+    get place() { return child ? place : null; },
     get running() { return child !== null; },
     get lastError() { return lastError; },
     get lastErrorAt() { return lastErrorAt; },

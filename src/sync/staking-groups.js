@@ -19,8 +19,11 @@ const say = (n) => Number(n).toLocaleString('en-US');
 const isBuilt = async (db) => (await db.query('SELECT EXISTS (SELECT 1 FROM app.staking_state) AS yes')).rows[0].yes;
 
 // Call it inside a transaction. With `claimantIds`, only the stakers their claims belonged to or now belong to are done again.
+// Gives the claims of the groups that were undone or made.
 async function rebuildGroups(db, { claimantIds = null, serials = null } = {}) {
   const scope = serials ?? claimantIds;
+  const regrouped = new Set();
+  const note = (groups) => { for (const g of groups) for (const serial of g.serials) regrouped.add(serial); };
   const asOf = scope ? (await db.query("SELECT to_char(as_of, 'YYYY-MM-DD') AS day FROM app.staking_state")).rows[0].day : (
     await db.query(
       `SELECT to_char(${CLAIMS_DAY}, 'YYYY-MM-DD') AS day`
@@ -51,7 +54,7 @@ async function rebuildGroups(db, { claimantIds = null, serials = null } = {}) {
       [scope]
     );
     const same = (x) => `EXISTS (SELECT 1 FROM touched t WHERE t.kind = ${x}.kind AND t.company_id IS NOT DISTINCT FROM ${x}.company_id AND t.name IS NOT DISTINCT FROM ${x}.name)`;
-    await db.query(`DELETE FROM app.staking_group g WHERE ${same('g')}`);
+    note((await db.query(`DELETE FROM app.staking_group g WHERE ${same('g')} RETURNING serials`)).rows);
     await db.query(`DELETE FROM staked s WHERE NOT ${same('s')}`);
     await db.query('DROP TABLE touched');
   } else await db.query('DELETE FROM app.staking_group');
@@ -69,7 +72,7 @@ async function rebuildGroups(db, { claimantIds = null, serials = null } = {}) {
       );
     } while (joined.rowCount > 0);
     // Many claims share the shape of one quarter section: each shape is joined once.
-    await db.query(
+    const made = await db.query(
       `INSERT INTO app.staking_group (days, kind, company_id, name, serials, inferred, newest, oldest, middle, geom)
        WITH whole AS (
          SELECT staker, part, ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Transform(ST_UnaryUnion(ST_Collect(g)), 4326)), 3)) AS geom
@@ -79,14 +82,15 @@ async function rebuildGroups(db, { claimantIds = null, serials = null } = {}) {
                 count(DISTINCT serial_number COLLATE "C") FILTER (WHERE inferred)::int AS inferred, max(entered) AS newest, min(entered) AS oldest FROM near GROUP BY 1, 2)
        SELECT $1::int, l.kind, l.company_id, l.name, l.serials, l.inferred, l.newest, l.oldest, ST_PointOnSurface(w.geom), w.geom
          FROM listed l JOIN whole w USING (staker, part)
-        WHERE NOT ST_IsEmpty(w.geom)`,
+        WHERE NOT ST_IsEmpty(w.geom)${scope ? ' RETURNING serials' : ''}`,
       [days]
     );
+    if (scope) note(made.rows);
   }
   await db.query('DROP TABLE near');
   await db.query('DROP TABLE staked');
   if (!claimantIds) await db.query('INSERT INTO app.staking_state (as_of) VALUES ($1) ON CONFLICT (one) DO UPDATE SET as_of = EXCLUDED.as_of', [asOf]);
-  return asOf;
+  return { asOf, regrouped: [...regrouped] };
 }
 
 // After an edit of a company, once the owners of its claims are worked out. Nothing to do before the first sync, or
@@ -97,13 +101,13 @@ async function followGroups(db, claimantIds, serials = null) {
        ${serials ? 'WHERE c.serial_number = ANY ($1)' : 'JOIN claims.claim_holder h USING (serial_number) WHERE h.claimant_id = ANY ($1)'} LIMIT 1`,
     [serials ?? claimantIds, Math.max(...PERIODS)]
   );
-  if (rowCount > 0) await rebuildGroups(db, { claimantIds, serials });
+  return rowCount > 0 ? (await rebuildGroups(db, { claimantIds, serials })).regrouped : [];
 }
 
 function syncStakingGroups(db) {
   return recordSync(db, 'staking_groups', async (source, runId, { finish }) => {
     const result = await inTransaction(db, async () => {
-      const asOf = await rebuildGroups(db);
+      const { asOf } = await rebuildGroups(db);
       const { rows } = await db.query('SELECT days, count(*)::int AS groups, sum(cardinality(serials))::int AS claims FROM app.staking_group GROUP BY days ORDER BY days');
       const merged = {
         read: rows.at(-1)?.claims ?? 0,

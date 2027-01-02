@@ -23,6 +23,8 @@ const { exportCandidate } = require('./export');
 const { createRules } = require('./rules-page');
 const { readActivity, exportActivity, readRow, setFiled, setAlertFiled, noteLook, newCount } = require('./activity');
 const { findNames } = require('./namings');
+const { createAppState } = require('./app-state');
+const { stepsDue } = require('./weekly-start');
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -39,6 +41,7 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
   const commodities = createCommodities(db);
   const cells = createCells(db, arcgis);
   const candidates = createCandidates(db);
+  const appState = createAppState(db);
   const rules = createRules(db, { sync, arcgis: mapArcgis });
   app.disable('x-powered-by');
 
@@ -319,7 +322,7 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
     res.json(await rules.preview(req.body));
   });
 
-  // Saves the settings; the land and the scores follow in a sync of their own.
+  // Saves the settings; the land and the ranked ground follow in a sync of their own.
   app.post('/api/rules', settings, async (req, res) => {
     res.status(202).json(await rules.save(req.body));
   });
@@ -395,17 +398,26 @@ function createApp({ db, sync, tileDb = db, overlayDir = geophysics.DIR, arcgis 
       const recorded = await lastRunAt(db);
       if (recorded && recorded > sync.lastErrorAt) lastError = null;
     }
-    return { running: sync.running || run !== null, run, lastError };
+    return { running: sync.running || run !== null, run, lastError, ...sync.place };
   };
 
   app.get('/api/sync', async (req, res) => {
     res.set('cache-control', 'no-store').json(await syncState());
   });
 
-  app.post('/api/sync', async (req, res) => {
+  // For the bar of every page: see src/app-state.js.
+  app.get('/api/state', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await appState({ syncError: (await syncState()).lastError }));
+  });
+
+  // Reads what is due or failed, with what rests on it; { all: true } reads everything again.
+  app.post('/api/sync', body, async (req, res) => {
     // A sync may also have been started from the command line.
     const { running } = await syncState();
-    if (running || !sync.start()) return res.status(409).json({ error: 'A sync is already running.' });
+    const all = req.body?.all === true;
+    const steps = running || all ? [] : await stepsDue(db, { asked: true });
+    if (!running && !all && steps.length === 0) return res.json({ running: false, nothing: true });
+    if (running || !(all ? sync.start() : sync.start(steps, { byItself: true }))) return res.status(409).json({ error: 'A sync is already running.' });
     res.status(202).json({ running: true });
   });
 

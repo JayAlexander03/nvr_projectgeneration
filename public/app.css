@@ -148,7 +148,8 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #busiest, #largest, #best { list-style: none; margin: 0; padding: 0; }
 #busiest li + li, #largest li + li, #best li + li { border-top: 1px solid var(--line); }
 #busiest button, #largest button, #best button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14px; padding: 4px; }
-#best button, .best-head { display: grid; grid-template-columns: minmax(0, 1fr) 58px 44px; gap: 0 6px; }
+#best button, .best-head { display: grid; grid-template-columns: minmax(0, 1fr) 72px 44px; gap: 0 6px; }
+#best .many { display: block; font-size: 12px; color: var(--muted); }
 #best button { font-size: 13px; padding: 4px 0; align-items: baseline; }
 .best-head[hidden] { display: none; }
 .best-head { margin: 8px 0 2px; font-size: 12px; line-height: 1.25; color: var(--muted); align-items: end; }
@@ -342,11 +343,11 @@ textarea { padding: 8px 10px; resize: vertical; }
 
 /* --------------------------------------------------------- Commodities */
 
-.card-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-.card-head h3 { flex: 1 1 260px; margin: 0; font-size: 18px; }
+.card-order { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 18px; }
+.commodities #list h3 { margin: 0; font-size: 18px; }
 #content #list > section[id] { padding-top: 20px; }
 summary > h2 { display: inline; }
-.card-head button { min-height: 36px; padding: 0 14px; width: auto; }
+.card-order button { min-height: 36px; padding: 0 14px; width: auto; }
 .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; padding: 0; }
 .chips li { display: flex; align-items: center; padding-left: 12px; border: 1px solid var(--line); border-radius: 4px; }
 .chips button { width: auto; text-decoration: underline; }
@@ -405,6 +406,7 @@ summary > h2 { display: inline; }
 
 .bar .badge { display: inline-block; min-width: 1.5em; padding: 0 6px; border-radius: 10px; background: #b3261e; color: #fff;
   font-size: 12.5px; font-weight: 700; text-align: center; line-height: 1.5; }
+#app-updated { flex: 1 0 100%; max-width: none; margin: 0 calc(-1 * max(4vw, 16px)); padding: 8px max(4vw, 16px); background: #b3261e; color: #fff; font-weight: 600; }
 main.activity #choices { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: end; margin: 22px 0 14px; }
 main.activity label:not(.find) { font-size: 14px; font-weight: 600; }
 main.activity #choices label { display: grid; gap: 3px; }
@@ -532,12 +534,12 @@ main.candidates .actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-
 .rules .size a { display: block; font-size: 13.5px; }
 .rules .show-all { margin-top: 8px; padding: 0; text-decoration: underline; width: auto; }
 .rules summary h2 { display: inline; }
-.rules #own { margin-top: 28px; }
+.rules #own, .rules #evidence { margin-top: 28px; }
 .rules .replaced { color: var(--muted); text-decoration: line-through; }
 .rules tr.changed { background: var(--wood); }
 .rules .lock { font-weight: 600; color: var(--muted); }
 .rules .lock::before { content: "🔒 "; }
-.rules .tag.basis.draft, .rules .tag.basis.doubt { color: var(--red); }
+.rules .tag.basis.doubt { color: var(--red); }
 .rules .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .rules label.check { cursor: pointer; margin-top: 6px; }
 .undecided { border-left: 4px solid var(--contour); padding: 4px 0 4px 16px; margin: 16px 0; }

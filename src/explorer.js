@@ -3,7 +3,7 @@
 
 const { CLAIMS_DAY } = require('./claims-day');
 const { getSetting } = require('./sync/run');
-const { readCellScores, countsFor, whyNotFor, showsUncounted, scoredAt } = require('./scores');
+const { readCellScores, countsFor, whyNotFor, showsUncounted } = require('./scores');
 const { isBuilt } = require('./sync/targets');
 const { readRanked, readEvidenceRules, possibleEvidence, closeAsOf, rankedGround, PERIODS } = require('./ranked');
 const { readStakingSetup } = require('./staking');
@@ -12,6 +12,7 @@ const { readFallingSetup, fallingAt } = require('./falling-open');
 const { mappedStates } = require('./sync/cell-minerals');
 const { PATENT_STATES } = require('./sync/mineral-estate');
 const { UNMAPPED, unmappedOn } = require('./unmapped');
+const { namedOn } = require('./named-claims');
 const { near, GRID } = require('./sync/scores');
 const { labelOf } = require('./rules-page');
 const { TESTED, FAILED, UNTESTED } = require('./sync/geochem');
@@ -63,7 +64,7 @@ async function readSetup(db) {
   return {
     inDeposits,
     commodities: commodities.rows,
-    ranked: { built: await isBuilt(db), asOf: await closeAsOf(db), found: await rankedGround(db), periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), rules: await readEvidenceRules(db), possible: await possibleEvidence(db) },
+    ranked: { built: await isBuilt(db), asOf: await closeAsOf(db), found: await rankedGround(db), periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), leastStaking: Number(await getSetting(db, 'activity_least_claims')), rules: await readEvidenceRules(db), possible: await possibleEvidence(db) },
     staking: await readStakingSetup(db),
     past: await readPastSetup(db),
     falling: await readFallingSetup(db),
@@ -80,14 +81,13 @@ async function readSetup(db) {
     extent: extent.west === null ? null : [extent.west, extent.south, extent.east, extent.north],
     layers: layerList(),
     version: await dataVersion(db), // in the tile addresses, so the browser drops its own copies too
-    scored: await scoredAt(db),
     // Of those of `patentStates` only what a land patent proves is known.
     mineralStates: (await mappedStates(db)).filter((s) => !PATENT_STATES.includes(s)), patentStates: (await mappedStates(db)).filter((s) => PATENT_STATES.includes(s)),
     geochem: { tested: TESTED, failed: FAILED, untested: UNTESTED, dots: (await db.query('SELECT EXISTS (SELECT 1 FROM app.sample_far) AS yes')).rows[0].yes },
     sampled: (await db.query('SELECT EXISTS (SELECT 1 FROM app.township_geochem) AS yes')).rows[0].yes,
     claims: { ...claims, asOf },
     withdrawalsWithoutShape: hidden,
-    // What is high among the analyses shown beside the scores, per mineral with enough of them.
+    // What is high among the analyses shown, per mineral with enough of them.
     assayLevels: Object.fromEntries((await db.query('SELECT mineral_code, high::text::float8 AS high, top::text::float8 AS top FROM app.assay_level' /* the decimals a tile holds */)).rows.map((r) => [r.mineral_code, { high: r.high, top: r.top }])),
   };
 }
@@ -148,7 +148,7 @@ const TYPE_NAME = `
 // Lets an index find the points: the test of near() starts from the point, which none can serve. No covered state reaches 50 north.
 const around = (geom, km) => `ST_Expand(${geom}, ${km} / (111.195 * cos(radians(50))) * 1.01, ${km} / 111.195 * 1.01)`;
 
-// The known deposits near a section, for the commodities shown: beside the scores, never in them.
+// The known deposits near a section, for the commodities shown.
 async function nearbyDeposits(db, sectionId, km) {
   const { rows } = await db.query(
     `SELECT x.* FROM (
@@ -164,8 +164,8 @@ async function nearbyDeposits(db, sectionId, km) {
   return rows;
 }
 
-// The mineral records near a section, inside it first: per commodity the ten nearest that give it its mineral
-// part, then the five nearest that are only shown, with the reason.
+// The mineral records near a section, inside it first: per commodity the ten nearest that count, with
+// how many count in all, then the five nearest that are only shown, with the reason.
 async function nearbyMinerals(db, sectionId, km) {
   const { rows } = await db.query(
     `WITH found AS MATERIALIZED (
@@ -178,10 +178,10 @@ async function nearbyMinerals(db, sectionId, km) {
        UNION ALL
        SELECT c.code, ${whyNotFor('m', 'c')}, m.* FROM found m JOIN app.commodity_shown c ON ${showsUncounted('m', 'c')}
      )
-     SELECT commodity, "whyNot", dep_id AS id, site_name AS name, dev_status AS status, url, note, g.geology, g.source AS "geologySource", coalesce(deposit_kind, repeat_kind) AS deposit, km::float8 AS km,
+     SELECT commodity, "whyNot", total::int, dep_id AS id, site_name AS name, dev_status AS status, url, note, g.geology, g.source AS "geologySource", coalesce(deposit_kind, repeat_kind) AS deposit, km::float8 AS km,
             (SELECT s.title FROM meta.source s WHERE s.code = r.source_code) AS source,
             coalesce(all_commodities, (SELECT string_agg(x.name, ', ' ORDER BY x.line, x.name) FROM geo.mrds_commodity x WHERE x.dep_id = r.dep_id)) AS commodities
-       FROM (SELECT *, row_number() OVER (PARTITION BY commodity, "whyNot" IS NULL ORDER BY km, dep_id) AS place FROM rated) r
+       FROM (SELECT *, row_number() OVER (PARTITION BY commodity, "whyNot" IS NULL ORDER BY km, dep_id) AS place, count(*) OVER (PARTITION BY commodity, "whyNot" IS NULL) AS total FROM rated) r
        LEFT JOIN LATERAL (
          -- The geology stands on Utah's own record, and another list's record of the same mine may be the one shown.
          SELECT o.geology, (SELECT s.title FROM meta.source s WHERE s.code = o.source_code) AS source FROM geo.mrds o
@@ -189,7 +189,7 @@ async function nearbyMinerals(db, sectionId, km) {
       WHERE place <= CASE WHEN "whyNot" IS NULL THEN 10 ELSE 5 END ORDER BY commodity, "whyNot" IS NOT NULL, place`,
     [sectionId, km]
   );
-  return rows;
+  return { list: rows.map(({ total, ...r }) => r), counted: new Map(rows.filter((r) => r.whyNot === null).map((r) => [r.commodity, r.total])) };
 }
 
 // The geochemistry of a section: the figure of its township, and the samples near it. Of a point where there is no section, the samples only.
@@ -453,7 +453,9 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
       args
     )
   ).rows;
-  const scores = section ? await readCellScores(db, 'section', named) : null;
+  const km = Number(await getSetting(db, 'nearby_km'));
+  const minerals = section ? await nearbyMinerals(db, section.section_id, km) : { list: [] };
+  const scores = section ? await readCellScores(db, section.section_id, km, minerals.counted) : null;
   // The owner's settings from the Rules page that decide anything here.
   const rules = await rulesAt(db, area, args);
   // The open ones are mostly Status Records, dozens to a section: counted, with the first few named.
@@ -508,20 +510,22 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
     },
     claims: await withHolders(db, claims.rows),
     placedClaims: await withHolders(db, placed.rows),
+    // Of the whole section, also for a quarter: a claim whose text names another quarter is no less in doubt.
+    namedClaims: section ? await withHolders(db, await namedOn(db, named)) : [],
     scores,
     ranked,
     candidates,
     estate: { mapped, byPatents, classes: estate, under },
-    geochem: await readGeochem(db, section, ...askedWhole, Number(await getSetting(db, 'nearby_km')), sample),
-    minerals: section ? await nearbyMinerals(db, section.section_id, scores.nearbyKm) : [],
-    deposits: section ? await nearbyDeposits(db, section.section_id, scores.nearbyKm) : [],
-    assays: section ? await nearbyAssays(db, section.section_id, scores.nearbyKm) : {},
-    reports: section ? await nearbyReports(db, section.section_id, scores.nearbyKm) : [],
+    geochem: await readGeochem(db, section, ...askedWhole, km, sample),
+    minerals: minerals.list,
+    deposits: section ? await nearbyDeposits(db, section.section_id, km) : [],
+    assays: section ? await nearbyAssays(db, section.section_id, km) : {},
+    reports: section ? await nearbyReports(db, section.section_id, km) : [],
     potential: section ? await potentialOf(db, section.section_id) : [],
     past: section ? await pastOf(db, named) : null,
     falling: await fallingAt(db, ground, args, quarter ? (geom) => `ST_Area(ST_Intersection(${geom}, a.geom)::geography) >= ${MIN_OVERLAP} AND ${countsOn(geom)}` : undefined),
     rocks: await rocksAt(db, area, args, clicked, argsWithPoint, share, kept),
-    surveyPlaces: await nearbyPlaces(db, ...askedWhole, scores?.nearbyKm ?? Number(await getSetting(db, 'nearby_km'))),
+    surveyPlaces: await nearbyPlaces(db, ...askedWhole, km),
     districts: await districtsOf(db, ...askedWhole),
   };
 }

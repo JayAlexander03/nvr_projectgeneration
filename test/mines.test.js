@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connect } = require('../src/db');
-const { SOURCES, syncMines, markMineRepeats } = require('../src/sync/mines');
+const { SOURCES, syncMines, syncMineRepeats, markMineRepeats } = require('../src/sync/mines');
 const { syncMrds } = require('../src/sync/mrds');
 const { countsFor, showsUncounted } = require('../src/scores');
 const { createScratchDatabase } = require('./helpers/scratch-database');
@@ -61,7 +61,9 @@ const serves = (layers, { lost = 0, unlisted = 0 } = {}) => {
     },
   };
 };
-const load = (code, ...layers) => syncMines(code)(db, serves(layers));
+// Each list, and then which of all the records are of one mine, as a sync does it.
+const thenRepeats = async (run) => { const r = await run; await syncMineRepeats(db); return r; };
+const load = (code, ...layers) => thenRepeats(syncMines(code)(db, serves(layers)));
 const stored = async (code) => Object.fromEntries((await rows(
   `SELECT m.dep_id, m.site_name AS name, m.dev_status AS status, m.state, m.note, m.duplicate_of AS twin,
           (SELECT string_agg(c.code || CASE WHEN c.counts THEN '' ELSE ' ' || c.why_not END, ', ' ORDER BY c.code) FROM geo.mrds_commodity c WHERE c.dep_id = m.dep_id) AS holds
@@ -153,7 +155,7 @@ test("Idaho's placers and fluorine in phosphate rock are shown, not counted", as
   const first = (await stored('mines_id'))['id:A1'];
   assert.deepEqual([first.name, first.status], ['Bear Creek', 'Producer']);
   assert.match(first.note, /Also called: Big Bear/);
-  const { message } = (await rows('SELECT message FROM meta.sync_run ORDER BY id DESC LIMIT 1'))[0];
+  const { message } = (await rows('SELECT message FROM meta.sync_run WHERE source_code <> $1 ORDER BY id DESC LIMIT 1', ['mine_repeats']))[0];
   assert.match(message, /7 records kept, of 5 minerals; 4 are placers/);
   assert.match(message, /4 are shown but not counted for one mineral or more/);
 });
@@ -199,7 +201,7 @@ test('USMIN: one record per deposit, its middle point, without the districts', a
   assert.deepEqual(Object.keys(all), ['usmin:NV1']);
   assert.deepEqual([all['usmin:NV1'].name, all['usmin:NV1'].holds], ['Hall Group', 'REE, TH']);
   assert.match(all['usmin:NV1'].note, /One of 4 points the USGS gives for this deposit, the farthest 1.5 km away\. Position: Center of pit\./);
-  assert.match((await rows('SELECT message FROM meta.sync_run'))[0].message, /1 record of them has no usable position/);
+  assert.match((await rows('SELECT message FROM meta.sync_run WHERE source_code <> $1', ['mine_repeats']))[0].message, /1 record of them has no usable position/);
 });
 
 test('Montana is put together by mine, Nevada leaves out its old map, Colorado is read from coordinates', async () => {
@@ -273,7 +275,7 @@ const sheetOf = (sheet, lines, titles = NM_TITLES) => {
   });
 };
 const mine = (id, present, { deposit = 'pegmatite', produced = 'none', system = 'NAD27', name = 'Mine ' + id, lon = -115, usgs = null } = {}) => [id, name, '39.05', String(lon), system, 'est topo', produced, present, 'inactive', 'pits', null, deposit, null, usgs];
-const loadFiles = (ree, w, li) => syncMines('mines_nm_lists', { read: async (url) => (/REE_mines/.test(url) ? ree : /Tugnsten/.test(url) ? w : /Lithium/.test(url) ? li : assert.fail(url)) })(db, null);
+const loadFiles = (ree, w, li) => thenRepeats(syncMines('mines_nm_lists', { read: async (url) => (/REE_mines/.test(url) ? ree : /Tugnsten/.test(url) ? w : /Lithium/.test(url) ? li : assert.fail(url)) })(db, null));
 
 test("New Mexico's three files are one list, moved from NAD27, and join the mine of the same number", async () => {
   await load('mines_nm', [row([-115.02, LAT], { Mine_Id: 'A', Mine_Name: 'Other name', Commodities_Present_not_Produced: 'U' })], [], [], [], []);
@@ -318,6 +320,9 @@ test('a metal of an area counts only where no mine beside it counts for it, and 
   await mrds('M1', 'Elkhorn', at(0), ['Silver']);
   await mrds('M2', 'Smith', at(300), ['Lead', 'Zinc']);
   await load('mines_co_aml', [row(at(100), { FID: 1, UniqueID: '1', SITENAME_1: 'ELKHORN MINE', HTYPE: 'adit', COMMOD: 'metals', COMMOD_T: 'AG,PB,CU' })]);
+  assert.deepEqual([(await stored('mines_co_aml'))['aml:1'].twin, await holds('mines_co_aml')], ['M1', { 'aml:1': 'AG, CU, PB beside' }]);
+  // Read again, a list keeps its marks until the repeats are marked anew.
+  await syncMines('mines_co_aml')(db, serves([[row(at(100), { FID: 1, UniqueID: '1', SITENAME_1: 'ELKHORN MINE', HTYPE: 'adit', COMMOD: 'metals', COMMOD_T: 'AG,PB,CU' })]]));
   assert.deepEqual([(await stored('mines_co_aml'))['aml:1'].twin, await holds('mines_co_aml')], ['M1', { 'aml:1': 'AG, CU, PB beside' }]);
   await db.query("DELETE FROM geo.mrds WHERE dep_id = 'M2'");
   await markMineRepeats(db);
@@ -548,6 +553,8 @@ test('a new load of MRDS keeps the other records and joins them again', async ()
   await load('mines_id', [idaho('D1', 'One', 'rare-earths', at(0)), idaho('D2', 'Two', 'fluorite', at(5000))]);
   const points = [site('10000001', 'A', at(100)), site('10000002', 'B', at(5000)), site('10000003', 'C', at(20000))];
   await syncMrds(db, usgs(points));
+  const marked = await syncMineRepeats(db);
+  assert.match(marked.message, /^1 records? repeats? a mine/);
   assert.deepEqual(await twins(), { 'id:D1': '10000001' }); // B is phosphate rock
   assert.deepEqual((await rows('SELECT dep_id, counts, why_not FROM geo.mrds_commodity WHERE name = $1 ORDER BY 1', [F])).map((r) => Object.values(r)), [['10000002', false, 'phosphate'], ['10000003', true, null], ['id:D2', true, null]]);
   const run = (await rows("SELECT rows_new, message FROM meta.sync_run WHERE source_code = 'usgs_mrds'"))[0];

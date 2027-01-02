@@ -7,7 +7,7 @@ const { connect, createPool } = require('../src/db');
 const { createApp } = require('../src/app');
 const { liftRules, underRules, applyPending } = require('../src/land-rules');
 const { syncLandRules } = require('../src/sync/land-rules');
-const { syncAvailability } = require('../src/sync/scores');
+const { syncTargets } = require('../src/sync/targets');
 const { STEPS } = require('../src/sync/steps');
 const { stepsDue } = require('../src/weekly-start');
 const { LOCK_KEY } = require('../src/sync/run');
@@ -38,7 +38,8 @@ async function send(path, method = 'GET', body) {
 const change = (layer, category, setting, more = {}) => ({ layer, category, setting, ...more });
 const apply = async (...changes) => { const r = await send('/api/rules', 'POST', { changes }); assert.equal(r.status, 202, JSON.stringify(r.data)); return r.data; };
 const work = () => syncLandRules(db);
-const open = async (id) => (await rows("SELECT avail_metal AS m FROM app.cell_land WHERE grid_level = 'section' AND cell_id = $1", [id]))[0].m;
+// Percent of a section that is likely open to metals, as it is ranked.
+const open = async (id) => Number((await rows('SELECT coalesce(100 * (SELECT sum(acres) FROM app.section_open WHERE section_id = s.section_id) / (ST_Area(s.geom::geography) / 4046.8564224), 0) AS m FROM land.section s WHERE section_id = $1', [id]))[0].m);
 
 test.before(async () => {
   scratch = await createScratchDatabase('landrules');
@@ -60,7 +61,7 @@ test.after(async () => {
 test.beforeEach(async () => {
   started.length = 0;
   sync.running = false;
-  await db.query(`TRUNCATE land.state, land.township, land.section, land.surface, land.designation, land.withdrawal, app.cell_land, app.cell_minerals, app.cell_mrds, app.section_evidence, app.township_score_history,
+  await db.query(`TRUNCATE land.state, land.township, land.section, land.surface, land.designation, land.withdrawal, app.section_open, app.section_link, app.section_target, app.section_close, app.open_manager, app.cell_minerals, app.section_evidence, geo.mrds,
                   app.land_rule, app.land_rule_batch, app.land_rule_change, app.land_area, app.land_rule_size, meta.sync_run CASCADE`);
   await db.query("UPDATE app.land_rule_state SET revision = 0, applied = 0, land_states = '{}', mineral_states = '{}'");
   await db.query(`INSERT INTO land.state VALUES ('NV', 'Nevada', ${box(-120, 35, 6, 7)}), ('UT', 'Utah', ${box(-114, 37, 5, 5)})`);
@@ -80,10 +81,10 @@ test.beforeEach(async () => {
     ('BLM', 'W2', 'Asked for', '231201', 'Pending', 'UT', now(), now(), ${box(-113, 39, 0.001, 0.01)}),
     ('BLM', 'CACA105843824', 'El Mirage', '231201', 'Authorized', 'NV', now(), now(), ${box(-117, 39.009, 0.001)})`);
   await db.query('SELECT land.apply_withdrawal_rules()');
-  await db.query(`INSERT INTO app.cell_mrds SELECT 'section', section_id, 'au', 3, 90 FROM land.section`);
-  await db.query("INSERT INTO app.section_evidence SELECT section_id, 'au', 1 FROM land.section");
-  for (const source of new Set([...STEPS.availability.after.map((s) => STEPS[s].source)])) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
-  await syncAvailability(db);
+  await db.query(`INSERT INTO geo.mrds (dep_id, site_name, dev_status, geom) SELECT section_id, section_id, 'Producer', ST_Centroid(geom) FROM land.section`);
+  await db.query("INSERT INTO geo.mrds_commodity (dep_id, line, name, code, importance) SELECT section_id, 1, 'Gold', 'AU', 'Primary' FROM land.section");
+  for (const source of new Set([...STEPS.targets.after.filter((s) => s !== 'rules').map((s) => STEPS[s].source)])) await db.query("INSERT INTO meta.sync_run (source_code, status, finished_at) VALUES ($1, 'ok', now())", [source]);
+  await syncTargets(db);
 });
 
 const snapshot = async () => JSON.stringify([
@@ -91,7 +92,7 @@ const snapshot = async () => JSON.stringify([
   await rows('SELECT id, kind, name, closes_land, plat_note, ST_AsText(geom) AS g, was, geom_full, rule_id FROM land.designation ORDER BY id'),
   await rows('SELECT id, case_number, effect, effect_basis, plat_note, plat_effect, ST_AsText(geom) AS g, was, geom_full, rule_id FROM land.withdrawal ORDER BY id')]);
 
-test('National, then State, then Special: the narrower setting decides, and only the states touched are scored again', async () => {
+test('National, then State, then Special: the narrower setting decides, and only the states touched are worked out again', async () => {
   for (const [id, m] of [['N1', 98], ['N2', 0], ['N4', 0], ['N5', 50], ['N6', 0], ['U1', 0]]) near(await open(id), m, id);
   const { states } = await apply(change('designation', 'acec', 'open'));
   assert.deepEqual(states, ['NV', 'UT']);
@@ -100,11 +101,10 @@ test('National, then State, then Special: the narrower setting decides, and only
   near(await open('N2'), 100); near(await open('N6'), 100); near(await open('U1'), 90);
 
   assert.deepEqual((await apply(change('designation', 'acec', 'closed', { state: 'NV' }))).states, ['NV']);
-  const before = (await rows("SELECT xmin::text AS x FROM app.cell_land WHERE cell_id = 'U1'"))[0].x;
+  const before = (await rows("SELECT xmin::text AS x FROM app.section_open WHERE section_id = 'U1'"))[0].x;
   await work();
   near(await open('N2'), 0); near(await open('N6'), 0); near(await open('U1'), 90);
-  assert.equal((await rows("SELECT xmin::text AS x FROM app.cell_land WHERE cell_id = 'U1'"))[0].x, before, 'Utah was not scored again');
-  assert.equal((await rows('SELECT count(*)::int AS n FROM app.cell_land'))[0].n, 10);
+  assert.equal((await rows("SELECT xmin::text AS x FROM app.section_open WHERE section_id = 'U1'"))[0].x, before, 'Utah was not worked out again');
 
   await apply(change('designation', 'acec', 'open', { item: 'Gamma' }));
   await work();
@@ -274,10 +274,38 @@ test('a preview says what a change would do and changes nothing', async () => {
   assert.equal(started.length, 0);
   // And it is what happens.
   await apply(change('designation', 'acec', 'open'));
-  const total = async () => Number((await rows("SELECT sum(avail_metal) AS m FROM app.cell_land WHERE grid_level = 'section'"))[0].m);
+  const total = async () => Number((await rows('SELECT sum(acres) AS m FROM app.section_open'))[0].m);
   const was = await total();
   await work();
-  near(await total() - was, 290);
+  assert.ok(Math.abs(await total() - was - data.acres.metal.gained) < 2, 'as foretold');
+});
+
+test('a preview counts ground beside claims as it is ranked: what the claims leave', async () => {
+  // BLM names only the section for it: it uses its own acres of the ACEC Alpha and leaves the rest.
+  await db.query("INSERT INTO claims.claim (serial_number, claim_type, disposition, is_open, geo_state, blm_created, first_seen, last_seen, acres) VALUES ('NV1', 'lode', 'Active', true, 'NV', now(), now(), now(), 20.66)");
+  await db.query(`INSERT INTO claims.claim_placement (serial_number, section_id, basis, reading, geom) VALUES ('NV1', 'N2', 'listed_section', 'as_written', ${box(-116.99, 39, 0.01)})`);
+  const preview = () => send('/api/rules/preview', 'POST', { changes: [change('designation', 'acec', 'open', { item: 'Alpha' })] });
+  try {
+    await syncTargets(db);
+    const acres = Number((await rows("SELECT ST_Area(geom::geography) / 4046.8564224 AS a FROM land.section WHERE section_id = 'N2'"))[0].a);
+    const { data } = await preview();
+    assert.ok(Math.abs(data.acres.metal.gained - (acres - 20.66)) < 2, data.acres.metal.gained + ' of ' + acres);
+    assert.equal(data.ground.find((g) => g.code === 'au').gained, 1);
+    // Before the first ranking everything would seem gained.
+    await db.query("DELETE FROM meta.sync_run WHERE source_code = 'cell_targets'");
+    const early = await preview();
+    assert.equal(early.status, 409);
+    assert.match(early.data.error, /not ranked yet/);
+  } finally {
+    await db.query('TRUNCATE claims.claim, claims.claim_placement CASCADE');
+  }
+});
+
+test('ranking all the ground takes a saved setting along, when the step for it was cut off', async () => {
+  await apply(change('designation', 'acec', 'open', { item: 'Alpha' }));
+  await syncTargets(db);
+  near(await open('N2'), 100);
+  assert.deepEqual((await rows('SELECT revision, applied, land_states FROM app.land_rule_state'))[0], { revision: 1, applied: 1, land_states: [] });
 });
 
 test('history and undo: in order, and an area taken off comes back', async () => {

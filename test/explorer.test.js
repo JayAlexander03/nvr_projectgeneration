@@ -275,6 +275,22 @@ test('reports on the quarter section clicked, where the section has regular quar
   }
 });
 
+test('the report lists claims that name the section and are drawn elsewhere', async () => {
+  const read = async () => (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
+  const before = await read();
+  assert.deepEqual(before.namedClaims, []);
+  await pool.query(`INSERT INTO claims.claim (serial_number, claim_name, claim_type, disposition, is_open, geo_state, first_seen, last_seen, geom) VALUES ('NVAWAY', 'AWAY 1', 'lode', 'Active', true, 'NV', now(), now(), ${box(-116.5, 39, 0.005, 0.005)})`);
+  try {
+    await pool.query("INSERT INTO claims.claim_named_section VALUES ('NVAWAY', $1, 4200)", [before.section.section_id]);
+    const after = await read();
+    assert.deepEqual(after.namedClaims.map((n) => [n.serial_number, n.claim_name, n.metres, n.holders.length]), [['NVAWAY', 'AWAY 1', 4200, 0]]);
+    assert.deepEqual([after.claims, after.ranked], [before.claims, before.ranked], 'nothing else changes');
+  } finally {
+    await pool.query("DELETE FROM claims.claim WHERE serial_number = 'NVAWAY'");
+    await pool.query("DELETE FROM claims.claim_named_section WHERE serial_number = 'NVAWAY'");
+  }
+});
+
 test('reports mineral ownership and geochemistry beside the scores', async () => {
   const read = async () => (await fetch(base + '/api/explorer/place?lon=-116.997&lat=39.003')).json();
   let place = await read();

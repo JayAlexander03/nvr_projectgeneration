@@ -360,28 +360,28 @@ function card(c, place) {
     });
   });
 
-  return el('section', { id: 'c-' + c.code, ariaLabel: c.name },
-    el('div', { className: 'card-head' },
-      el('h3', {}, (place + 1) + '. ' + c.name, c.isCritical ? critical() : null),
+  const order = el('div', { className: 'card-order' },
       el('button', { type: 'button', className: 'quiet', disabled: place === 0, ariaLabel: 'Move ' + c.name + ' up', onclick: () => move(-1) }, 'Up'),
       el('button', { type: 'button', className: 'quiet', disabled: place === data.commodities.length - 1, ariaLabel: 'Move ' + c.name + ' down', onclick: () => move(1) }, 'Down'),
       el('button', { type: 'button', className: 'quiet', disabled: data.commodities.length === 1, ariaLabel: 'Remove ' + c.name, onclick: () => change(c.code, 'Removing ' + c.name + '.', async () => {
         await ask('/api/commodities/' + c.code, 'DELETE');
         drafts.delete(c.code);
         return c.name + ' is no longer followed. ' + (c.candidates > 0 ? 'Its candidates stay, and it stays on the Explorer for them. ' : '') + 'Its settings are kept: add it again here whenever you like.';
-      }, 'add') }, 'Remove')),
+      }, 'add') }, 'Remove'));
+  return el('section', { id: 'c-' + c.code, ariaLabel: c.name },
+    el('h3', {}, (place + 1) + '. ' + c.name, c.isCritical ? critical() : null),
     el('p', { className: 'note' }, count(c.records) + ' mineral records. ' + (c.holdingNote ? c.holdingNote + ' ' : '') + (['lease', 'sale'].includes(c.holding) ? '' : c.metalsDoubt ? 'Land closed except to metals counts as open to it, with a warning. ' + c.metalsDoubt : c.isMetal
       ? 'A metal: land closed except to metals is open to it.' : 'Not a metal: land closed except to metals is closed to it.')),
     said,
-    el('details', { open: opened.has(c.code) || Boolean(draft), ontoggle: (event) => { if (event.target.open) opened.add(c.code); else opened.delete(c.code); } }, el('summary', {}, 'Names that count'), form));
+    el('details', { open: opened.has(c.code) || Boolean(draft), ontoggle: (event) => { if (event.target.open) opened.add(c.code); else opened.delete(c.code); } }, el('summary', {}, 'Names that count, order and removal'), form, order));
 }
 
 function draw() {
   const d = data;
-  $('summary').textContent = d.commodities.length + ' commodities, in order of priority. ' + (d.at.prospectivity
-    ? 'Ground was last scored in the sync of ' + dateFormat.format(new Date(d.at.prospectivity)) + '.' : 'Ground has not been scored yet: run a sync from Data health.');
-  $('how-prospect').textContent = 'Ranked ground on the Explorer goes by evidence within ' + d.evidenceKm + ' km: a mineral record, geochemistry and a known deposit each count once, yes or no. What counts is set on the Rules page. ' +
-    'The other ranking, closeness to recent claims, is the same for every commodity, since claims name none.';
+  $('summary').textContent = d.commodities.length + (d.commodities.length === 1 ? ' commodity. ' : ' commodities. ') + (d.at.ranked
+    ? 'Ranked ground was last worked out on ' + dateFormat.format(new Date(d.at.ranked)) + '.' : 'Ground is not ranked yet: run a sync from Data health.');
+  $('how-prospect').replaceChildren('Ranked ground on the Explorer goes by evidence within ' + d.evidenceKm + ' km: a mineral record, geochemistry and a known deposit each count once, yes or no. ', el('a', { href: '/rules.html#evidence' }, 'What counts'), ' is set on the Rules page. ' +
+    'The other ranking, closeness to recent claims, is the same for every commodity, since claims name none.');
   $('how-available').textContent = 'The mineral records are USGS MRDS, which stopped being updated in 2011, and the newer USGS and state lists; Arizona and California have no list of their own. ' +
     'Records that are shown but do not count, such as the black sands of Idaho\'s own list, fluorine in phosphate rock and samples of ordinary ground, are left out of the numbers of records above.';
   $('mrds-names').replaceChildren(...d.names.map((n) => el('option', { value: n.name })));

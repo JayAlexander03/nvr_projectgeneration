@@ -10,7 +10,8 @@ const LOCK_KEY = 7205001; // arbitrary, identifies "a sync is running"
 // last step inside it, so the data and the record of the run are saved together.
 // `progress(read, expected)` updates the record while the source is being read.
 // Held by a whole sync process, from its first step to its last, so that two never share the work.
-const PROCESS_KEY = 7205002;
+// 7205002 is taken: it guards edits of candidates (src/candidates.js).
+const PROCESS_KEY = 7205003;
 
 async function recordSync(db, sourceCode, work) {
   const source = (

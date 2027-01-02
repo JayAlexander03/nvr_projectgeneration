@@ -12,7 +12,7 @@ const { RING } = require('./sync/targets');
 const EXTENT = 4096;
 const BUFFER = 64;
 
-// The scores of a cell as tile attributes: s_metal and s_nonmetal for private land over federal minerals
+// The figures of a cell as tile attributes: s_metal and s_nonmetal for private land over federal minerals
 // (missing where minerals are not mapped).
 const scoreColumns = (level, id) => `
   (SELECT jsonb_build_object('s_metal', round(e.split_metal)::int, 's_nonmetal', round(e.split_nonmetal)::int)
@@ -268,7 +268,7 @@ const LAYERS = {
     sql: (shape) => `SELECT ${shape('e.geom')} AS geom, e.class
                        FROM land.mineral_estate e, tile WHERE e.class <> 'none' AND e.geom && tile.box`,
   },
-  // Analyses shown beside the scores: v_au ... in ppm for each commodity shown, 0 where it was looked for and not found.
+  // Analyses of rock and other samples: v_au ... in ppm for each commodity shown, 0 where it was looked for and not found.
   // Of something worked up before it was analysed, the grade says nothing of the ground, so that counts as 0 too.
   assays: {
     minzoom: 8, detailFrom: 8,
@@ -348,7 +348,7 @@ function tileQuery(name, z) {
             FROM (${layer.sql(shape, z)}) AS row WHERE row.geom IS NOT NULL`;
 }
 
-// Changes when a sync has finished or an edit has changed a score.
+// Changes when a sync has finished or an edit has changed what the map draws.
 // The day is part of it: a payment is overdue from the day after it was due. So is the make of the tiles: raise it when what they
 // hold changes, or a browser goes on with its own copies of before.
 const MAKE = 3;
@@ -358,7 +358,7 @@ const dataVersion = async (db) => (
 
 // Builds tiles and keeps the latest ones in memory. `db` should allow as many
 // connections as `concurrent`. A cached tile is dropped once a later sync has
-// finished or an edit has changed a score, checked at most every `checkMs`.
+// finished or an edit has changed the map, checked at most every `checkMs`.
 function createTiles(db, { maxBytes = 96 * 1024 * 1024, concurrent = 4, checkMs = 10000 } = {}) {
   const cache = new Map(); // key -> Buffer, oldest first
   const pending = new Map(); // key -> { build: Promise, readers: [wanted] }

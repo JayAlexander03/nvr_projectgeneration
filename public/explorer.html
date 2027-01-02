@@ -93,10 +93,8 @@
         <label for="near">Only near new claims</label>
         <select id="near"><option value="0">No, show all evidence</option><option value="4">Touching them</option><option value="3">Up to 1 km away</option><option value="2">Up to 2.5 km away</option><option value="1">Up to 5 km away</option></select>
       </div>
-      <div id="days-box">
-        <label for="rank-days">Claims entered in the last</label>
-        <select id="rank-days"><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">12 months</option></select>
-      </div>
+      <label for="rank-days">Claims entered in the last</label>
+      <select id="rank-days"><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">12 months</option></select>
       <ul class="key scores" id="ranked-key"></ul>
       <div class="check-here"></div>
       <p id="ranked-note" class="note"></p>
@@ -105,8 +103,8 @@
         <label for="least">Room for at least this many claims</label>
         <input id="least" type="number" min="1" step="1">
         <div id="extras">
-          <label class="layer"><input type="checkbox" id="top"> Only the strongest evidence</label>
-          <label class="layer"><input type="checkbox" id="carried"> Also ground with carried samples alone</label>
+          <label class="layer"><input type="checkbox" id="top"> Only ground with every kind of evidence</label>
+          <label class="layer"><input type="checkbox" id="carried"> Also ground with <span id="carried-kinds"></span></label>
           <label class="layer"><input type="checkbox" id="shut"> Also ground that is not open</label>
           <details class="group" id="also" data-panel="also">
             <summary>Other commodities <span class="on-count" id="also-count"></span></summary>
@@ -117,7 +115,7 @@
       </details>
       <div id="best-box" hidden>
         <h2 class="small" id="best-title">Best blocks in view</h2>
-        <p id="best-head" class="best-head" hidden><span>Block</span><span title="How far the nearest new claims lie">New claims</span><span title="Full lode claims of 20.66 acres that fit">Room for claims</span></p>
+        <p id="best-head" class="best-head" hidden><span>Block</span><span></span><span title="Full lode claims of 20.66 acres that fit">Room for claims</span></p>
         <ol id="best" aria-labelledby="best-title"></ol>
         <p id="best-note" class="note" role="status"></p>
       </div>
@@ -273,9 +271,9 @@
           <li><span class="swatch withdrawn"></span>Closed to claims</li>
           <li><span class="swatch metals"></span><span id="metals-key">Closed except to metals</span></li>
         </ul>
-        <label class="layer"><input type="checkbox" data-group="plat-check" checked> Check before staking</label>
+        <label class="layer"><input type="checkbox" data-group="plat-check" checked> May not be open</label>
         <ul class="key" data-for="plat-check">
-          <li><span class="swatch plat-check"></span><span>May not be open, even where it counts as open: check the Master Title Plat. <span data-from="10">Zoom in to see them.</span></span></li>
+          <li><span class="swatch plat-check"></span><span>Even where it counts as open: check the Master Title Plat. <span data-from="10">Zoom in to see them.</span></span></li>
         </ul>
         <label class="layer"><input type="checkbox" data-group="open-withdrawals"> Withdrawals that leave land open</label>
         <ul class="key" data-for="open-withdrawals">
@@ -321,7 +319,7 @@
           <li><span class="fault-line young"></span><span>Moved in the last 2.6 million years. <span data-from="6">Zoom in to see them.</span> <span data-from="9">Closer in, with names.</span></span></li>
         </ul>
       </details>
-      <details class="group" data-panel="geochemistry" open>
+      <details class="group" data-panel="geochemistry">
         <summary>Geochemistry <span class="on-count"></span></summary>
         <label class="layer"><input type="checkbox" data-group="samples"> <span id="samples-name">Samples</span></label>
         <div id="samples-box" class="under">

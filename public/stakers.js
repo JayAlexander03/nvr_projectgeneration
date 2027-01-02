@@ -11,7 +11,6 @@ export function doubtOf({ reviewStatus, identityNote }) {
 export const SHOWS = {
   all: () => true,
   tracked: (s) => Boolean(s.companyId) && s.tier !== 'untracked',
-  review: (s) => s.reviewStatus === 'provisional',
   doubt: (s) => doubtOf(s) !== null,
   untracked: (s) => !s.companyId && !s.ruled,
 };
@@ -56,9 +55,9 @@ const cell = (value) => {
 const periodText = (days) => (days === 365 ? '12 months' : days + ' days');
 // Every row the choices leave, and Private Individuals as the last line.
 export function stakersCsv(data, ranked) {
-  const head = ['Rank', 'Staker', 'Tier', 'Ticker', 'Exchange', 'Market capitalization, US$', 'Figure read on', 'New claims, ' + periodText(data.days), 'New claims, ' + periodText(data.altDays), 'Active claims', 'Checked by you', 'In doubt'];
+  const head = ['Rank', 'Staker', 'Tier', 'Ticker', 'Exchange', 'Market capitalization, US$', 'Figure read on', 'New claims, ' + periodText(data.days), 'New claims, ' + periodText(data.altDays), 'Active claims', 'In doubt'];
   const rows = ranked.map((s) => [s.rank, s.name, TIERS[s.tier], s.ticker, s.exchange ?? (s.companyId && s.isPrivate && !s.ticker ? 'Private' : null), s.marketCapUsd, s.marketCapAsof, s.recent, s.alt, s.open,
-    s.companyId ? (s.reviewStatus === 'provisional' ? 'not yet' : 'yes') : s.ruled ? 'yes, no parent company' : null, doubtOf(s)]);
+    doubtOf(s)]);
   const last = ['outside the ranking', data.private.name, 'Names hidden by BLM', null, null, null, null, data.private.recent, data.private.alt, data.private.open, null, null];
   return '\ufeff' + [head, ...rows, last].map((line) => line.map(cell).join(',')).join('\r\n') + '\r\n';
 }

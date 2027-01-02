@@ -4,10 +4,11 @@
 //        npm run sync -- --due     only what is due, if anything; Windows runs this daily (scripts/schedule-sync.ps1)
 'use strict';
 
-const { connect, explain } = require('../src/db');
+const { connect, explain, MISSING_UPDATE } = require('../src/db');
 const { createArcgisClient } = require('../src/arcgis');
 const { STEPS, stepsToRun } = require('../src/sync/steps');
-const { stepsDue } = require('../src/weekly-start');
+const { stepsDue, stillDue } = require('../src/weekly-start');
+const { waiting, draftText } = require('../src/migrations');
 const { PROCESS_KEY } = require('../src/sync/run');
 const { note } = require('../src/due-log');
 
@@ -72,6 +73,10 @@ async function main() {
   if (onlyDue && asked.length > 0) throw new Error('--due picks the steps itself: name none.');
   const db = await connectWithin(onlyDue ? 15 * 60 * 1000 : 0);
   try {
+    // Before anything is read: a step would stop halfway, and leave those after it undone.
+    const { ready, drafts } = await waiting(db);
+    if (ready.length > 0) throw new Error(MISSING_UPDATE);
+    if (drafts.length > 0) throw new Error(draftText(drafts));
     if (!(await takeTurn(db, byItself ? 1 : 24))) {
       if (byItself) return console.log('Another sync is running.');
       throw new Error('another sync is already running');
@@ -84,8 +89,12 @@ async function main() {
     const failures = [];
     let failed = false;
     const failedSteps = [];
-    for (const name of steps) {
-      console.log('sync ' + name);
+    for (const [i, name] of steps.entries()) {
+      console.log('sync ' + name + ' (' + (i + 1) + ' of ' + steps.length + ')');
+      if (byItself && !(await stillDue(db, name))) {
+        console.log('  left out: nothing it rests on was read again');
+        continue;
+      }
       const started = Date.now();
       try {
         const r = await whenFree(() => STEPS[name].run(db, arcgis, { onProgress: progress() }));

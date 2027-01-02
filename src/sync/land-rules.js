@@ -1,10 +1,10 @@
-// Lays the settings of the Rules page over the land, measures each category for that page, and scores the states a setting touched again.
+// Lays the settings of the Rules page over the land, measures each category for that page, and works the states a setting touched out again.
 'use strict';
 
 const { inTransaction } = require('../db');
 const { applyPending, TYPE_KEY, READ_BY_NAME } = require('../land-rules');
 const { recordSync } = require('./run');
-const { scoreLand, scoredAgain, LAND_INPUTS } = require('./scores');
+const { scoredAgain, staleInputs, LAND_INPUTS } = require('./scores');
 const { followLand } = require('./targets');
 const { scoreMinerals, mappedStates } = require('./cell-minerals');
 
@@ -49,20 +49,23 @@ const isOutOfDate = async (db) => (await db.query(
 
 const waiting = async (db) => (await db.query("SELECT land_states, mineral_states, revision <> applied OR land_states <> '{}' OR mineral_states <> '{}' AS waits FROM app.land_rule_state")).rows[0];
 
-const syncLandRules = (db, arcgis, { onProgress = () => {}, date } = {}) => recordSync(db, 'land_rules', async (source, runId, { finish, progress }) => {
+const syncLandRules = (db, arcgis, { onProgress = () => {} } = {}) => recordSync(db, 'land_rules', async (source, runId, { finish, progress }) => {
   await applyPending(db);
   if (await isOutOfDate(db)) await inTransaction(db, () => measure(db));
   const { land_states: land, mineral_states: minerals } = await waiting(db);
   const run = { finish: async () => {}, progress };
   const warnings = [];
-  // First, as scoring takes the mark off that this is still to do.
-  if (land.length > 0) await followLand(db, land);
-  if (land.length > 0) warnings.push(...((await scoreLand(db, run, { states: land, onProgress, ...(date ? { date } : {}) }))?.warnings ?? []));
+  if (land.length > 0) {
+    await followLand(db, land);
+    // Only now: cut off before this, the change is still to do.
+    await scoredAgain(db, 'land_states', land);
+    warnings.push(...(await staleInputs(db, LAND_INPUTS)));
+  }
   const mapped = await mappedStates(db);
   if (minerals.some((s) => mapped.includes(s))) warnings.push(...((await scoreMinerals(db, run, { only: minerals, onProgress }))?.warnings ?? []));
   else if (minerals.length > 0) await scoredAgain(db, 'mineral_states', minerals);
   const n = (await db.query("SELECT count(*)::int AS n FROM app.land_rule r WHERE r.layer <> 'area' OR EXISTS (SELECT 1 FROM app.land_area a WHERE a.id::text = r.category AND a.removed_at IS NULL)")).rows[0].n;
-  const result = { read: n, message: (n === 0 ? 'No setting of your own' : n + (n === 1 ? ' setting' : ' settings') + ' of your own') + ' in force.' + (land.length > 0 ? ' Scored again: ' + land.join(', ') + '.' : ''), warnings: [...new Set(warnings)] };
+  const result = { read: n, message: (n === 0 ? 'No setting of your own' : n + (n === 1 ? ' setting' : ' settings') + ' of your own') + ' in force.' + (land.length > 0 ? ' Worked out again: ' + land.join(', ') + '.' : ''), warnings: [...new Set(warnings)] };
   await finish(result);
   return result;
 });

@@ -1,6 +1,6 @@
 // Rock, sediment and soil samples of the USGS, and a figure per township.
 //
-// The figure is shown beside the prospectivity score, never inside it. It is
+// The figure is a layer of the Geology view and ranks nothing. It is
 // blind: no district, mine name or mineral record is read here.
 'use strict';
 

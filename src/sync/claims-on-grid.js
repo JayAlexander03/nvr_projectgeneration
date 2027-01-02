@@ -1,5 +1,6 @@
 // Places active claims that have no shape on the section their description
-// names, and counts active claims per township for the zoomed-out map.
+// names, counts active claims per township for the zoomed-out map, and finds
+// the claims whose text names a section their shape does not reach.
 //
 // A claim's sections come from one source only, the first of these that finds
 // a section:
@@ -233,6 +234,33 @@ async function savePlacements(db) {
   return saved.rowCount;
 }
 
+// Claims whose own text names a section their shape does not reach. Only texts read as written, on the grid of the claim's state: a
+// plain reading can be a mistake of ours. Nearer than NAMED_FROM it is an edge that two maps draw differently.
+// One number can stand for several pieces of the grid: a claim on any of them lies where its text says. The rough look comes
+// first: of 800,000 sections named, 99 in 100 are at the shape.
+const NAMED_FROM = 100; // metres
+async function findNamedElsewhere(db) {
+  await db.query('DROP TABLE IF EXISTS pg_temp.named_text, pg_temp.named_away');
+  await db.query(
+    `CREATE TEMP TABLE named_text AS
+     SELECT DISTINCT c.serial_number, m.r[1] || m.r[2] || m.r[3] || m.r[4] AS key,
+            array_remove(ARRAY[c.geo_state::text, left(c.serial_number, 2), CASE WHEN 'OR' IN (c.geo_state, left(c.serial_number, 2)) THEN 'WA' END], NULL) AS states
+       FROM claims.claim c CROSS JOIN LATERAL regexp_split_to_table(c.land_description, '\\|') AS part
+       CROSS JOIN LATERAL (SELECT regexp_match(trim(part), '^[A-Z]{2} (\\d\\d) (\\d{4}[NS]) (\\d{4}[EW]) 0(\\d\\d)(\\s|$)') AS r) m
+      WHERE c.is_open AND c.geom IS NOT NULL AND m.r IS NOT NULL`
+  );
+  await db.query('ANALYZE named_text');
+  await db.query(
+    `CREATE TEMP TABLE named_away AS
+     SELECT serial_number, section_id, min(metres)::real AS metres FROM (
+       SELECT n.serial_number, g.section_id, min(ST_Distance(s.geom::geography, c.geom::geography)) OVER (PARTITION BY n.serial_number, n.key) AS nearest, ST_Distance(s.geom::geography, c.geom::geography) AS metres
+         FROM named_text n JOIN place_grid g ON g.key = n.key AND g.state = ANY (n.states)
+         JOIN land.section s ON s.section_id = g.section_id JOIN claims.claim c ON c.serial_number = n.serial_number
+        WHERE NOT EXISTS (SELECT 1 FROM place_grid h JOIN land.section t ON t.section_id = h.section_id WHERE h.key = n.key AND h.state = ANY (n.states) AND ST_DWithin(t.geom, c.geom, 0.0008))) x
+      WHERE nearest >= ${NAMED_FROM} GROUP BY 1, 2`
+  );
+}
+
 async function countTownships(db) {
   // One township for each active claim, for counting activity.
   await db.query('DELETE FROM claims.claim_township');
@@ -271,9 +299,12 @@ function syncClaimsOnGrid(db) {
     if (!grid.loaded) throw new Error('stopped: the grid is not loaded yet. Nothing was changed.');
     await stageParts(db);
     await findSections(db);
+    await findNamedElsewhere(db);
     const result = await inTransaction(db, async () => {
       const rows = await savePlacements(db);
       await countTownships(db);
+      await db.query('DELETE FROM claims.claim_named_section');
+      const named = (await db.query('INSERT INTO claims.claim_named_section SELECT * FROM named_away')).rowCount;
       const tally = (
         await db.query(
           `SELECT count(*)::int AS no_shape,
@@ -288,13 +319,13 @@ function syncClaimsOnGrid(db) {
       const merged = {
         read: tally.no_shape,
         message: count(tally.placed) + ' of ' + count(tally.no_shape) + ' active claims without a shape placed on ' +
-          count(rows) + ' sections. Not placed in the covered states: ' + count(tally.left_covered) + '.',
+          count(rows) + ' sections. Not placed in the covered states: ' + count(tally.left_covered) + '. Sections named in the text of a claim whose shape lies elsewhere: ' + count(named) + '.',
       };
       await finish(merged);
       return merged;
     });
-    await db.query('DROP TABLE place_grid, place_township, place_claim, place_part, place_found').catch(() => {});
-    await db.query('VACUUM (ANALYZE) claims.claim_placement, claims.township_claims, claims.claim_township').catch(() => {});
+    await db.query('DROP TABLE place_grid, place_township, place_claim, place_part, place_found, named_text, named_away').catch(() => {});
+    await db.query('VACUUM (ANALYZE) claims.claim_placement, claims.claim_named_section, claims.township_claims, claims.claim_township').catch(() => {});
     return result;
   });
 }

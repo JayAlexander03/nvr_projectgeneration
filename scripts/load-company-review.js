@@ -1,5 +1,5 @@
 // Loads the company review file as provisional companies, then works out the
-// tier of every claim and the staking part of the scores again.
+// tier of every claim, and with it the closeness of ranked ground, again.
 // Usage: npm run companies:load              docs/claimant-company-review.csv
 //        npm run companies:load -- file.csv  another copy of the same file
 'use strict';
@@ -8,8 +8,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { connect, explain } = require('../src/db');
 const { loadReviewFile } = require('../src/companies/review-file');
-const { rescoreStaking } = require('../src/sync/scores');
-const { followClaims } = require('../src/sync/targets');
+const { LOCK_KEY } = require('../src/sync/run');
+const { markChanged } = require('../src/sync/scores');
+const { followClaims, isBuilt } = require('../src/sync/targets');
 const { syncStakingGroups } = require('../src/sync/staking-groups');
 const { inTransaction } = require('../src/db');
 const { syncClaimOwners } = require('../src/sync/claim-owners');
@@ -31,20 +32,24 @@ async function main() {
       console.log((await syncClaimOwners(db)).message);
     } catch (err) {
       console.log('The companies are loaded, but the tiers were not worked out again (' + (explain(err) || err.message) +
-        '). Run: npm run sync -- claim-owners prospectivity targets staking');
+        '). Run: npm run sync -- claim-owners staking targets');
       process.exitCode = 1;
       return;
     }
     try {
       await syncStakingGroups(db);
     } catch (err) {
-      console.log('Recent staking was not grouped again (' + (explain(err) || err.message) + '). Run: npm run sync -- staking');
+      console.log('Recent staking was not grouped again (' + (explain(err) || err.message) + '). Run: npm run sync -- staking targets');
       process.exitCode = 1;
+      return;
     }
-    if (await rescoreStaking(db)) {
-      await inTransaction(db, () => followClaims(db));
-      console.log('The ranks follow the new tiers.');
-    } else console.log('The ranks were not worked out again. Run: npm run sync -- prospectivity targets');
+    const followed = await inTransaction(db, async () => {
+      if (!(await isBuilt(db)) || !(await db.query('SELECT pg_try_advisory_xact_lock($1) AS ok', [LOCK_KEY])).rows[0].ok) return false;
+      await followClaims(db);
+      await markChanged(db);
+      return true;
+    });
+    console.log(followed ? 'The ranks follow the new tiers.' : 'The ranks were not worked out again: the ground was never ranked, or a sync is running. Run: npm run sync -- targets');
   } finally {
     await db.end();
   }

@@ -12,9 +12,11 @@
 const { connect, inTransaction } = require('../db');
 const { recordSync, getSetting } = require('./run');
 const scores = require('./scores');
+const { SOURCES: MINE_LISTS } = require('./mines');
 const { OTHER_CODES } = require('./geochem');
 const lands = require('./lands');
 const { CLAIMS_DAY } = require('../claims-day');
+const { applyPending } = require('../land-rules');
 
 const { near, GRID } = scores;
 const CLAIM_ACRES = 20.66; // a full lode claim, 1,500 by 600 feet
@@ -29,7 +31,7 @@ const WORKERS = 5;
 const LEAST_ACRES = 0.5; // smaller pieces are where two maps do not line up
 const FULL_FROM = 0.05; // with less than this share left, a quarter section counts as taken
 
-const INPUTS = ['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'blm_plss'];
+const INPUTS = ['usgs_mrds', 'blm_claims_open', 'claims_on_grid', 'claim_owners', 'staking_groups', 'blm_plss'];
 const say = (n) => Number(n).toLocaleString('en-US');
 
 // Jobs [sql, args], several at a time, each on a connection of its own. Their results must go to unlogged stages:
@@ -123,8 +125,6 @@ async function rebuildEvidence(db, codes) {
 
 // ------------------------------------------------------------- open ground
 
-// The sections in $2, all of state $1: a few thousand at a time, as the joins below have no index. `takes` is what the claims of one shape use up. A true outline closes its ground;
-// of a quarter section that BLM only names, the claims leave what they do not use, wherever in it they lie.
 const minus = (a, b) => `CASE WHEN ${a} IS NULL OR ${b} IS NULL THEN ${a} ELSE ST_CollectionExtract(ST_Difference(${a}, ${b}, ${GRID}), 3) END`;
 const both = (a, b) => `ST_CollectionExtract(ST_Intersection(${a}, ${b}, ${GRID}), 3)`;
 const joined = (x, where) => `ST_CollectionExtract(ST_Union(${x}, ${GRID}) FILTER (WHERE ${where}), 3)`;
@@ -133,30 +133,44 @@ const clean = (g) => `(SELECT ST_Multi(ST_Collect(d.geom)) FROM ST_Dump(${g}) d 
 const EXACT = `(SELECT value::float8 FROM meta.setting WHERE key = 'claim_exact_ratio')`;
 const isExact = (c) => `ST_Area(${c}.geom::geography) <= ${EXACT} * 4046.8564224 * claims.acres_taken(${c}.claim_type, ${c}.acres)`;
 
-const OPEN = `
-  INSERT INTO app.section_open_stage
+// What opens or closes ground; `from` and `at` say which of it is looked at. Withdrawals can be very large outlines.
+const pieces = (from, at, withdrawn) => `
+    SELECT 'open' AS kind, f.geom FROM land.surface f${from} WHERE f.land_class = 'open' AND ${at('f')}
+    UNION ALL SELECT 'shut', d.geom FROM land.designation d${from} WHERE d.closes_land AND ${at('d')}
+    UNION ALL SELECT CASE WHEN w.effect = 'closes_nonmetallic' THEN 'nonmetal' ELSE 'shut' END, ${withdrawn}
+                FROM land.withdrawal w${from} WHERE w.is_current AND w.effect IS DISTINCT FROM 'open' AND ${at('w')}`;
+const claimsAt = (from, at) => `SELECT c.geom, ${isExact('c')} AS exact, claims.acres_taken(c.claim_type, c.acres) AS takes FROM claims.claim c${from} WHERE c.is_open AND ${at}`;
+// The two ways to find them. Whole areas: all within the box around the sections at once, then joined to them without an index, so a few thousand sections at a time.
+const TOGETHER = {
+  before: `, box AS MATERIALIZED (SELECT ST_Expand(ST_Envelope(ST_Extent(geom)), 0.01) AS b FROM sec
+  ), pieces AS MATERIALIZED (${pieces(', box', (x) => x + '.geom && box.b', 'ST_Subdivide(w.geom, 256)')}
+  ), claim AS MATERIALIZED (
+    -- Many claims share the shape of a quarter section.
+    SELECT geom, bool_or(exact) AS exact, sum(takes) AS takes, ST_Area(geom) AS area FROM (${claimsAt(', box', 'c.geom && box.b')}) x GROUP BY geom
+  )`,
+  land: 'pieces p JOIN sec s ON ST_Intersects(s.geom, p.geom)', claims: 'claim c JOIN base b ON ST_Intersects(c.geom, b.geom)',
+};
+// Sections lying apart, as in the sample of a preview: each finds its own by the index.
+const APART = {
+  before: '', land: `sec s CROSS JOIN LATERAL (${pieces('', (x) => `ST_Intersects(${x}.geom, s.geom)`, 'w.geom')}) p`,
+  claims: `base b CROSS JOIN LATERAL (SELECT geom, bool_or(exact) AS exact, sum(takes) AS takes, ST_Area(geom) AS area FROM (${claimsAt('', 'ST_Intersects(c.geom, b.geom)')}) x GROUP BY geom) c`,
+};
+
+// The sections in $2, all of state $1. `takes` is what the claims of one shape use up. A true outline closes its ground;
+// of a quarter section that BLM only names, the claims leave what they do not use, wherever in it they lie.
+const openSql = (found) => `
   WITH sec AS MATERIALIZED (
     SELECT section_id, geom, ST_Area(geom) AS area, 4046.8564224 / (111195.0 ^ 2 * cos(radians(ST_Y(ST_Centroid(geom))))) AS acre,
            coalesce(cut_from, section_id) AS named, share
       FROM app.ranked_section WHERE section_id = ANY ($2) AND ST_Area(geom) > 0
-  ), box AS MATERIALIZED (SELECT ST_Expand(ST_Envelope(ST_Extent(geom)), 0.01) AS b FROM sec
-  ), pieces AS MATERIALIZED (
-    SELECT 'open' AS kind, f.geom FROM land.surface f, box WHERE f.land_class = 'open' AND f.geom && box.b
-    UNION ALL SELECT 'shut', d.geom FROM land.designation d, box WHERE d.closes_land AND d.geom && box.b
-    UNION ALL SELECT CASE WHEN w.effect = 'closes_nonmetallic' THEN 'nonmetal' ELSE 'shut' END, ST_Subdivide(w.geom, 256)
-                FROM land.withdrawal w, box WHERE w.is_current AND w.effect IS DISTINCT FROM 'open' AND w.geom && box.b
-  ), land AS MATERIALIZED (
+  )${found.before}, land AS MATERIALIZED (
     SELECT section_id, ${joined('g', "kind = 'open'")} AS open_g, ${joined('g', "kind = 'shut'")} AS shut_g, ${joined('g', "kind = 'nonmetal'")} AS nonmetal_g
       FROM (SELECT s.section_id, p.kind, CASE WHEN ST_Covers(p.geom, s.geom) THEN s.geom ELSE ${both('p.geom', 's.geom')} END AS g
-              FROM pieces p JOIN sec s ON ST_Intersects(s.geom, p.geom) OFFSET 0) x WHERE NOT ST_IsEmpty(g) GROUP BY 1
+              FROM ${found.land} OFFSET 0) x WHERE NOT ST_IsEmpty(g) GROUP BY 1
   ), base AS MATERIALIZED (
     SELECT * FROM (SELECT s.section_id, s.named, s.share, s.geom, s.acre, ${minus('l.open_g', 'l.shut_g')} AS g, l.nonmetal_g FROM land l JOIN sec s USING (section_id) WHERE l.open_g IS NOT NULL) x WHERE NOT ST_IsEmpty(g)
-  ), claim AS MATERIALIZED (
-    -- Many claims share the shape of a quarter section.
-    SELECT geom, bool_or(exact) AS exact, sum(takes) AS takes, ST_Area(geom) AS area
-      FROM (SELECT c.geom, ${isExact('c')} AS exact, claims.acres_taken(c.claim_type, c.acres) AS takes FROM claims.claim c, box WHERE c.is_open AND c.geom && box.b) x GROUP BY geom
   ), cut AS MATERIALIZED (
-    SELECT b.section_id, c.exact, c.takes / nullif(c.area, 0) AS per_area, ${both('c.geom', 'b.geom')} AS g FROM claim c JOIN base b ON ST_Intersects(c.geom, b.geom)
+    SELECT b.section_id, c.exact, c.takes / nullif(c.area, 0) AS per_area, ${both('c.geom', 'b.geom')} AS g FROM ${found.claims}
     UNION ALL
     -- A claim without a shape lies somewhere in the sections named for it: the quarter given for it is not sure. Each square of a section takes its share.
     SELECT b.section_id, false, max(b.share) * sum(claims.acres_taken(c.claim_type, c.acres) / n.parts) / nullif(max(ST_Area(b.geom)), 0), b.geom
@@ -190,15 +204,19 @@ const OPEN = `
     SELECT f.*, CASE WHEN nonmetal_g IS NULL OR NOT ST_Intersects(g, nonmetal_g) THEN g ELSE ${clean(minus('g', 'nonmetal_g'))} END AS nm FROM found f WHERE g IS NOT NULL
   )
   SELECT section_id, part, $1, coalesce(acres, ST_Area(g) / acre), coalesce(acres_nm, ST_Area(nm) / acre, 0), ST_Area(g) / acre, g, CASE WHEN ST_Area(nm) < 0.999 * ST_Area(g) THEN nm END FROM shown`;
+const OPEN = 'INSERT INTO app.section_open_stage' + openSql(TOGETHER);
+// The same for sections wherever they are, as rows (section_id, part, state, acres, acres_nm, ...): $1 is given back as their state.
+const openApartSql = openSql(APART);
 
-// Side by side along at least about 50 metres: a shared corner does not join two pieces of ground.
+// Side by side along at least about 50 metres: a shared corner does not join two pieces of ground. The townships are looked up first: left to
+// itself the planner can compare every piece of a state with every other.
 const LINK = `
   INSERT INTO app.section_link_stage
+  WITH piece AS MATERIALIZED (SELECT o.section_id, o.part, o.geom, s.plss_id FROM app.section_open_stage o JOIN app.ranked_section s USING (section_id) WHERE o.state = $1)
   SELECT x.part, x.a, x.b, $1 FROM (
     SELECT p.part, p.section_id AS a, q.section_id AS b, p.geom AS g, q.geom AS h
-      FROM app.section_open_stage p JOIN app.ranked_section s ON s.section_id = p.section_id JOIN app.ranked_section t ON t.plss_id = s.plss_id AND t.section_id > s.section_id
-      JOIN app.section_open_stage q ON q.section_id = t.section_id AND q.part = p.part AND q.state = $1
-     WHERE p.state = $1 AND ST_Expand(p.geom, 0.0002) && q.geom) x
+      FROM piece p JOIN piece q ON q.plss_id = p.plss_id AND q.part = p.part AND q.section_id > p.section_id
+     WHERE ST_Expand(p.geom, 0.0002) && q.geom) x
    WHERE greatest(least(ST_XMax(g), ST_XMax(h)) - greatest(ST_XMin(g), ST_XMin(h)), least(ST_YMax(g), ST_YMax(h)) - greatest(ST_YMin(g), ST_YMin(h))) > 0.0005
      AND ST_DWithin(g, h, 0.0002)`;
 
@@ -214,7 +232,11 @@ async function stageOpen(db, states = null, onDone = async () => {}) {
   return wanted;
 }
 
+// Call it in a transaction.
 async function storeOpen(db, states) {
+  // Room to hold the ids of all sections in memory. Without it, after a setting changed one state, each stored piece of the
+  // others is compared with a million sections one by one, here and in storeLands, for hours.
+  await db.query("SET LOCAL work_mem = '256MB'");
   await db.query('DELETE FROM app.section_open WHERE state = ANY ($1) OR section_id NOT IN (SELECT section_id FROM app.ranked_section)', [states]);
   await db.query('DELETE FROM app.section_link WHERE state = ANY ($1)', [states]);
   await db.query('INSERT INTO app.section_open SELECT * FROM app.section_open_stage');
@@ -224,10 +246,17 @@ async function storeOpen(db, states) {
 
 // --------------------------------------------------------------- closeness
 
+// The claims that make ground "near new claims", with the periods they count for: those of a staking of several claims, or of a tracked
+// company, by the rule of the Activity page. A claim on its own says little (owner, 2 January 2027). The stakings are those of the
+// map for that period: the touching claims of one holder (src/sync/staking-groups.js), which says what "entered in the last ... days" is.
+const COUNTED = `(SELECT n.serial_number, array_agg(g.days) AS days
+    FROM app.staking_group g LEFT JOIN claims.company sc ON sc.id = g.company_id CROSS JOIN LATERAL unnest(g.serials) AS n (serial_number)
+   WHERE sc.is_tracked OR cardinality(g.serials) >= (SELECT value::int FROM meta.setting WHERE key = 'activity_least_claims') GROUP BY 1)`;
 // Distances are measured on a map that is true to within a hundredth (EPSG:5070). Call it in a transaction.
 // `claimantIds`: only the ground in reach of their recent claims.
-// `serials`: only around those claims, after an edit of them.
-async function rebuildClose(db, claimantIds = null, serials = null) {
+// `serials`: only around those claims, after an edit of them. `regrouped`: also around these, whose stakings the edit made, split or joined:
+// with them a small one can start or stop to count.
+async function rebuildClose(db, claimantIds = null, serials = null, regrouped = []) {
   const scope = serials ?? claimantIds;
   // After an edit of a company the rest keeps its day, so its ground does too.
   const { day } = (await db.query(`SELECT coalesce(${scope === null ? 'NULL' : '(SELECT as_of FROM app.close_state)'}, ${CLAIMS_DAY})::text AS day`)).rows[0];
@@ -235,17 +264,17 @@ async function rebuildClose(db, claimantIds = null, serials = null) {
   for (const tier of ['large', 'tracked', 'untracked', 'private', 'unknown']) w[tier] = Number(await getSetting(db, 'tier_weight_' + tier));
   await db.query('DROP TABLE IF EXISTS pg_temp.lately, pg_temp.ground');
   // Newer claims weigh up to twice as much as those at the end of the period.
-  const counted = (d, value) => `coalesce(sum(${value} * (1 - 0.5 * age / ${d}.0)) FILTER (WHERE age <= ${d}), 0)::float8`;
+  const counted = (d, value) => `coalesce(sum(${value} * (1 - 0.5 * least(age, ${d}) / ${d}.0)) FILTER (WHERE ${d} = ANY (days)), 0)::float8`;
   await db.query(
-    `CREATE TEMP TABLE lately AS
-     SELECT ST_Transform(geom, 5070) AS g, min(age) AS age, ${PERIODS.map((d) => `coalesce(sum(1.0 / parts) FILTER (WHERE age <= ${d}), 0)::float8 AS n${d}, ${counted(d, 'weight / parts')} AS w${d}`).join(', ')}
-       FROM (SELECT coalesce(c.geom, p.geom) AS geom, CASE WHEN c.geom IS NULL THEN count(*) OVER (PARTITION BY c.serial_number) ELSE 1 END AS parts,
-                    greatest(0, $7::date - (c.blm_created AT TIME ZONE 'UTC')::date) AS age,
-                    CASE o.tier WHEN 'large' THEN $2::float8 WHEN 'tracked' THEN $3 WHEN 'untracked' THEN $4 WHEN 'private' THEN $5 ELSE $6 END AS weight
-               FROM claims.claim c LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claim_placement p ON c.geom IS NULL AND p.serial_number = c.serial_number
-              WHERE c.is_open AND c.claim_type IN ('lode', 'placer') AND c.blm_created >= ($7::date - $1::int)::timestamp AT TIME ZONE 'UTC') x
+    `CREATE TEMP TABLE lately AS WITH counted AS MATERIALIZED ${COUNTED}
+     SELECT ST_Transform(geom, 5070) AS g, ${PERIODS.map((d) => `coalesce(sum(1.0 / parts) FILTER (WHERE ${d} = ANY (days)), 0)::float8 AS n${d}, ${counted(d, 'weight / parts')} AS w${d}`).join(', ')}
+       FROM (SELECT k.days, coalesce(c.geom, p.geom) AS geom, CASE WHEN c.geom IS NULL THEN count(*) OVER (PARTITION BY c.serial_number) ELSE 1 END AS parts,
+                    greatest(0, $6::date - (c.blm_created AT TIME ZONE 'UTC')::date) AS age,
+                    CASE o.tier WHEN 'large' THEN $1::float8 WHEN 'tracked' THEN $2 WHEN 'untracked' THEN $3 WHEN 'private' THEN $4 ELSE $5 END AS weight
+               FROM counted k JOIN claims.claim c USING (serial_number) LEFT JOIN claims.claim_owner o USING (serial_number) LEFT JOIN claims.claim_placement p ON c.geom IS NULL AND p.serial_number = c.serial_number
+              WHERE c.is_open AND c.claim_type IN ('lode', 'placer')) x
       WHERE geom IS NOT NULL GROUP BY geom`,
-    [Math.max(...PERIODS), w.large, w.tracked, w.untracked, w.private, w.unknown, day]
+    [w.large, w.tracked, w.untracked, w.private, w.unknown, day]
   );
   await db.query('CREATE INDEX ON lately USING gist (g)');
   await db.query('ANALYZE lately');
@@ -256,10 +285,10 @@ async function rebuildClose(db, claimantIds = null, serials = null) {
        WITH theirs AS MATERIALIZED (
          SELECT DISTINCT ST_Transform(coalesce(c.geom, p.geom), 5070) AS g FROM claims.claim c
            LEFT JOIN claims.claim_placement p ON c.geom IS NULL AND p.serial_number = c.serial_number
-          WHERE ${serials ? 'c.serial_number = ANY ($1)' : 'c.serial_number IN (SELECT serial_number FROM claims.claim_holder WHERE claimant_id = ANY ($1))'} AND c.is_open AND c.blm_created >= ($3::date - $2::int)::timestamp AT TIME ZONE 'UTC' AND coalesce(c.geom, p.geom) IS NOT NULL)
+          WHERE (${serials ? 'c.serial_number = ANY ($1)' : 'c.serial_number IN (SELECT serial_number FROM claims.claim_holder WHERE claimant_id = ANY ($1))'} OR c.serial_number = ANY ($4)) AND c.is_open AND c.blm_created >= ($3::date - $2::int)::timestamp AT TIME ZONE 'UTC' AND coalesce(c.geom, p.geom) IS NOT NULL)
        SELECT DISTINCT ON (o.section_id, o.part) o.section_id, o.part, ST_Transform(o.geom, 5070) AS g
          FROM theirs t JOIN app.section_open o ON o.geom && ST_Transform(ST_Expand(t.g, ${REACH + 500}), 4326)`,
-      [scope, Math.max(...PERIODS), day]
+      [scope, Math.max(...PERIODS), day, regrouped]
     );
   }
   await db.query('DELETE FROM app.section_close k USING ground g WHERE k.section_id = g.section_id AND k.part = g.part');
@@ -270,7 +299,7 @@ async function rebuildClose(db, claimantIds = null, serials = null) {
   await db.query(
     `INSERT INTO app.section_close (section_id, part, days, metres, claims, weight)
      SELECT x.section_id, x.part, d.days, d.metres, d.claims, d.weight FROM (
-       SELECT o.section_id, o.part, ${PERIODS.map((d) => `min(away) FILTER (WHERE age <= ${d}) AS m${d}, sum(n${d}) AS n${d}, sum(w${d} * (1 - away / ${REACH}.0)) AS w${d}`).join(', ')}
+       SELECT o.section_id, o.part, ${PERIODS.map((d) => `min(away) FILTER (WHERE n${d} > 0) AS m${d}, sum(n${d}) AS n${d}, sum(w${d} * (1 - away / ${REACH}.0)) AS w${d}`).join(', ')}
          FROM ground o JOIN lately l ON ST_DWithin(o.g, l.g, ${REACH}) CROSS JOIN LATERAL (SELECT ST_Distance(o.g, l.g) AS away) z GROUP BY 1, 2) x
        CROSS JOIN LATERAL (VALUES ${PERIODS.map((d) => `(${d}, m${d}, n${d}, w${d})`).join(', ')}) AS d (days, metres, claims, weight) WHERE d.metres IS NOT NULL`
   );
@@ -416,10 +445,11 @@ const isBuilt = async (db) => (await db.query("SELECT EXISTS (SELECT 1 FROM meta
 
 const syncTargets = (db, arcgis, { onProgress = () => {} } = {}) => recordSync(db, 'cell_targets', async (source, runId, { finish, progress }) => {
   await scores.requireInputs(db, [...new Set([...INPUTS, ...scores.LAND_INPUTS])]);
+  await applyPending(db);
   await db.query('SELECT app.cut_sections()');
   const codes = await stageEvidence(db);
   const states = await stageOpen(db, null, async (done, total) => { onProgress(done, total); await progress(done, total); });
-  const warnings = await scores.staleInputs(db, [...INPUTS, 'usgs_geochem', 'usgs_deposits', ...scores.LAND_INPUTS]);
+  const warnings = await scores.staleInputs(db, [...INPUTS, ...MINE_LISTS, 'mine_repeats', 'usgs_geochem', 'usgs_deposits', 'assays_emri', 'assays_nm', 'assays_or', ...scores.LAND_INPUTS]);
   const result = await inTransaction(db, async () => {
     await storeEvidence(db, codes);
     await storeOpen(db, states);
@@ -432,6 +462,7 @@ const syncTargets = (db, arcgis, { onProgress = () => {} } = {}) => recordSync(d
       message: 'Open ground with evidence, in sections: ' + (names.filter((c) => counts[c.code] !== undefined).map((c) => c.name.toLowerCase() + ' ' + say(counts[c.code])).join(', ') || 'none') + '.',
       warnings,
     };
+    await scores.scoredAgain(db, 'land_states', null);
     await finish(merged);
     return merged;
   });
@@ -440,14 +471,14 @@ const syncTargets = (db, arcgis, { onProgress = () => {} } = {}) => recordSync(d
   return result;
 });
 
-// After the size of a company changed: it weighs in the closeness.
-async function followClaims(db, claimantIds = null, serials = null) {
+// After an edit of a company, once its stakings are grouped again: its size weighs in the closeness, and a tracked one always counts.
+async function followClaims(db, claimantIds = null, serials = null, regrouped = []) {
   if (!(await isBuilt(db))) return;
-  await rebuildClose(db, claimantIds, serials);
+  await rebuildClose(db, claimantIds, serials, regrouped);
   await rebuildBlocks(db);
 }
 
-// After the settings of the Rules page scored the land of some states again. Nothing before the first full run.
+// After a setting of the Rules page changed the land of some states. Nothing before the first full run.
 async function followLand(db, states) {
   if (!(await isBuilt(db))) return;
   // Before its first run, all of them: half a map would show the other states as closed.
@@ -459,4 +490,4 @@ async function followLand(db, states) {
   });
 }
 
-module.exports = { syncTargets, followLand, followClaims, rebuildEvidence, stageEvidence, storeEvidence, samplesSql, stageOpen, storeOpen, rebuildClose, rebuildBlocks, isBuilt, reading, judge, isExact, EXACT, joinBlocks, ringOf, RING, RINGS, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS, DEPOSIT_BIT, FULL_FROM };
+module.exports = { COUNTED, openApartSql, LEAST_ACRES, syncTargets, followLand, followClaims, rebuildEvidence, stageEvidence, storeEvidence, samplesSql, stageOpen, storeOpen, rebuildClose, rebuildBlocks, isBuilt, reading, judge, isExact, EXACT, joinBlocks, ringOf, RING, RINGS, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS, DEPOSIT_BIT, FULL_FROM };

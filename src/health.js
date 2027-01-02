@@ -75,7 +75,8 @@ const ROUTINE = [
   /^\d{1,3} (records|rows) had no usable serial number and were skipped\.$/,
   /^\d{1,3} cases that close land, or may close it, have no shape and cannot be mapped\.$/,
   /^[\d,]+ records kept, of [\d,]+ minerals; [\d,]+ are placers\.$/,
-  /^[\d,]+ repeat a mine already recorded and [\d,]+ are shown but not counted for one mineral or more\.$/,
+  /^[\d,]+ repeat a mine already recorded and [\d,]+ are shown but not counted for one mineral or more\.$/, // as loads before 2 January 2027 said it
+  /^[\d,]+ are shown but not counted for one mineral or more\.$/,
   /^\d{1,3} records? of them (has|have) no usable position and cannot be mapped\.$/,
   /^[\d,]+ reports of mining projects\.$/,
   /^\d{1,3} (reports|deposits) have no usable position\.$/,
@@ -84,7 +85,6 @@ const ROUTINE = [
   /^[\d,]+ are among the USGS samples too\.$/,
   /^\d{1,3} have no usable place and were left out\.$/,
   /^The gold of \d{1,3} samples was left out: its unit is not certain\.$/,
-  /^Of [\d,]+ sections, [\d,]+ have a matching mineral record nearby and [\d,]+ recent staking nearby\.$/,
   /^[\d,]+ areas of rock and [\d,]+ pieces of faults, from \d+ maps\.$/,
   /^[\d,]+ pieces of young faults in the covered states\.$/,
   /^The samples have not changed since the last time\.$/,

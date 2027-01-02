@@ -1,6 +1,6 @@
 // Known deposits, from the USGS list of critical mineral deposits. Read whole at each sync: the file is small.
 //
-// They are drawn beside the scores and never feed one: some are also well-known districts (docs/phase-5-survey.md).
+// Near a section they are one of the kinds of evidence, which src/sync/targets.js stores; the map draws them as well.
 'use strict';
 
 const { inTransaction } = require('../db');
@@ -8,7 +8,6 @@ const { unzip } = require('../unzip');
 const { recordSync } = require('./run');
 const { coveredStates } = require('./stage');
 const { cutToStates, nearStates } = require('./mrds');
-const { rebuildDepositPart } = require('./scores');
 const { fromText } = require('./mine-minerals');
 
 const LEAST = 1000; // version 3.0 has 1,271 in the whole country; far fewer means a file not understood
@@ -96,7 +95,6 @@ const syncDeposits = (client) => (db) => recordSync(db, 'usgs_deposits', async (
     );
     if (kept.rowCount === 0) throw broken('none lies in the covered states');
     await db.query('INSERT INTO geo.deposit_mineral (deposit_id, mineral_code) SELECT id, unnest(minerals) FROM stage_deposit');
-    await rebuildDepositPart(db);
     const known = (await db.query('SELECT count(*)::int AS n FROM geo.deposit WHERE has_resource')).rows[0].n;
     const merged = {
       read: deposits.length + unplaced, new: kept.rowCount,
@@ -110,7 +108,6 @@ const syncDeposits = (client) => (db) => recordSync(db, 'usgs_deposits', async (
     return merged;
   });
   await db.query('DROP TABLE stage_deposit');
-  await db.query('VACUUM (ANALYZE) app.section_deposit').catch(() => {});
   return result;
 });
 

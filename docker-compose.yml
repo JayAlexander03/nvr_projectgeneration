@@ -9,6 +9,9 @@ services:
     image: postgis/postgis:16-3.4
     container_name: nvr-db
     restart: unless-stopped
+    # Queries that work in parallel share memory here. Docker gives 64 MB, which the larger ones overrun:
+    # "could not resize shared memory segment".
+    shm_size: 1gb
     environment:
       POSTGRES_USER: ${PGUSER:-nvr}
       POSTGRES_DB: ${PGDATABASE:-nvr}

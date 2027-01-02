@@ -14,7 +14,7 @@ Phases 1 to 5 are built; the state of each is in [HANDOFF.md](HANDOFF.md).
 
 | Done | Next |
 | --- | --- |
-| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; claims without a shape placed on sections; Explorer map; Data health page; claim monitoring; prospectivity; candidates; Forest Service withdrawals, more mine records, mineral ownership and geochemistry | The geologist's review of the mineral ownership codes |
+| Database; syncs of open claims, claimant names, inferred owners, grid, land status and withdrawals; withdrawal rules; claims without a shape placed on sections; Explorer map; Data health page; claim monitoring; ranked ground; candidates; Forest Service withdrawals, more mine records, mineral ownership and geochemistry | The geologist's review of the mineral ownership codes |
 
 ## Layout
 
@@ -33,11 +33,9 @@ Phases 1 to 5 are built; the state of each is in [HANDOFF.md](HANDOFF.md).
 See [docs/setup.md](docs/setup.md) for the setup on Windows. In short:
 
     npm install
-    npm run db:up               (Docker Desktop must be running)
-    npm run db:migrate
-    npm start                   (then open http://localhost:3210)
+    npm run shortcut            (once; then double-click NV Resources on the desktop)
 
-Project history, decisions and next steps are in [HANDOFF.md](HANDOFF.md).
+Decisions and next steps are in [HANDOFF.md](HANDOFF.md), the dated build reports in [docs/history.md](docs/history.md).
 
 ## Data
 

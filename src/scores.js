@@ -1,17 +1,13 @@
-// Reading what lies on and near a cell, and the Commodities page: priority and the names in the mineral records that
+// What the report says of a section beside its ranking, and the Commodities page: priority and the names in the mineral records that
 // count for each commodity.
 'use strict';
 
+const { CLAIMS_DAY } = require('./claims-day');
 const { LOCK_KEY, getSetting } = require('./sync/run');
-const { rebuildMrdsPart, markChanged } = require('./sync/scores');
+const { markChanged, near, GRID } = require('./sync/scores');
 const { rebuildEvidence, rebuildBlocks, isBuilt } = require('./sync/targets');
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
-
-// Joins the records (`m`) and recent claims (`k`) counted for the cell `id` of `level`, after `app.commodity c`.
-const scoreJoins = (level, id) => `
-  LEFT JOIN app.cell_mrds m ON m.grid_level = '${level}' AND m.cell_id = ${id} AND m.commodity_code = c.code
-  LEFT JOIN app.cell_staking k ON k.grid_level = '${level}' AND k.cell_id = ${id}`;
 
 // Whether mineral record `m` counts for commodity `c`: not a district summary, not one that is only shown
 // (geo.mrds_commodity.why_not), and of the records of one mine only the first that has the commodity.
@@ -33,46 +29,65 @@ const showsUncounted = (m, c) => `CASE WHEN ${whyNotFor(m, c)} IS NULL THEN fals
    WHERE o.dep_id <> ${m}.dep_id AND coalesce(o.duplicate_of, o.dep_id) = coalesce(${m}.duplicate_of, ${m}.dep_id) AND x.name = ANY (${c}.mrds_aliases)
      AND (x.counts OR o.dep_id = ${m}.duplicate_of OR (o.duplicate_of = ${m}.duplicate_of AND o.dep_id < ${m}.dep_id))) END`;
 
-// When both scores were last worked out; null until they are.
+// When the ground was last ranked; null until it is.
 async function scoredAt(db) {
-  const { rows } = await db.query(
-    `SELECT source_code, max(finished_at) AS at FROM meta.sync_run
-      WHERE source_code IN ('cell_land', 'cell_prospectivity') AND status IN ('ok', 'warning') GROUP BY source_code`
-  );
-  const at = (code) => rows.find((r) => r.source_code === code)?.at ?? null;
-  return { availability: at('cell_land'), prospectivity: at('cell_prospectivity') };
+  const { rows } = await db.query("SELECT max(finished_at) AS at FROM meta.sync_run WHERE source_code = 'cell_targets' AND status IN ('ok', 'warning')");
+  return { ranked: rows[0].at };
 }
 
-// Both scores of one cell, for every commodity, with what they rest on.
-async function readCellScores(db, level, id) {
-  const land = (
-    await db.query(
-      `SELECT avail_metal AS metal, avail_nonmetal AS "nonMetal", open_share AS open, private_share AS private, designation_share AS designation,
-              withdrawn_share AS withdrawn, withdrawn_nonmetal_share AS "withdrawnNonMetal", claimed_share AS claimed
-         FROM app.cell_land WHERE grid_level = $1 AND cell_id = $2`,
-      [level, id]
-    )
-  ).rows[0] ?? null;
-  const commodities = (
-    await db.query(
-      `SELECT c.code, coalesce(m.points, 0) AS points, coalesce(k.claims, 0)::float8 AS claims
-         FROM app.commodity_shown c ${scoreJoins(level, '$1')} ORDER BY c.priority, c.code`,
-      [id]
-    )
-  ).rows;
+// How much of each of the sections `ids` is open land, private, closed or claimed, in percent, whatever else lies on the same ground. How much
+// of it is likely open is not told here: that is app.section_open (src/sync/targets.js). A claim without a shape counts where it was placed.
+async function readShares(db, ids) {
+  const piece = (kind, table, t, where) => `SELECT ${kind} AS kind, ${t}.geom FROM ${table} ${t} WHERE ${where} AND ST_Intersects(${t}.geom, s.geom)`;
+  const share = (kind) => `least(100, coalesce(100 * sum(f.area) FILTER (WHERE f.kind = '${kind}') / s.area, 0))::real`;
+  return (await db.query(
+    `WITH s AS MATERIALIZED (
+       SELECT section_id, geom, nullif(ST_Area(geom), 0) AS area, coalesce(cut_from, section_id) AS named FROM app.ranked_section WHERE section_id = ANY ($1)
+     ), found AS (
+       SELECT section_id, kind, ST_Area(ST_CollectionExtract(ST_Union(g, ${GRID}), 3)) AS area FROM (
+         SELECT s.section_id, p.kind, CASE WHEN ST_Covers(p.geom, s.geom) THEN s.geom ELSE ST_CollectionExtract(ST_Intersection(p.geom, s.geom, ${GRID}), 3) END AS g
+           FROM s CROSS JOIN LATERAL (
+             ${piece('f.land_class::text', 'land.surface', 'f', "f.land_class IN ('open', 'private')")}
+             UNION ALL ${piece("'designation'", 'land.designation', 'd', 'd.closes_land')}
+             UNION ALL ${piece("CASE WHEN w.effect = 'closes_nonmetallic' THEN 'nonmetal' ELSE 'withdrawn' END", 'land.withdrawal', 'w', "w.is_current AND w.effect IS DISTINCT FROM 'open'")}
+             UNION ALL ${piece("'claim'", 'claims.claim', 'c', 'c.is_open')}
+             UNION ALL ${piece("'claim'", 'claims.claim_placement', 'q', 'q.section_id = s.named AND EXISTS (SELECT 1 FROM claims.claim c WHERE c.serial_number = q.serial_number AND c.is_open)')}) p OFFSET 0) x
+        WHERE NOT ST_IsEmpty(g) GROUP BY 1, 2)
+     SELECT s.section_id AS id, ${share('open')} AS open, ${share('private')} AS private, ${share('designation')} AS designation,
+            ${share('withdrawn')} AS withdrawn, ${share('nonmetal')} AS "withdrawnNonMetal", ${share('claim')} AS claimed
+       FROM s LEFT JOIN found f USING (section_id) GROUP BY s.section_id, s.area`, [ids])).rows;
+}
+
+// Lode and placer claims BLM entered in the last `days` with their middle within `km` of a section. One without a shape is shared out over the places it was given.
+async function recentNearby(db, sectionId, days, km) {
+  return (await db.query(
+    `WITH s AS MATERIALIZED (SELECT geom FROM app.ranked_section WHERE section_id = $1),
+     here AS (
+       SELECT c.serial_number, c.geom, 1 AS parts FROM s JOIN claims.claim c ON c.geom && ST_Expand(s.geom, 0.1)
+       UNION ALL
+       SELECT p.serial_number, p.geom, (SELECT count(*) FROM claims.claim_placement o WHERE o.serial_number = p.serial_number)
+         FROM s JOIN claims.claim_placement p ON p.geom && ST_Expand(s.geom, 0.1) JOIN claims.claim c ON c.serial_number = p.serial_number AND c.geom IS NULL)
+     SELECT coalesce(sum(1.0 / h.parts), 0)::float8 AS n FROM s, here h JOIN claims.claim c USING (serial_number)
+      WHERE c.is_open AND c.claim_type IN ('lode', 'placer') AND c.blm_created >= (${CLAIMS_DAY} - $2::int)::timestamp AT TIME ZONE 'UTC'
+        AND ${near('ST_PointOnSurface(h.geom)', 's.geom', '$3::float8')}`,
+    [sectionId, days, km]
+  )).rows[0].n;
+}
+
+// What the report on a section says beside its ranking. `records`: the mines near it that count, by commodity.
+async function readCellScores(db, sectionId, km, records) {
+  const days = Number(await getSetting(db, 'activity_window_days'));
+  const claims = await recentNearby(db, sectionId, days, km);
   return {
-    land, commodities, at: await scoredAt(db),
-    nearbyKm: Number(await getSetting(db, 'nearby_km')), days: Number(await getSetting(db, 'activity_window_days')),
+    land: (await isBuilt(db)) ? (await readShares(db, [sectionId])).map(({ id, ...shares }) => shares)[0] : null,
+    commodities: (await db.query('SELECT code FROM app.commodity_shown ORDER BY priority, code')).rows.map(({ code }) => ({ code, points: records.get(code) ?? 0, claims })),
+    nearbyKm: km, days,
   };
 }
 
 // ---------------------------------------------------------- Commodities page
 
 const MAX_FOLLOWED = 25; // each one adds to the work of every sync and to the map
-
-// How many records nearby give a full score, until the owner changes it: fewer for a rarer mineral, by the curve
-// through the figures set by hand for gold (30), copper (20), fluorite (10) and rare earths (8).
-const fullFor = (records) => Math.max(3, Math.round(0.645 * records ** 0.347));
 
 async function readCommodities(db) {
   const commodities = (
@@ -91,7 +106,7 @@ async function readCommodities(db) {
     )
   ).rows;
   const names = (await db.query('SELECT name, count(*)::int AS n FROM geo.mrds_commodity GROUP BY name ORDER BY name')).rows;
-  // What can be added: every mineral not followed that has records, and how it was scored before if it was removed.
+  // What can be added: every mineral not followed that has records, and whether it was followed before.
   const offered = (
     await db.query(
       `SELECT n.code, n.name, n.is_critical AS "isCritical", n.holding, n.holding_note AS "holdingNote", c.code IS NOT NULL AS returns, r.records,
@@ -121,9 +136,8 @@ function commodityFields(body) {
   return { names };
 }
 
-// The records of a commodity counted anew, and with them its evidence and its ranked ground.
+// The evidence of a commodity found anew, and with it the ranked ground.
 async function rework(db, code) {
-  await rebuildMrdsPart(db, [code]);
   if (!(await isBuilt(db))) return;
   await rebuildEvidence(db, [code]);
   await rebuildBlocks(db);
@@ -193,10 +207,10 @@ function createCommodities(pool) {
           [mineral.record_names]
         )
       ).rows[0];
-      if (records === 0) throw refuse(409, 'No mineral record names ' + mineral.name.toLowerCase() + ', so there is nothing to score it by.');
+      if (records === 0) throw refuse(409, 'No mineral record names ' + mineral.name.toLowerCase() + ', so there is nothing to rank it by.');
       await db.query(
-        `INSERT INTO app.commodity (code, name, mrds_aliases, is_critical, priority, is_metal, metals_doubt, mrds_full) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [code, mineral.name, names, mineral.is_critical, last + 1, mineral.is_metal, mineral.metals_doubt, fullFor(records)]
+        `INSERT INTO app.commodity (code, name, mrds_aliases, is_critical, priority, is_metal, metals_doubt) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [code, mineral.name, names, mineral.is_critical, last + 1, mineral.is_metal, mineral.metals_doubt]
       );
       await rework(db, code);
       return { code, name: mineral.name, returned: false };
@@ -232,4 +246,4 @@ function createCommodities(pool) {
   return { list: () => readCommodities(pool), save, reorder, add, remove };
 }
 
-module.exports = { createCommodities, commodityFields, readCellScores, countsFor, whyNotFor, showsUncounted, scoreJoins, scoredAt };
+module.exports = { createCommodities, commodityFields, readCellScores, readShares, countsFor, whyNotFor, showsUncounted };

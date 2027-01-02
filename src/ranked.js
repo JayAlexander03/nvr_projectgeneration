@@ -2,12 +2,11 @@
 // settings of the Rules page that say what counts as evidence.
 'use strict';
 
-const { CLAIMS_DAY } = require('./claims-day');
 const { inTransaction } = require('./db');
 const { townshipName } = require('./township-name');
 const { LOCK_KEY, getSetting } = require('./sync/run');
 const { markChanged, GRID } = require('./sync/scores');
-const { rebuildBlocks, isBuilt, reading, judge, ringOf, RINGS, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS } = require('./sync/targets');
+const { COUNTED, rebuildBlocks, isBuilt, reading, judge, ringOf, RINGS, PERIODS, CLAIM_ACRES, RECORD_BITS, SAMPLE_BITS } = require('./sync/targets');
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 
@@ -37,20 +36,19 @@ async function possibleEvidence(db) {
   return Object.fromEntries(rows.map((r) => { const { rank, record, deposit, geochem } = tell(r.facts, rules); return [r.code, { rank: rank ?? 0, record, deposit, geochem }]; }));
 }
 
-// Counted from the same day as the closeness that is stored.
+// Of the same claims as the closeness that is stored.
 async function measureClose(db, sectionId) {
-  const { day } = (await db.query(`SELECT coalesce((SELECT as_of FROM app.close_state), ${CLAIMS_DAY})::text AS day`)).rows[0];
   const { rows } = await db.query(
-    `SELECT serial, min(age)::int AS age, min(ST_Distance(z.geom::geography, z.here::geography))::float8 AS metres FROM (
-       SELECT c.serial_number AS serial, greatest(0, $3::date - (c.blm_created AT TIME ZONE 'UTC')::date) AS age, c.geom, s.geom AS here
+    `SELECT z.serial, k.days, min(ST_Distance(z.geom::geography, z.here::geography))::float8 AS metres FROM (
+       SELECT c.serial_number AS serial, c.geom, s.geom AS here
          FROM app.ranked_section s JOIN claims.claim c ON c.geom && ST_Expand(s.geom, 0.08)
-        WHERE s.section_id = $1 AND c.is_open AND c.claim_type IN ('lode', 'placer') AND c.blm_created >= ($3::date - $2::int)::timestamp AT TIME ZONE 'UTC'
-       UNION ALL SELECT c.serial_number, greatest(0, $3::date - (c.blm_created AT TIME ZONE 'UTC')::date), p.geom, s.geom
+        WHERE s.section_id = $1 AND c.is_open AND c.claim_type IN ('lode', 'placer')
+       UNION ALL SELECT c.serial_number, p.geom, s.geom
          FROM app.ranked_section s JOIN claims.claim_placement p ON p.geom && ST_Expand(s.geom, 0.08) JOIN claims.claim c ON c.serial_number = p.serial_number AND c.geom IS NULL
-        WHERE s.section_id = $1 AND c.is_open AND c.claim_type IN ('lode', 'placer') AND c.blm_created >= ($3::date - $2::int)::timestamp AT TIME ZONE 'UTC') z GROUP BY 1`,
-    [sectionId, Math.max(...PERIODS), day]
+        WHERE s.section_id = $1 AND c.is_open AND c.claim_type IN ('lode', 'placer')) z JOIN ${COUNTED} k ON k.serial_number = z.serial GROUP BY 1, 2`,
+    [sectionId]
   );
-  return PERIODS.map((days) => rows.filter((r) => r.age <= days && r.metres <= 5000)).map((near, i) => ({ days: PERIODS[i], metres: Math.min(...near.map((r) => r.metres)), claims: near.length })).filter((c) => c.claims > 0);
+  return PERIODS.map((days) => rows.filter((r) => r.days.includes(days) && r.metres <= 5000)).map((near, i) => ({ days: PERIODS[i], metres: Math.min(...near.map((r) => r.metres)), claims: near.length })).filter((c) => c.claims > 0);
 }
 
 // Everything ranked about one section, or one square of a piece without section lines.
@@ -77,14 +75,28 @@ const closeAsOf = async (db) => (
 const BY_RANK = "jsonb_build_object(1, count(*) FILTER (WHERE rank = 1), 2, count(*) FILTER (WHERE rank = 2), 3, count(*) FILTER (WHERE rank = 3)) AS ranks";
 
 // Per commodity, the sections the map draws for evidence when nothing on it is changed: open ground with evidence, in a block with room enough.
-const rankedGround = async (db) => (
+const countGround = async (db, least) => (
   await db.query(
     `SELECT code, count(*)::int AS sections, ${BY_RANK} FROM (
        SELECT substr(key, 3) AS code, section_id, max(value::int) AS rank FROM app.section_target, jsonb_each(found)
         WHERE key LIKE 'l\\_%' AND value::int > 0 AND (found->>('r_' || substr(key, 3)))::float8 >= $1 GROUP BY 1, 2) s GROUP BY 1`,
-    [Number(await getSetting(db, 'target_min_claims'))]
+    [least]
   )
 ).rows;
+// It takes over a second and changes only when the blocks are made again, by a sync or an edit. Each time writes the one row of
+// app.evidence_reading anew, so the transaction that wrote it says whether the counts kept here still hold.
+let keptGround = null; // { stamp, rows }, of the database last asked
+async function rankedGround(db) {
+  const least = Number(await getSetting(db, 'target_min_claims'));
+  const now = (await db.query('SELECT current_database() AS base, (SELECT xmin::text FROM app.evidence_reading) AS written')).rows[0];
+  const stamp = [now.base, now.written, least].join(' ');
+  if (keptGround?.stamp !== stamp) {
+    const mine = { stamp, rows: countGround(db, least) };
+    keptGround = mine;
+    mine.rows.catch(() => { if (keptGround === mine) keptGround = null; });
+  }
+  return keptGround.rows;
+}
 
 // The commodity asked for, if it is one that is ranked.
 async function rankedCode(db, code) {
@@ -116,7 +128,8 @@ async function readNear(db, query) {
 
 // The best blocks of one commodity in view: ?commodity=au&box=west,south,east,north&least=20&days=90&ring=0&low=1. Ordered by evidence, then
 // ground under no claim before what claims leave, then by room. `low`: the fewest kinds of evidence, 0 for carried samples alone too. `ring`: only
-// ground so near claims entered in the last `days`, as in readNear, or 0. The distance to those claims is told and orders nothing.
+// ground so near claims entered in the last `days`, as in readNear, or 0. The distance to those claims, and how many of them
+// lie within 5 km of where the block comes nearest to them, are told and order nothing.
 const BEST = 20;
 async function readBest(pool, query) {
   const [least, days, ring, low] = ['least', 'days', 'ring', 'low'].map((k) => (/^\d{1,6}$/.test(query[k] ?? '') ? Number(query[k]) : NaN));
@@ -134,11 +147,11 @@ async function readBest(pool, query) {
         `SELECT s.plss_id AS plss, g.part, (g.found->>$1)::int AS rank, (g.found->>$2)::int AS room, array_agg(s.section_id) AS seen
            FROM app.section_target g JOIN app.ranked_section s USING (section_id)
           WHERE g.found ? $1 AND (g.found->>$1)::int >= $3 AND (g.found->>$2)::int >= $4 AND s.plss_id IS NOT NULL AND s.geom && ST_MakeEnvelope($5, $6, $7, $8, 4326)
-            AND ($9::float8 IS NULL OR EXISTS (SELECT 1 FROM app.section_close k WHERE k.section_id = g.section_id AND k.part = g.part AND k.days = $10 AND k.metres <= $9))
-          GROUP BY 1, 2, 3, 4 ORDER BY 3 DESC, g.part = 'partly', 4 DESC, 1 LIMIT ${BEST + 1}`, [l, r, low, least, ...box, metres, days])).rows;
+            ${metres === null ? '' : 'AND EXISTS (SELECT 1 FROM app.section_close k WHERE k.section_id = g.section_id AND k.part = g.part AND k.days = $10 AND k.metres <= $9)' /* put in only where asked for: with "or none" it is looked up row by row */}
+          GROUP BY 1, 2, 3, 4 ORDER BY 3 DESC, g.part = 'partly', 4 DESC, 1 LIMIT ${BEST + 1}`, [l, r, low, least, ...box, ...(metres === null ? [] : [metres, days])])).rows;
       const isMetal = (await db.query('SELECT is_metal FROM app.commodity WHERE code = $1', [code])).rows[0].is_metal;
       const pieces = (await db.query(
-        `SELECT s.plss_id AS plss, s.section_id AS id, s.label, g.part, (g.found->>$2)::int AS rank, (g.found->>$3)::int AS room, k.metres::float8 AS metres,
+        `SELECT s.plss_id AS plss, s.section_id AS id, s.label, g.part, (g.found->>$2)::int AS rank, (g.found->>$3)::int AS room, k.metres::float8 AS metres, k.claims::float8 AS claims,
                 (CASE WHEN $4 THEN o.acres ELSE o.acres_nm END)::float8 AS acres
            FROM app.ranked_section s JOIN app.section_target g USING (section_id) JOIN app.section_open o USING (section_id, part)
            LEFT JOIN app.section_close k ON k.section_id = s.section_id AND k.part = g.part AND k.days = $5
@@ -162,7 +175,8 @@ async function readBest(pool, query) {
           // Opened at a section in view with room for a claim, the nearest to new claims, then the one with most open ground.
           const at = all.filter((p) => seen.has(p.id)).sort((p, q) => (q.acres >= CLAIM_ACRES) - (p.acres >= CLAIM_ACRES) || (far(p) === far(q) ? 0 : far(p) - far(q)) || q.acres - p.acres || (p.id < q.id ? -1 : 1))[0];
           const nearest = Math.min(...all.map(far));
-          blocks.push({ id: g.part + ' ' + at.id, plss: g.plss, section: at.id, label: at.label, part: g.part, rank: g.rank, room: g.room, sections: all.length, metres: nearest <= 5000 ? nearest : null });
+          const claims = Math.max(1, Math.round(Math.max(...all.filter((p) => far(p) === nearest).map((p) => p.claims)))); // one on several sections is stored in parts
+          blocks.push({ id: g.part + ' ' + at.id, plss: g.plss, section: at.id, label: at.label, part: g.part, rank: g.rank, room: g.room, sections: all.length, ...(nearest <= 5000 ? { metres: nearest, claims } : { metres: null, claims: 0 }) });
         }
       }
       const best = blocks.slice(0, BEST);

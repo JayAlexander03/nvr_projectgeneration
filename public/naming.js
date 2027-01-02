@@ -1,5 +1,7 @@
 // Naming the holder of a staking's claims, for the row that unfolds on the Activity page: look one up at BLM, say who holds it, save.
 // `tools`: el, atBlm, count, plural, long (a date in words), ask, save(body) and undo(naming).
+// Said once wherever naming is offered: on the Companies page and above the form.
+export const OPTIONAL = 'BLM\'s listing usually names the holder within weeks, so looking it up yourself is optional.';
 const NAMED = (n) => (n.isPrivate ? 'a private individual' : n.name);
 
 // What the owner named before: who, when, by which claim, what the listings say by now, and the way back.
@@ -55,7 +57,7 @@ export function namingPanel(tools, id, n) {
   const chips = (list) => list.map(({ text, value, isPrivate, title: about }) => { const b = el('button', { type: 'button', className: 'quiet', title: about }, text); b.addEventListener('click', () => { pick(value, isPrivate); (isPrivate ? hidden : name).focus(); }); return b; });
   const form = el('form', { 'aria-labelledby': title },
     el('h4', { id: title }, n.holder ? 'Is it ' + n.holder + '?' : 'Who holds ' + (n.claims === 1 ? 'this claim' : 'these ' + count(n.claims) + ' claims') + '?'),
-    el('p', { className: 'note' }, (n.holder ? 'The app inferred this name; no listing says so yet. ' : '') + 'Look ' + (ticks.length > 1 ? 'one or both' : 'it') + ' up at BLM and enter the claimant shown there.' + (n.claims > 1 ? ' The other claims of this staking take the same name, marked inferred.' : '')),
+    el('p', { className: 'note' }, OPTIONAL + ' ' + (n.holder ? 'The app inferred this name; no listing says so yet. ' : '') + 'Look ' + (ticks.length > 1 ? 'one or both' : 'it') + ' up at BLM and enter the claimant shown there.' + (n.claims > 1 ? ' The other claims of this staking take the same name, marked inferred.' : '')),
     ...ticks.map((t) => t.line),
     n.before.length > 0 ? el('p', { className: 'picks' }, 'Same holder as before? You named claims of this prefix near here: ', ...chips(n.before.map((b) => ({ text: b.isPrivate ? 'Private individual' : b.name, value: b.name, isPrivate: b.isPrivate, title: 'Named on ' + long(b.day) })))) : null,
     n.near.length > 0 ? el('p', { className: 'picks' }, 'Listed within 10 km, as a clue only: ', ...chips(n.near.map((b) => ({ text: b.name + ', ' + plural(b.claims, 'claim') + (b.sameName > 0 ? ' (' + count(b.sameName) + ' of this prefix)' : ''), value: b.name, title: b.company })))) : null,

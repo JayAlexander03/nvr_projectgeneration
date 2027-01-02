@@ -50,7 +50,7 @@ export function createRanked(map, asOf) {
 
   // The rank of a commodity where the block has room enough, or -1. `near`: only on ground so near claims entered lately, { ring, days,
   // townships }, where `townships` holds per commodity [plss_id, best rank] of those with such ground, or nothing while it is read.
-  // `top`: only the strongest evidence, as { commodity: the most kinds it can have }, or null.
+  // `top`: only ground with every kind of evidence, as { commodity: the most kinds it can have }, or null.
   const lowestOf = (c, { carried, top }) => top?.[c.code] ?? (carried ? 0 : 1);
   function rankOf(level, c, { least, carried, near, top }) {
     const lowest = lowestOf(c, { carried, top });

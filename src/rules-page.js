@@ -3,11 +3,11 @@
 'use strict';
 
 const { inTransaction } = require('./db');
-const { LOCK_KEY, getSetting } = require('./sync/run');
+const { LOCK_KEY } = require('./sync/run');
 const { isBusy } = require('./weekly-start');
 const { waiting } = require('./sync/land-rules');
 const { mappedStates } = require('./sync/cell-minerals');
-const { someSectionsSql } = require('./sync/scores');
+const { openApartSql, LEAST_ACRES, isBuilt } = require('./sync/targets');
 const { applyRules, liftRules, capOf, within, managerName, TYPE_KEY, SUBJECT, READ_BY_NAME, READ_CLOSED, CASE_CLOSED } = require('./land-rules');
 const { RANK } = require('./ranked');
 const { readFile, readAddress, outlineOf } = require('./area-source');
@@ -89,7 +89,7 @@ async function labelOf(db, c) {
   return label + (c.state === '' ? '' : ', ' + (await db.query('SELECT name FROM land.state WHERE code = $1', [c.state])).rows[0].name);
 }
 
-const scoredStates = async (db) => (await db.query('SELECT DISTINCT t.state AS code, s.name FROM land.township t JOIN land.state s ON s.code = t.state ORDER BY 2')).rows;
+const gridStates = async (db) => (await db.query('SELECT DISTINCT t.state AS code, s.name FROM land.township t JOIN land.state s ON s.code = t.state ORDER BY 2')).rows;
 
 // Checks what the page sent, and that nothing closed for good is opened. Returns the changes with their label.
 async function check(db, body) {
@@ -101,7 +101,7 @@ async function check(db, body) {
     if (typeof v !== 'string' || v.length > most || v.includes('\0')) throw refuse(400, what + ' is too long or cannot be read.');
     return v.trim() === '' ? '' : v;
   };
-  const states = (await scoredStates(db)).map((s) => s.code);
+  const states = (await gridStates(db)).map((s) => s.code);
   const changes = [];
   for (const raw of list) {
     const c = { layer: raw?.layer, category: text(raw?.category, 100, 'The category'), state: text(raw?.state, 2, 'The state'), item: text(raw?.item, 300, 'The name') };
@@ -152,9 +152,9 @@ const shapesOf = (c) => (c.layer === 'area' ? ['SELECT geom FROM app.land_area W
   : [`SELECT coalesce(${{ surface: 'f', designation: 'd', withdrawal: 'w' }[c.layer]}.geom_full, ${{ surface: 'f', designation: 'd', withdrawal: 'w' }[c.layer]}.geom) AS geom FROM land.${c.layer} ${{ surface: 'f', designation: 'd', withdrawal: 'w' }[c.layer]} WHERE ${SUBJECT[c.layer]}`,
     [c.category, c.state, c.item]]);
 
-// The states whose scores a change can move.
+// The states whose open ground a change can move.
 async function statesOf(db, changes) {
-  const all = (await scoredStates(db)).map((s) => s.code);
+  const all = (await gridStates(db)).map((s) => s.code);
   const found = new Set();
   for (const c of changes) {
     if (c.layer !== 'area' && c.state === '' && c.item === '' && c.layer === 'surface') { for (const s of all) found.add(s); continue; }
@@ -206,7 +206,7 @@ function createRules(pool, { sync, arcgis }) {
       await q(`SELECT DISTINCT ON (r.case_number) r.case_number AS item, r.title, r.level, r.state, r.reviewed, r.note, r.plat_note, r.agency, r.effect <> 'open' AS shut, ${TYPE_KEY('w')} AS category
                  FROM land.withdrawal_case_rule r JOIN land.withdrawal w ON w.agency = r.agency AND w.case_number = r.case_number AND w.is_current`),
       await q('SELECT title, law, note, reviewed FROM land.area_law'),
-      await scoredStates(pool),
+      await gridStates(pool),
       await waiting(pool),
       await q('SELECT id, at, note, undoes, EXISTS (SELECT 1 FROM app.land_rule_batch u WHERE u.undoes = b.id) AS undone FROM app.land_rule_batch b ORDER BY id DESC LIMIT 30'),
       await q('SELECT DISTINCT name, law FROM land.designation WHERE source_code = ANY ($1)', [READ_BY_NAME]),
@@ -281,6 +281,7 @@ function createRules(pool, { sync, arcgis }) {
   async function preview(body) {
     return alone(async (db) => {
       await mustBeFree(db);
+      if (!(await isBuilt(db))) throw refuse(409, 'The ground is not ranked yet, so there is nothing to compare with. Run a sync from Data health first.');
       if ((await waiting(db)).waits) throw refuse(409, 'The last change is still being worked out. Try again when it is done.');
       await db.query('BEGIN');
       try {
@@ -314,7 +315,7 @@ function createRules(pool, { sync, arcgis }) {
     });
   }
 
-  // Saves the changes with their history and has the land and the scores follow.
+  // Saves the changes with their history and has the land and the ranked ground follow.
   async function store(db, read, { note = null, undoes = null }) {
     const done = await inTransaction(db, async () => {
       if (!(await db.query('SELECT pg_try_advisory_xact_lock($1) AS ok', [LOCK_KEY])).rows[0].ok) throw refuse(409, 'A sync has just started. Try again when it has finished.');
@@ -437,16 +438,14 @@ const readingOf = (s) => {
   return kinds.length === 1 ? kinds[0] : { closed: s.closed, metals: s.metals, conditional: s.conditional, open: s.open };
 };
 
-// Compares the ground as scored with the ground under the settings now laid over it.
+// Compares the open ground as it is ranked now with the same worked out anew, by the same rule, under the settings now laid over the land.
 async function measureChange(db) {
-  const minOpen = 1; // percent: a section is ranked for whatever open ground it has
-  const touches = 'EXISTS (SELECT 1 FROM pg_temp.rule_changed c WHERE ST_Intersects(c.geom, s.geom))';
-  const pick = (id) => `mod(hashtext(${id}) & 2147483647, 100000)`; // the same sections at every preview
-  const scored = "EXISTS (SELECT 1 FROM app.cell_land l WHERE l.grid_level = 'section' AND l.cell_id = s.section_id)";
-  const all = async (rate) => (await db.query(`SELECT s.section_id AS id FROM land.section s WHERE ${pick('s.section_id')} < $1 AND ${touches} AND ${scored}`, [rate])).rows.map((r) => r.id);
+  const touches = 'EXISTS (SELECT 1 FROM pg_temp.rule_changed c WHERE ST_Intersects(c.geom, s.geom)) AND s.section_id NOT IN (SELECT cut_from FROM app.section_square)';
+  const pick = 'mod(hashtext(s.section_id) & 2147483647, 100000) < $1'; // the same sections at every preview
+  const all = async (rate) => (await db.query(`SELECT s.section_id AS id FROM app.ranked_section s WHERE ${pick} AND ${touches}`, [rate])).rows.map((r) => r.id);
   const good = async (rate) => (await db.query(
-    `SELECT s.section_id AS id FROM land.section s WHERE s.section_id IN (SELECT coalesce(q.cut_from, e.section_id) FROM app.section_evidence e JOIN app.commodity_shown k ON k.code = e.commodity_code AND k.holding IN ('claim', 'depends') LEFT JOIN app.section_square q ON q.section_id = e.section_id WHERE ${RANK('e.facts')} >= 1)
-        AND ${pick('s.section_id')} < $1 AND ${touches} AND ${scored}`, [rate])).rows.map((r) => r.id);
+    `SELECT s.section_id AS id FROM app.ranked_section s WHERE s.section_id IN (SELECT e.section_id FROM app.section_evidence e JOIN app.commodity_shown k ON k.code = e.commodity_code AND k.holding IN ('claim', 'depends') WHERE ${RANK('e.facts')} >= 1)
+        AND ${pick} AND ${touches}`, [rate])).rows.map((r) => r.id);
   // How many are touched, from one in a hundred, tells how many of them can be looked at.
   const choose = async (ask, most) => {
     let rate = 100000;
@@ -460,20 +459,24 @@ async function measureChange(db) {
   const ground = await choose(good, GROUND_UP_TO);
   const ids = [...new Set([...wide.ids, ...ground.ids])];
   if (ids.length === 0) return { sections: 0, exact: true, acres: { metal: { gained: 0, lost: 0 }, nonMetal: { gained: 0, lost: 0 } }, ground: [] };
-  await db.query(`CREATE TEMP TABLE rule_after ON COMMIT DROP AS SELECT x.id, x.metal, x.nonmetal FROM (${someSectionsSql()}) AS x (level, id, metal, nonmetal)`, [ids]);
+  await db.query('SET LOCAL jit = off'); // it costs more than it saves here
+  await db.query(`CREATE TEMP TABLE rule_after ON COMMIT DROP AS SELECT x.id, sum(x.metal) AS metal, sum(x.nonmetal) AS nonmetal FROM (${openApartSql}) AS x (id, part, state, metal, nonmetal) GROUP BY x.id`, ['', ids]);
+  await db.query(
+    `CREATE TEMP TABLE rule_both ON COMMIT DROP AS
+     SELECT i.id, coalesce(a.metal, 0) AS metal_now, coalesce(a.nonmetal, 0) AS nonmetal_now, coalesce(b.metal, 0) AS metal_was, coalesce(b.nonmetal, 0) AS nonmetal_was
+       FROM unnest($1::text[]) AS i (id) LEFT JOIN pg_temp.rule_after a USING (id)
+       LEFT JOIN (SELECT section_id AS id, sum(acres) AS metal, sum(acres_nm) AS nonmetal FROM app.section_open WHERE section_id = ANY ($1) GROUP BY 1) b USING (id)`, [ids]);
   const acres = (await db.query(
-    `SELECT ${['metal', 'nonmetal'].map((k) => `coalesce(sum(greatest(0, a.${k} - l.avail_${k}) / 100 * acres), 0) AS ${k}_gained, coalesce(sum(greatest(0, l.avail_${k} - a.${k}) / 100 * acres), 0) AS ${k}_lost`).join(', ')}
-       FROM pg_temp.rule_after a JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = a.id
-       JOIN LATERAL (SELECT ST_Area(s.geom::geography) / 4046.8564224 AS acres FROM land.section s WHERE s.section_id = a.id) s ON true
-      WHERE a.id = ANY ($1)`, [wide.ids])).rows[0];
+    `SELECT ${['metal', 'nonmetal'].map((k) => `coalesce(sum(greatest(0, ${k}_now - ${k}_was)), 0) AS ${k}_gained, coalesce(sum(greatest(0, ${k}_was - ${k}_now)), 0) AS ${k}_lost`).join(', ')}
+       FROM pg_temp.rule_both WHERE id = ANY ($1)`, [wide.ids])).rows[0];
+  // A section is ranked for whatever open ground it has; less than the least piece kept is none.
   const { rows } = await db.query(
     `SELECT c.code, c.name, count(*) FILTER (WHERE now >= $2 AND NOT was >= $2)::int AS gained, count(*) FILTER (WHERE was >= $2 AND NOT now >= $2)::int AS lost
-       FROM (SELECT c.code, c.name, c.priority, round((CASE WHEN c.is_metal THEN a.metal ELSE a.nonmetal END)::numeric) AS now, round((CASE WHEN c.is_metal THEN l.avail_metal ELSE l.avail_nonmetal END)::numeric) AS was
+       FROM (SELECT c.code, c.name, c.priority, CASE WHEN c.is_metal THEN b.metal_now ELSE b.nonmetal_now END AS now, CASE WHEN c.is_metal THEN b.metal_was ELSE b.nonmetal_was END AS was
                FROM app.commodity c JOIN app.mineral n ON n.code = c.code AND n.holding IN ('claim', 'depends')
-               JOIN (SELECT section_id, commodity_code FROM app.section_evidence WHERE section_id = ANY ($1) AND ${RANK('facts')} >= 1
-                     UNION SELECT q.cut_from, e.commodity_code FROM app.section_square q JOIN app.section_evidence e USING (section_id) WHERE q.cut_from = ANY ($1) AND ${RANK('e.facts')} >= 1) m ON m.commodity_code = c.code
-               JOIN pg_temp.rule_after a ON a.id = m.section_id JOIN app.cell_land l ON l.grid_level = 'section' AND l.cell_id = m.section_id) c
-      GROUP BY c.code, c.name, c.priority ORDER BY c.priority`, [ground.ids, minOpen]);
+               JOIN app.section_evidence e ON e.commodity_code = c.code AND e.section_id = ANY ($1) AND ${RANK('e.facts')} >= 1
+               JOIN pg_temp.rule_both b ON b.id = e.section_id) c
+      GROUP BY c.code, c.name, c.priority ORDER BY c.priority`, [ground.ids, LEAST_ACRES]);
   const up = (n, by) => Math.round(Number(n) * by);
   return {
     sections: Math.round(wide.ids.length * wide.scale), exact: wide.scale === 1 && ground.scale === 1,

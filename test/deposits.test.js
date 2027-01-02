@@ -8,8 +8,6 @@ const crypto = require('node:crypto');
 const { connect } = require('../src/db');
 const { createScienceBase } = require('../src/sciencebase');
 const { syncDeposits } = require('../src/sync/deposits');
-const { rebuildDepositPart } = require('../src/sync/scores');
-const { readCellScores } = require('../src/scores');
 const { readSetup, readPlace } = require('../src/explorer');
 const { createScratchDatabase } = require('./helpers/scratch-database');
 
@@ -85,37 +83,21 @@ test.before(async () => {
   await db.query(`INSERT INTO land.state (code, name, geom) VALUES ('NV', 'Nevada', ${box(-120, 35, 6)})`);
   await db.query(`INSERT INTO land.township (plss_id, state, label, geom) VALUES ('T', 'NV', '26N 48E', ${box(-117, 39, 0.1)})`);
   await db.query(`INSERT INTO land.section (section_id, plss_id, state, label, geom) VALUES ('NEAR', 'T', 'NV', '01', ${box(-117, 39, 0.01)}), ('AWAY', 'T', 'NV', '02', ${box(-116.91, 39.09, 0.01)})`);
-  await db.query(`INSERT INTO app.commodity (code, name, mrds_aliases, is_critical, priority, is_metal, mrds_full) VALUES ('li', 'Lithium', '{Lithium}', true, 9, true, 5), ('u', 'Uranium', '{Uranium}', true, 10, true, 5)`);
-  await db.query(`INSERT INTO app.cell_land (grid_level, cell_id, avail_metal, avail_nonmetal, open_share, private_share, designation_share, withdrawn_share, withdrawn_nonmetal_share, claimed_share)
-    SELECT 'section', id, 90, 0, 90, 10, 0, 0, 100, 0 FROM unnest('{NEAR,AWAY}'::text[]) AS id`);
+  await db.query(`INSERT INTO app.commodity (code, name, mrds_aliases, is_critical, priority, is_metal) VALUES ('li', 'Lithium', '{Lithium}', true, 9, true), ('u', 'Uranium', '{Uranium}', true, 10, true)`);
 });
 test.after(async () => {
   await db?.end();
   await scratch?.drop();
 });
 
-test('deposits are read, and mark likely open ground only near one with a resource', async () => {
+test('deposits are read, and the report lists those near a section', async () => {
   const run = await syncDeposits(client())(db);
   assert.match(run.message, /Version 3: 3 deposits in or near the covered states, 2 of them with a documented resource/);
   const [first] = await rows("SELECT state, resources, production, has_resource, (SELECT array_agg(mineral_code ORDER BY mineral_code) FROM geo.deposit_mineral WHERE deposit_id = id) AS codes FROM geo.deposit WHERE name = 'Thacker'");
   assert.deepEqual(first, { state: 'NV', resources: 'Resources: 5 tons @0.4% Li.', production: null, has_resource: true, codes: ['f', 'li'] });
-  // Fluorite only if it counts as a metal; no uranium: that one has no resource left.
-  assert.deepEqual(await rows('SELECT section_id, commodity_code, doubtful FROM app.section_deposit_ground ORDER BY 2'), [
-    { section_id: 'NEAR', commodity_code: 'f', doubtful: true }, { section_id: 'NEAR', commodity_code: 'li', doubtful: false }]);
-  // No score moved.
-  assert.deepEqual(await rows('SELECT * FROM app.cell_mrds'), []);
-  const li = (await readCellScores(db, 'section', 'NEAR')).commodities.find((c) => c.code === 'li');
-  assert.deepEqual([li.points, li.claims], [0, 0]);
   const place = await readPlace(db, -116.995, 39.005);
+  assert.equal(place.scores.commodities.find((c) => c.code === 'li').points, 0, 'a deposit is no mineral record');
   assert.deepEqual(place.deposits.map((d) => [d.name, d.hasResource, d.codes]), [['Thacker', true, ['f', 'li']], ['Old pit', false, ['ag', 'u']]]);
-});
-
-test('a section with enough records keeps the ordinary colour', async () => {
-  await db.query("INSERT INTO app.cell_mrds (grid_level, cell_id, commodity_code, points, score) VALUES ('section', 'NEAR', 'li', 9, 75)");
-  await rebuildDepositPart(db);
-  assert.deepEqual(await rows("SELECT section_id FROM app.section_deposit_ground WHERE commodity_code = 'li'"), []);
-  assert.deepEqual(await rows("SELECT sections FROM app.township_ground WHERE commodity_code = 'li'"), [{ sections: 1 }]);
-  await db.query('DELETE FROM app.cell_mrds');
 });
 
 test('a mineral without a match is said, and a file not understood changes nothing', async () => {

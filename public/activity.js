@@ -76,8 +76,13 @@ function claimsLink(r) {
   return '/explorer.html?colour=staking&days=' + days + who + hash(at, 12);
 }
 const holderLink = (r) => (r.companyId ? '/companies.html?company=' + r.companyId : r.holderKind === 'claimant' ? '/companies.html?name=' + encodeURIComponent(r.nameNorm ?? r.holder) : null);
-// The report of the best ground there for it.
-const groundLink = (e) => '/explorer.html?colour=ranked&commodity=' + e.code + '&least=' + latest.minClaims + '&place=' + e.lon + ',' + e.lat;
+// The report of the best ground there for it. From a staking that makes ground near on the map, with only such ground shown: the
+// distance is that of the links (src/activity.js, NEAR), the period the shortest that holds the whole staking.
+function groundLink(r, e) {
+  const days = PERIODS.find((n) => n >= daysBack(r.firstDay));
+  const near = isStaking(r) && days && (r.isTracked || r.n >= latest.least) ? '&near=3&days=' + days : '';
+  return '/explorer.html?colour=ranked&commodity=' + e.code + '&least=' + latest.minClaims + near + '&place=' + e.lon + ',' + e.lat;
+}
 const link = (href, ...inside) => (href ? el('a', { href }, ...inside) : el('span', {}, ...inside));
 
 // ------------------------------------------------------------------- cells
@@ -108,7 +113,7 @@ function commodityCell(r) {
   const strong = r.nearby.filter((e) => e.strong).sort((a, b) => b.rank / b.of - a.rank / a.of);
   const parts = [];
   if (r.stated) parts.push(el('span', { className: 'stated' }, el('strong', {}, r.stated), ' stated'));
-  if (strong.length > 0) parts.push(el('span', { className: r.stated ? 'sub' : null }, 'Nearby: ', ...strong.flatMap((e, i) => [i > 0 ? ', ' : null, el('a', { href: groundLink(e), title: e.rank + ' of ' + e.of + ' kinds of evidence' }, e.name.toLowerCase())])));
+  if (strong.length > 0) parts.push(el('span', { className: r.stated ? 'sub' : null }, 'Nearby: ', ...strong.flatMap((e, i) => [i > 0 ? ', ' : null, el('a', { href: groundLink(r, e), title: e.rank + ' of ' + e.of + ' kinds of evidence' }, e.name.toLowerCase())])));
   return parts.length > 0 ? parts : [el('span', { className: 'quiet-text' }, '–')];
 }
 
@@ -122,9 +127,9 @@ function claimLine(c) {
       : 'BLM maps it on ' + plural(Math.round(c.acres), 'acre') + ', ' + (c.free > 0 ? acres(c.free) + ' of them likely open' : 'none under no claim') +
         (c.partly > 0 ? (c.free > 0 ? ' and ' : ', but ') + acres(c.partly) + ' left beside active claims: check the county records' : '') + '.'));
 }
-function evidenceLine(g, least) {
+function evidenceLine(r, g, least) {
   if (g.evidence.length === 0) return 'Evidence there, where a block has room for ' + plural(least, 'claim') + ' or more: none that counts.';
-  return el('span', {}, 'Evidence there, at best, where a block has room for ' + plural(least, 'claim') + ' or more: ', ...g.evidence.flatMap((e, i) => [i > 0 ? ', ' : null, el('a', { href: groundLink(e) }, e.name.toLowerCase() + ' ' + e.rank + ' of ' + e.of),
+  return el('span', {}, 'Evidence there, at best, where a block has room for ' + plural(least, 'claim') + ' or more: ', ...g.evidence.flatMap((e, i) => [i > 0 ? ', ' : null, el('a', { href: groundLink(r, e) }, e.name.toLowerCase() + ' ' + e.rank + ' of ' + e.of),
     e.township || e.partly ? ' (' + [e.township ? 'in ' + e.township : null, e.partly ? 'partly claimed' : null].filter(Boolean).join(', ') + ')' : null]), ' kinds.');
 }
 // The facts as stored: here at once. What has to be worked out follows.
@@ -138,7 +143,7 @@ function facts(r) {
     if (d.locatedFrom) lines.push('Staked on the ground ' + (d.locatedFrom === d.locatedTo ? 'on ' + long(d.locatedFrom) : 'from ' + long(d.locatedFrom) + ' to ' + long(d.locatedTo)) + '.');
     if (d.unplaced > 0) lines.push((d.unplaced === r.n ? 'The township is' : plural(d.unplaced, 'claim') + ' whose township is') + ' not known yet.');
     if (r.inferred > 0 && !r.isNamed) lines.push('The holder is inferred from claims of the same name nearby' + (r.inferred < r.n ? ' for ' + count(r.inferred) + ' of them' : '') + '; no listing names it yet.');
-    if (r.holderKind === 'unknown') lines.push('No listing names the holder yet; it takes some weeks. This row fills in the name when one does, or when you name it below.');
+    if (r.holderKind === 'unknown') lines.push('No listing names the holder yet. This row fills in the name when one does, or when you name it below.');
     if (r.holderKind === 'private') lines.push('BLM hides the names of private individuals.');
   } else if (r.kind === 'closed') {
     lines.push(plural(r.n, 'claim') + ' closed by BLM about ' + long(r.lastDay) + ', in ' + where + (d.acres ? ' (' + plural(d.acres, 'acre') + ' on record)' : '') + '. No active claim covered that ground then, or only an edge of it (under 10%).');
@@ -161,11 +166,11 @@ function groundLines(r, more) {
     const missing = r.n - g.claims.length - g.more;
     lines.push(el('ul', {}, ...g.claims.map(claimLine), g.more > 0 ? el('li', {}, 'And ' + plural(g.more, 'more claim') + '.') : null,
       missing > 0 ? el('li', {}, plural(missing, 'claim') + ' no longer listed here: an active claim lies there now, or BLM shows it open again.') : null));
-    if (g.open > 0) lines.push(el('p', {}, evidenceLine(g, more.least)));
+    if (g.open > 0) lines.push(el('p', {}, evidenceLine(r, g, more.least)));
     return lines;
   }
   const them = r.kind === 'operation_new' ? 'it' : r.n === 1 ? 'the claim' : 'them';
-  lines.push(el('p', {}, g.sections === 0 ? 'No likely open ground within 1 km of ' + them + '.' : 'Within 1 km of ' + them + ': likely open ground in ' + plural(g.sections, 'section') + '. ', g.sections === 0 ? null : evidenceLine(g, more.least)));
+  lines.push(el('p', {}, g.sections === 0 ? 'No likely open ground within 1 km of ' + them + '.' : 'Within 1 km of ' + them + ': likely open ground in ' + plural(g.sections, 'section') + '. ', g.sections === 0 ? null : evidenceLine(r, g, more.least)));
   return lines;
 }
 const unfolded = new Set(); // rows left open when the table is drawn again
@@ -241,7 +246,7 @@ const tableOf = (rows, sortable, name) => el('table', { 'aria-label': name }, el
 
 function alertLine(a) {
   const d = a.detail;
-  const parts = [d.claimed > 0 ? plural(d.claimed, 'cell') + ' now claimed' : null, d.partClaimed > 0 ? plural(d.partClaimed, 'cell') + ' with a new claim in the quarter section' : null, d.closed > 0 ? plural(d.closed, 'cell') + ' now closed to ' + d.commodity.toLowerCase() : null].filter(Boolean);
+  const parts = [d.claimed > 0 ? plural(d.claimed, 'cell') + ' now claimed' : null, d.partClaimed > 0 ? plural(d.partClaimed, 'cell') + ' with a new claim in the quarter section since it was saved' : null, d.closed > 0 ? plural(d.closed, 'cell') + ' now closed to ' + d.commodity.toLowerCase() : null].filter(Boolean);
   const who = d.claims.map((c) => (c.name || c.serial) + (c.holder ? ', ' + c.holder + (c.inferred ? ' (inferred)' : '') : ', no holder known yet')).join('; ');
   return el('li', {}, el('div', {}, el('p', {}, a.candidateId ? el('a', { href: '/candidates.html?id=' + a.candidateId }, d.name) : d.name, ' (' + d.commodity.toLowerCase() + ', ' + a.state + '), ' + localDay.format(new Date(a.raised)) + ': of its ' + plural(d.cells, 'cell') + ', ' + parts.join(' and ') + '.' +
     (who ? ' Newest claims there: ' + who + '.' : '') + ' The outline was not changed. ', el('a', { href: '/explorer.html' + (a.candidateCommodity ? '?commodity=' + a.candidateCommodity : '') + hash(d, 11.5) }, 'On the map'))),

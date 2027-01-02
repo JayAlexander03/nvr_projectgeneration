@@ -792,6 +792,7 @@ function syncMines(code, { read = createDownloader('New Mexico Bureau of Geology
       // The source can be complete and still write its commodities in a new way.
       if (kept < before / 2) throw new Error('stopped: only ' + say(kept) + ' usable records were found, against ' + say(before) + ' in the last sync. Nothing was changed.');
       // Deleted, not truncated, so that the map can go on reading.
+      await keepMarks(db, code);
       await db.query('DELETE FROM geo.mrds WHERE source_code = $1', [code]);
       await db.query(
         `INSERT INTO geo.mrds (dep_id, site_name, dev_status, state, url, source_code, all_commodities, note, geology, mrds_number, deposit_kind, other_names, same_as, geom)
@@ -803,18 +804,18 @@ function syncMines(code, { read = createDownloader('New Mexico Bureau of Geology
          SELECT s.dep_id, c.line, c.name, c.code, c.importance, c.why_not IS NULL, c.why_not
            FROM stage_mine s CROSS JOIN LATERAL jsonb_to_recordset(s.commodities) AS c (line integer, name text, code text, importance text, why_not text)`
       );
-      await markMineRepeats(db);
       const t = (await db.query(
         `SELECT count(DISTINCT c.name)::int AS minerals, count(DISTINCT m.dep_id) FILTER (WHERE m.deposit_kind IN ('placer', 'both'))::int AS placers,
-                count(DISTINCT m.dep_id) FILTER (WHERE m.duplicate_of IS NOT NULL)::int AS repeats, count(DISTINCT m.dep_id) FILTER (WHERE NOT c.counts)::int AS shown
+                count(DISTINCT m.dep_id) FILTER (WHERE NOT c.counts)::int AS shown
            FROM geo.mrds m JOIN geo.mrds_commodity c USING (dep_id) WHERE m.source_code = $1`,
         [code]
       )).rows[0];
+      await giveBackMarks(db); // after the count above, which is of this list alone
       const lost = wanted.length - usable.length;
       const merged = {
         read: done, new: Math.max(kept - before, 0),
         message: say(kept) + ' records kept, of ' + say(t.minerals) + ' minerals; ' + say(t.placers) + ' are placers. ' +
-          say(t.repeats) + ' repeat a mine already recorded and ' + say(t.shown) + ' are shown but not counted for one mineral or more.',
+          say(t.shown) + ' are shown but not counted for one mineral or more.',
         warnings: lost > 0 ? [say(lost) + (lost === 1 ? ' record of them has' : ' records of them have') + ' no usable position and cannot be mapped.'] : [],
       };
       await finish(merged);
@@ -827,4 +828,33 @@ function syncMines(code, { read = createDownloader('New Mexico Bureau of Geology
   });
 }
 
-module.exports = { kindOf, SOURCES, ONCE, syncMines, markMineRepeats };
+// A list read again keeps the marks it had until the repeats are marked anew, after the last list: without them its mines would count twice meanwhile,
+// and for good where that step fails. Call keep before the records are deleted, and give back after; both in the same transaction.
+async function keepMarks(db, source) {
+  await db.query('DROP TABLE IF EXISTS pg_temp.kept_mark, pg_temp.kept_beside');
+  await db.query('CREATE TEMP TABLE kept_mark AS SELECT dep_id, duplicate_of, repeat_kind FROM geo.mrds WHERE source_code = $1 AND (duplicate_of IS NOT NULL OR repeat_kind IS NOT NULL)', [source]);
+  await db.query("CREATE TEMP TABLE kept_beside AS SELECT c.dep_id, c.name FROM geo.mrds_commodity c JOIN geo.mrds m USING (dep_id) WHERE m.source_code = $1 AND c.why_not = 'beside'", [source]);
+}
+async function giveBackMarks(db) {
+  // MRDS says for itself which of its records repeat another.
+  await db.query(
+    `UPDATE geo.mrds m SET repeat_kind = k.repeat_kind, duplicate_of = CASE WHEN m.source_code = 'usgs_mrds' THEN m.duplicate_of ELSE (SELECT r.dep_id FROM geo.mrds r WHERE r.dep_id = k.duplicate_of) END
+       FROM kept_mark k WHERE k.dep_id = m.dep_id`);
+  await db.query("UPDATE geo.mrds_commodity c SET counts = false, why_not = 'beside' FROM kept_beside k WHERE c.dep_id = k.dep_id AND c.name = k.name AND c.counts");
+  await db.query('DROP TABLE kept_mark, kept_beside');
+}
+
+// Once after the lists, since marking them all takes as long for one new list as for ten.
+const syncMineRepeats = (db) => recordSync(db, 'mine_repeats', async (source, runId, { finish }) => {
+  const result = await inTransaction(db, async () => {
+    const repeats = await markMineRepeats(db);
+    const read = (await db.query('SELECT count(*)::int AS n FROM geo.mrds')).rows[0].n;
+    const merged = { read, message: say(repeats) + (repeats === 1 ? ' record repeats' : ' records repeat') + ' a mine that another record has, and ' + (repeats === 1 ? 'does' : 'do') + ' not count a second time.' };
+    await finish(merged);
+    return merged;
+  });
+  await db.query('ANALYZE geo.mrds').catch(() => {});
+  return result;
+});
+
+module.exports = { syncMineRepeats, keepMarks, giveBackMarks, kindOf, SOURCES, ONCE, syncMines, markMineRepeats };

@@ -336,6 +336,34 @@ test('counts active claims per township, and starts over on each run', async () 
   assert.deepEqual((await townships())[2], { s: 'NV4', id: 'NV210270N0480E0', placed: false });
 });
 
+test('a claim whose text names a section its shape does not reach is listed there, and only there', async () => {
+  // Sections 1 to 5 side by side, each about 860 m wide; every shape lies in section 1.
+  await township('NV210260N0480E0', -117, 39, [1, 2, 3, 5]);
+  const text = (...sections) => sections.map((n) => 'NV 21 0260N 0480E 00' + n + ' A NE').join('|');
+  await claim('NV1', { shape: true, description: text(1) });
+  await claim('NV2', { shape: true, description: text(2) }); // 430 m away
+  await claim('NV3', { shape: true, description: text(1, 3) + '|' + text(3) });
+  await claim('NV4', { shape: true, description: text(4) }); // not on the grid
+  await claim('NV5', { shape: true, open: false, description: text(3) });
+  await claim('NV6', { description: text(5) }); // without a shape it is placed there instead
+  await claim('NV7', { shape: true, description: 'NV 21 0260N 0480E 903 A NE' }); // no section has that number
+  await claim('UT8', { shape: true, description: text(3) }); // another state's grid
+  await claim('NV9', { shape: true });
+  // Another piece of section 3, where the shapes are: a claim naming section 3 lies on it, so NV3 is warned of only without it.
+  const piece = "INSERT INTO land.section (section_id, plss_id, state, label, division_type, is_surveyed, geom) SELECT 'NV210260N0480E0UP030', plss_id, state, label, 'UP', false, (SELECT geom FROM land.section WHERE right(section_id, 5) = 'SN010') FROM land.section WHERE right(section_id, 5) = 'SN030'";
+  await db.query(piece);
+  assert.match((await syncClaimsOnGrid(db)).message, /shape lies elsewhere: 1\.$/);
+  await db.query("DELETE FROM land.section WHERE division_type = 'UP'");
+  const r = await syncClaimsOnGrid(db);
+  assert.match(r.message, /shape lies elsewhere: 2\.$/);
+  const named = async () => rows('SELECT serial_number AS serial, right(section_id, 3) AS section, round(metres::numeric, -1)::int AS metres FROM claims.claim_named_section ORDER BY 1');
+  assert.deepEqual(await named(), [{ serial: 'NV2', section: '020', metres: 430 }, { serial: 'NV3', section: '030', metres: 1300 }]);
+  // BLM puts the text right, and the warning goes.
+  await db.query("UPDATE claims.claim SET land_description = $1 WHERE serial_number = 'NV2'", [text(1)]);
+  await syncClaimsOnGrid(db);
+  assert.deepEqual((await named()).map((n) => n.serial), ['NV3']);
+});
+
 test('waits for the grid', async () => {
   await claim('NV1', { description: 'NV 21 0260N 0480E 001 A NE' });
   await assert.rejects(syncClaimsOnGrid(db), /the grid is not loaded yet/);

@@ -41,7 +41,7 @@ async function ask(url, options) {
 }
 const send = (url, method, body) => ask(url, { method, headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
 
-const LAND = { open: 'Open land', private: 'Possible, not recommended', excluded: 'Excluded' };
+const LAND = { open: 'Open, less closures and claims', private: 'Possible, not recommended', excluded: 'Closed' };
 const KINDS = {
   own_area: 'Area of your own', manager_doubt: 'Land of another manager',
   wilderness: 'Wilderness', wilderness_study_area: 'Wilderness Study Area', national_monument: 'National monument',
@@ -62,17 +62,20 @@ const sectionText = (label) => (/^\d+$/.test(label) ? String(Number(label)) : la
 const bare = (text) => text.replace(/sec\. (?=square|sec\.)/g, '').replace(/, sec\. /g, ', ');
 const where = (c) => bare(c.places.map((p) => p.township + (p.sections.length > 0 ? ' sec. ' + p.sections.map(sectionText).join(', ') : ', no sections')).join('; '));
 const states = (c) => [...new Set(c.places.map((p) => p.state))];
-const kinds = (e, most) => (e.rank === null ? 'no evidence that counts' : e.rank === 0 ? 'only samples that count as support' : kindsText(e.rank, most));
+const kinds = (e, most) => (e.rank === null ? 'no evidence that counts' : e.rank === 0 ? 'only samples that count beside other evidence' : kindsText(e.rank, most));
 const KIND_NAMES = [['record', 'mineral record'], ['geochem', 'geochemistry'], ['deposit', 'known deposit']];
 const agree = (e) => KIND_NAMES.filter(([k]) => e[k]).map(([, text]) => text).join(', ');
+const NEAREST = 'Nearest new staking, last 12 months'; // the period is fixed here (src/candidates.js); on the map it is picked
 // Closeness is worked out for open ground only.
 const nearOf = (c) => (!c.close && !c.closeKnown ? 'no likely open ground' : near(c.close?.metres));
 const near = (metres) => (metres === null || metres === undefined ? 'none within 5 km' : metres < 50 ? 'touching' : (metres / 1000).toFixed(1) + ' km');
-const closeText = (c) => (!c.close && !c.closeKnown ? 'no likely open ground' : 'nearest claim of the last 12 months: ' + near(c.close?.metres));
+const closeText = (c) => (!c.close && !c.closeKnown ? 'no likely open ground' : NEAREST.toLowerCase() + ': ' + near(c.close?.metres));
 const conflicts = (c) => c.claimed + c.closed + c.newClaims;
-const conflictText = (c) => [c.claimed > 0 ? plural(c.claimed, 'cell') + ' now claimed' : null, c.newClaims > 0 ? plural(c.newClaims, 'cell') + ' with a new claim in the quarter section' : null, c.closed > 0 ? plural(c.closed, 'cell') + ' now closed' : null].filter(Boolean).join(', ');
+const conflictText = (c) => [c.claimed > 0 ? plural(c.claimed, 'cell') + ' now claimed' : null, c.newClaims > 0 ? plural(c.newClaims, 'cell') + ' with a new claim in the quarter section since it was saved' : null, c.closed > 0 ? plural(c.closed, 'cell') + ' now closed' : null].filter(Boolean).join(', ');
 const tags = (c) => [
-  c.unmapped > 0 ? el('span', { className: 'tag alarm', title: 'A withdrawal BLM publishes no outline for names its ground: check the Master Title Plat' }, 'may not be open') : null,
+  c.unmapped > 0 ? el('span', { className: 'tag alarm', title: 'A withdrawal BLM publishes no outline for names its ground' }, 'may not be open') : null,
+  // A number in the list, the claims themselves in one candidate.
+  (c.namedClaims?.length ?? c.namedClaims) > 0 ? el('span', { className: 'tag alarm', title: 'The land description of active claims names its sections, but BLM draws them elsewhere' }, 'claims may lie on it') : null,
   conflicts(c) > 0 ? el('span', { className: 'tag alarm' }, conflictText(c)) : null,
   c.partClaimed ? el('span', { className: 'tag alarm', title: 'Claims lie somewhere in the quarter section of some cells: check the county records' }, 'partly claimed') : null,
   c.inStudyArea ? el('span', { className: 'tag' }, 'in a study area') : null,
@@ -113,7 +116,7 @@ function drawList() {
   if (all === 0) { $('list').replaceChildren(); return; }
   if ($('view').value === 'table') {
     $('list').replaceChildren(el('div', { className: 'scroll' }, el('table', {},
-      el('thead', {}, el('tr', {}, ...['Name', 'Status', 'Commodity', 'Where', 'Acres', 'Room for claims', 'Likely open', 'Evidence', 'Nearest new claim', 'Changed'].map((h, i) => el('th', { scope: 'col', className: i >= 4 && i <= 6 ? 'n' : null }, h)))),
+      el('thead', {}, el('tr', {}, ...['Name', 'Status', 'Commodity', 'Where', 'Acres', 'Room for claims', 'Likely open', 'Evidence', NEAREST, 'Changed'].map((h, i) => el('th', { scope: 'col', className: i >= 4 && i <= 6 ? 'n' : null }, h)))),
       el('tbody', {}, ...kept.map((c) => el('tr', {},
         el('td', {}, el('a', { href: '?id=' + c.id, 'aria-current': c.id === chosen ? 'true' : null, onclick: (event) => { event.preventDefault(); show(c.id); } }, c.name), ...tags(c)),
         el('td', {}, c.status), el('td', {}, c.commodityName), el('td', {}, states(c).join(', ') + ' · ' + where(c)),
@@ -236,6 +239,14 @@ function drawFacts(c) {
     body.push(el('p', { className: 'bad' }, plural(c.unmapped.length, 'withdrawal without an outline names', 'withdrawals without an outline name') + ' ground of this candidate' + (named.length > 0 ? ' (sec. ' + named.join(', ') + ')' : '') + ' and may close it to ' + c.commodityName.toLowerCase() + ', not counted in the figures: ' + c.unmapped.map((w) => (w.case_name ? w.case_name + ', ' : '') + w.case_number).join('; ') + '. Check the Master Title Plat.'));
   }
 
+  if (c.namedClaims.length > 0) {
+    const one = c.namedClaims.length === 1;
+    const sections = [...new Set(c.namedClaims.flatMap((n) => n.sections))].sort().map(sectionText);
+    body.push(el('div', {}, el('p', { className: 'bad' }, plural(c.namedClaims.length, 'active claim names', 'active claims name') + ' its ground in BLM\'s text' + (sections.length > 0 ? ' (sec. ' + sections.join(', ') + ')' : '') +
+      ', but BLM draws ' + (one ? 'it' : 'them') + ' elsewhere. ' + (one ? 'It is' : 'They are') + ' not counted in the figures, and the ground may be taken: check BLM\'s records and the county.'),
+    el('details', {}, el('summary', {}, one ? 'This claim' : 'These claims'), el('ul', {}, ...c.namedClaims.map((n) => el('li', {}, n.name || '(no name)', ' ', atBlm(el, n.serial), ', drawn ' + near(n.metres) + ' away'))))));
+  }
+
   const saved = [];
   if (Math.round(c.availabilitySaved) !== Math.round(c.availability)) saved.push(Math.round(c.availabilitySaved) + '% was likely open');
   const beside = c.cellList.filter((x) => x.now === 'part_claimed');
@@ -248,26 +259,26 @@ function drawFacts(c) {
   if (body.length > 0) body.unshift(el('h3', {}, 'Warnings'));
   body.push(el('h3', {}, 'Why this ground'), !c.scored ? note('Not ranked yet: run a sync from Data health.') : table(['', 'Now'], [
     row('Evidence of ' + c.commodityName.toLowerCase() + ' within ' + c.evidenceKm + ' km' + (c.sections.length > 1 ? ', best section' : ''), kinds(c.evidence, c.possible[c.commodity]?.rank) + (agree(c.evidence) ? ': ' + agree(c.evidence) : '')),
-    row('Nearest claim entered in the last 12 months', nearOf(c)),
+    row(NEAREST, nearOf(c)),
     row('Room for full lode claims', 'about ' + count(c.room)),
     row('Likely open', Math.round(c.availability) + '%'),
-  ]), saved.length > 0 ? note('When the outline was saved on ' + date(c.outlined) + ', ' + saved.join(' and ') + '.') : null);
+  ]), c.scored && c.leastStaking > 1 ? note('Stakings of fewer than ' + c.leastStaking + ' claims do not count as new staking, unless a tracked company made them.') : null, saved.length > 0 ? note('When the outline was saved on ' + date(c.outlined) + ', ' + saved.join(' and ') + '.') : null);
   if (c.sections.length > 0) {
-    body.push(table(['Section', { text: 'Acres', n: true }, 'Evidence', 'Recent claims'],
+    body.push(table(['Section', { text: 'Acres', n: true }, 'Evidence', NEAREST],
       c.sections.map((s) => row(bare((s.township ? s.township + ' ' : '') + 'sec. ' + sectionText(s.label || s.id.slice(-3))), num(count(Math.round(s.acres))), agree(s.evidence) || 'none that counts', s.metres === null && !s.closeKnown ? 'no likely open ground' : near(s.metres)))));
   }
 
   body.push(el('h3', {}, 'Land status'), c.surface.length === 0 ? note('No surface manager is on record.')
     : table(['Surface manager', 'Counts as', { text: 'Share', n: true }], c.surface.map((s) => row(AGENCIES[s.agency] || s.agency, s.agency === 'UND' && c.land.mineralsByPatents && c.land.private >= 0.001 ? 'Private where a land patent says so: possible, not recommended' : LAND[s.class], num(percent(s.share))))));
   body.push(c.designations.length === 0 ? note('No designation covers it.')
-    : table(['Designation', 'Effect', { text: 'Share', n: true }], c.designations.map((d) => row((d.name || '(no name)') + ' (' + KINDS[d.kind] + ')', d.closes ? 'Closed' : d.kind === 'wilderness_study_area' ? 'Open, with stricter surface rules' : d.plat_note ? 'Open: check the Master Title Plat' : 'Open', num(percent(d.share))))));
+    : table(['Designation', 'Effect', { text: 'Share', n: true }], c.designations.map((d) => row((d.name || '(no name)') + ' (' + KINDS[d.kind] + ')', d.closes ? 'Closed' : d.kind === 'wilderness_study_area' ? 'Open, with stricter surface rules' : 'Open', num(percent(d.share))))));
   const unmapped = c.land.mineralsUnmapped;
   const unclear = c.land.mineralsUnclear;
   body.push(unmapped > 0.999 ? note('Who owns the minerals is not known here: BLM publishes no usable map for this state, and no land patent that kept them is on record.')
     : c.land.split >= 0.001 || c.land.unshown >= 0.001 || unmapped >= 0.001 || unclear >= 0.001 ? table(['Mineral ownership', 'What it means', { text: 'Share', n: true }], [
       c.land.split >= 0.001 ? row('Private land over federal minerals', 'Possible under special rules; not counted as likely open. On old stock-raising homesteads a notice to BLM and to the surface owner comes first.', num(percent(c.land.split))) : null,
-      c.land.unshown >= 0.001 ? row('Federal land, no claimable federal minerals shown', 'This does not change the scores. The map has gaps: check the Master Title Plat.', num(percent(c.land.unshown))) : null,
-      unclear >= 0.001 ? row('Not certain', 'A land patent kept the minerals for the United States, but BLM has a sale of minerals on record here, or the reservation or the outline of the patent is not clear. Read the patent and the Master Title Plat.', num(percent(unclear))) : null,
+      c.land.unshown >= 0.001 ? row('Federal land, no claimable federal minerals shown', 'This does not change the ranking, and the map has gaps.', num(percent(c.land.unshown))) : null,
+      unclear >= 0.001 ? row('Not certain', 'A land patent kept the minerals for the United States, but BLM has a sale of minerals on record here, or the reservation or the outline of the patent is not clear. Read the patent.', num(percent(unclear))) : null,
       unmapped >= 0.001 ? row('Not known', 'BLM publishes no usable map for the state this part lies in, and no land patent that kept the minerals is on record.', num(percent(unmapped))) : null,
     ].filter(Boolean))
     : c.land.mineralsByPatents ? note('Mineral ownership: land patents kept the minerals under all of it for the United States.')
@@ -380,7 +391,7 @@ async function show(id, { stay = false } = {}) {
   drawComments(c);
   drawMap(c);
   $('detail-foot').textContent = (c.cellList.some((x) => x.approximate) ? 'Some of its cells are approximate: BLM has no 40-acre cells there. ' : '') + (c.asOf ? 'Claims copied from BLM on ' + date(c.asOf) + '. ' : '') +
-    'Likely, never confirmed: mineral ownership is mapped for seven of the eleven states, with gaps, and known only from land patents in the other four, the Forest Service publishes few of its withdrawals in California, and claims or withdrawals without a shape may be missing. BLM maps most claims to the quarter section. Check the Master Title Plat before staking.';
+    'Likely, never confirmed: mineral ownership is mapped for seven of the eleven states, with gaps, and known only from land patents in the other four, the Forest Service publishes few of its withdrawals in California, and claims or withdrawals without a shape may be missing. BLM maps most claims to the quarter section, and often shows a new one only two to three months after it was staked. Check the Master Title Plat and the county records before staking.';
   if (!stay) $('detail-title').focus();
 }
 

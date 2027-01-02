@@ -15,7 +15,7 @@ const { followClaims, PERIODS } = require('../sync/targets');
 const { followGroups } = require('../sync/staking-groups');
 const { followActivity, settleStakings } = require('../sync/activity');
 const { readNamings, nameClaims, undoNaming, namingFields } = require('../namings');
-const { rebuildStakingPart, markChanged } = require('../sync/scores');
+const { markChanged } = require('../sync/scores');
 const { rebuildClaimOwners } = require('../sync/claim-owners');
 
 const CURRENT = "h.is_current AND h.basis IN ('source', 'inferred')";
@@ -312,10 +312,10 @@ function createCompanies(pool) {
         const weighs = await db.query(
           `SELECT 1 FROM claims.claim c ${serials ? 'WHERE c.serial_number = ANY ($1)' : `JOIN claims.claim_holder h USING (serial_number)
             WHERE h.claimant_id = ANY ($1) AND ${CURRENT}`} AND c.is_open AND ${ENTERED} >= ${CLAIMS_DAY} - $2::int LIMIT 1`,
-          [serials ?? claimantIds, Math.max(Number(await getSetting(db, 'activity_window_days')), ...PERIODS)]
+          [serials ?? claimantIds, Math.max(...PERIODS)]
         );
-        if (weighs.rowCount > 0) { await rebuildStakingPart(db); await followClaims(db, claimantIds, serials); }
-        await followGroups(db, claimantIds, serials);
+        const regrouped = await followGroups(db, claimantIds, serials); // first: which claims count as near rests on the groups
+        if (weighs.rowCount > 0) await followClaims(db, claimantIds, serials, regrouped);
         if (serials) await settleStakings(db, serials, names); else await followActivity(db, claimantIds);
         // The map can colour every claim by tier, old ones too, so its tiles are drawn anew.
         await markChanged(db);

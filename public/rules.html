@@ -48,7 +48,7 @@
         <label>Show
           <select id="finder-choice">
             <option value="all">All</option>
-            <option value="check">To check</option>
+            <option value="check">Not checked yet</option>
             <option value="doubt">In doubt</option>
             <option value="mine">With a setting of mine</option>
           </select>
@@ -78,12 +78,12 @@
       <p class="note">From a file, or once from a public map address. It changes nothing until you give it a setting and apply it.</p>
       <form id="area-add" class="add-rule"></form>
     </details>
-    <section id="evidence" aria-labelledby="evidence-title">
-      <h2 id="evidence-title">What counts as evidence</h2>
+    <details id="evidence">
+      <summary><h2 id="evidence-title">What counts as evidence</h2> <span id="evidence-now" class="note"></span></summary>
       <p id="evidence-how" class="note"></p>
       <form id="evidence-form" class="add-rule"></form>
       <p id="evidence-said" role="status"></p>
-    </section>
+    </details>
     <section id="past" aria-labelledby="past-title">
       <h2 id="past-title">History</h2>
       <div id="history"></div>
@@ -91,7 +91,7 @@
   </div>
   <aside id="drafts" aria-label="Changes not applied yet" hidden></aside>
 </main>
-<script src="/rules.js"></script>
+<script type="module" src="/rules.js"></script>
 <script type="module" src="/activity-badge.js"></script>
 </body>
 </html>

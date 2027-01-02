@@ -11,7 +11,9 @@ const { connect, createPool, explain } = require('../src/db');
 const { createApp } = require('../src/app');
 const { isRoutine, readHealth, schedule } = require('../src/health');
 const { createSyncProcess } = require('../src/sync-process');
-const { startWhenDue, startDue, stepsDue } = require('../src/weekly-start');
+const { createAppState } = require('../src/app-state');
+const { pending, waiting } = require('../src/migrations');
+const { startWhenDue, startDue, stepsDue, stillDue } = require('../src/weekly-start');
 const { STEPS, stepsToRun } = require('../src/sync/steps');
 // Whether this PC has a token for the daily prices must not decide a test.
 STEPS['market-prices'].ready = () => true;
@@ -22,7 +24,7 @@ let scratch;
 let pool;
 let server;
 let base;
-const sync = { running: false, lastError: null, lastErrorAt: null, started: 0, start(steps) { this.started += 1; this.steps = steps; this.running = true; return true; } };
+const sync = { running: false, lastError: null, lastErrorAt: null, started: 0, start(steps, how) { this.started += 1; this.steps = steps; this.how = how; this.running = true; return true; } };
 
 test.before(async () => {
   scratch = await createScratchDatabase('app');
@@ -67,10 +69,10 @@ test('only notes known as routine are set apart from what needs attention', asyn
   for (const text of [
     '34,966 townships and 1,171,897 sections. 1 records had no shape and were skipped.',
     '104 cases that close land, or may close it, have no shape and cannot be mapped.',
-    '6,705 records kept, of 56 minerals; 590 are placers. 6,003 repeat a mine already recorded and 98 are shown but not counted for one mineral or more. 1 record of them has no usable position and cannot be mapped.',
+    '6,705 records kept, of 56 minerals; 590 are placers. 98 are shown but not counted for one mineral or more. 1 record of them has no usable position and cannot be mapped.',
     '2,939 analyses in or near the covered states. 278 are among the USGS samples too. 410 have no usable place and were left out. The gold of 462 samples was left out: its unit is not certain.',
     '861 reports of mining projects. Commodities the app does not know were left out: Pozzolan, Aggregate.',
-    'Of 1,171,897 sections, 329,753 have a matching mineral record nearby and 37,204 recent staking nearby. The last sync of Wyoming mines and prospects failed; this uses the copy before it.',
+    'The last sync of Wyoming mines and prospects failed; this uses the copy before it.',
   ]) assert.equal(isRoutine(text), true, text);
   for (const text of [
     null, '', 'Something new.',
@@ -112,7 +114,7 @@ test('weekly sources fall due after 7 days, state boundaries never do', async ()
   const due = async (now) => (await schedule(pool, now)).filter((s) => s.isDue).map((s) => s.name);
   assert.deepEqual(await due(), []);
   // The claims are due, and with them what is worked out from them.
-  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'blm-names-ak', 'blm-names-nm', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'past-ground', 'availability', 'cell-minerals', 'prospectivity', 'targets', 'staking', 'candidates', 'alerts', 'checks']);
+  assert.deepEqual(await due(new Date(Date.now() + 2 * 60 * 60 * 1000)), ['claims', 'blm-names-ak', 'blm-names-nm', 'inferred-owners', 'claim-owners', 'claims-on-grid', 'closed-claims', 'past-ground', 'cell-minerals', 'staking', 'targets', 'candidates', 'alerts', 'checks']);
 });
 
 test('a derived step is due whenever a step it is worked out from is due', async () => {
@@ -129,7 +131,7 @@ test('a derived step is due whenever a step it is worked out from is due', async
   assert.deepEqual((await schedule(pool)).filter((s) => s.isDue), []);
   // Mineral records loaded again since: only what rests on them is due, though they never are.
   await addRun('usgs_mrds', 'ok', '30 minutes');
-  assert.deepEqual((await schedule(pool)).filter((s) => s.isDue).map((s) => s.name), ['prospectivity', 'targets', 'alerts']);
+  assert.deepEqual((await schedule(pool)).filter((s) => s.isDue).map((s) => s.name), ['mine-repeats', 'targets', 'alerts']);
 });
 
 test('a failed attempt does not hide the data in use or reset the schedule', async () => {
@@ -182,6 +184,85 @@ test('starts one sync at a time', async () => {
   assert.equal((await post()).status, 202);
   assert.equal((await post()).status, 409);
   assert.equal(sync.started, 1);
+  assert.deepEqual(sync.steps, await stepsDue(pool, { asked: true }));
+});
+
+test('the button reads what is due or failed, and everything only when told to', async () => {
+  const post = (body) => fetch(base + '/api/sync', { method: 'POST', headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  await finishOthers();
+  const reply = await post({});
+  assert.deepEqual([reply.status, await reply.json(), sync.started], [200, { running: false, nothing: true }, 0]);
+  await addRun('mines_wy', 'failed', '1 second', { message: 'ECONNRESET' }); // just tried: by itself the app would wait
+  assert.deepEqual(await stepsDue(pool), []);
+  assert.equal((await post({})).status, 202);
+  assert.ok(sync.steps.includes('mines-wy') && sync.steps.includes('targets') && !sync.steps.includes('claims'), sync.steps.join());
+  sync.running = false;
+  assert.equal((await post({ all: true })).status, 202);
+  assert.equal(sync.steps, undefined); // every step
+});
+
+test('what rests on a source that failed is not worked out again, and a source that is down pulls nothing forward', async () => {
+  await finishOthers('mines-wy', 'claims');
+  await addRun('mines_wy', 'ok', '9 days');
+  await addRun('mines_wy', 'failed', '2 days');
+  await addRun('blm_claims_open', 'ok', '6 days');
+  const steps = await stepsDue(pool);
+  assert.ok(steps.includes('mines-wy') && steps.includes('targets') && !steps.includes('claims'), steps.join());
+  await addRun('mines_wy', 'failed', '1 second');
+  assert.equal(await stillDue(pool, 'targets'), false);
+  await addRun('mines_wy', 'ok', '0 seconds');
+  assert.equal(await stillDue(pool, 'targets'), true);
+  assert.equal(await stillDue(pool, 'claims'), true); // rests on nothing
+  // A step that failed itself is taken up, and so is one that falls due soon and was read along.
+  await pool.query('DELETE FROM meta.sync_run');
+  await finishOthers('notices', 'plans', 'grid');
+  await addRun('blm_plss', 'ok', '300 days');
+  await addRun(STEPS.notices.source, 'ok', '3 days');
+  assert.equal(await stillDue(pool, 'notices'), false);
+  await addRun(STEPS.notices.source, 'failed', '1 hour');
+  assert.equal(await stillDue(pool, 'notices'), true);
+  await addRun(STEPS.plans.source, 'ok', '5 days 2 hours');
+  assert.equal(await stillDue(pool, 'plans'), true);
+});
+
+test('a candidate can be saved while a sync runs', async () => {
+  const { PROCESS_KEY } = require('../src/sync/run');
+  const { EDIT_LOCK } = require('../src/candidates');
+  assert.equal(new Set([PROCESS_KEY, LOCK_KEY, EDIT_LOCK]).size, 3);
+  const [syncing, editing] = [await connect({ database: scratch.name }), await connect({ database: scratch.name })];
+  try {
+    for (const key of [PROCESS_KEY, LOCK_KEY]) await syncing.query('SELECT pg_advisory_lock($1)', [key]);
+    assert.equal((await editing.query('SELECT pg_try_advisory_xact_lock_shared($1) AS ok', [EDIT_LOCK])).rows[0].ok, true);
+  } finally {
+    await syncing.end();
+    await editing.end();
+  }
+});
+
+test('the bar of every page warns of old code and of trouble that needs the owner, and of nothing else', async () => {
+  const recent = { backup: () => ({ at: new Date() }), failure: () => null, startedAt: 1000 };
+  const read = (over) => createAppState(pool, { ...recent, changedAt: () => 500, ...over })();
+  assert.deepEqual(await read({ backup: () => ({ at: null }) }), { app: 'nvr', updated: false, troubles: [] }); // nothing loaded yet
+  await addRun('blm_claims_open', 'ok', '2 days');
+  await addRun('mines_wy', 'failed', '1 day');
+  assert.deepEqual((await read()).troubles, []);
+  assert.equal((await read({ changedAt: () => 2000 })).updated, true);
+  assert.match((await read({ backup: () => ({ at: new Date(Date.now() - 4 * 86400000) }) })).troubles.join(), /backup is 4 days old/);
+  const failedAt = (hours) => ({ failure: () => ({ at: new Date(Date.now() - hours * 3600000).toISOString(), message: 'x' }) });
+  assert.match((await read(failedAt(1))).troubles.join(), /sync stopped/);
+  assert.deepEqual((await read(failedAt(72))).troubles, []); // a later sync went well
+  await pool.query("UPDATE meta.sync_run SET finished_at = now() - interval '10 days' WHERE source_code = 'blm_claims_open'");
+  assert.match((await read()).troubles.join(), /claims are 10 days old/);
+  const gone = (await pool.query("DELETE FROM meta.migration WHERE name = '074_claim_namings.sql' RETURNING name")).rows[0].name;
+  try {
+    assert.equal((await read()).updated, true); // the database lacks an update
+    assert.deepEqual(await pending(pool), [gone]);
+    assert.deepEqual(await waiting(pool, { isDraft: () => [] }), { ready: [gone], drafts: [] });
+    assert.deepEqual(await waiting(pool, { isDraft: (names) => names }), { ready: [], drafts: [gone] });
+  } finally {
+    await pool.query('INSERT INTO meta.migration (name) VALUES ($1)', [gone]);
+  }
+  assert.equal((await (await fetch(base + '/api/state')).json()).app, 'nvr');
 });
 
 test('other websites cannot start a sync or read the data', async () => {
@@ -206,7 +287,7 @@ test('serves the page, and says what to do when the database is down', async () 
   await new Promise((resolve) => other.once('listening', resolve));
   const reply = await fetch('http://127.0.0.1:' + other.address().port + '/api/health');
   assert.equal(reply.status, 503);
-  assert.match((await reply.json()).error, /npm run db:up/);
+  assert.match((await reply.json()).error, /start it again: that starts Docker/);
   other.closeAllConnections();
   other.close();
   await down.end();
@@ -224,6 +305,12 @@ test('the sync process reports failure and can be started again', async () => {
     await until(() => !runner.running);
     assert.equal(runner.lastError, 'no database');
     assert.ok(runner.lastErrorAt instanceof Date);
+    fs.writeFileSync(script, 'console.log("sync claims (3 of 74)"); setTimeout(() => {}, 300)');
+    runner.start();
+    await until(() => runner.place);
+    assert.deepEqual(runner.place, { step: 3, steps: 74 });
+    await until(() => !runner.running);
+    assert.equal(runner.place, null);
     fs.writeFileSync(script, 'process.exit(2)'); // failures are in the sources' records
     assert.equal(runner.start(), true);
     await until(() => !runner.running);
@@ -282,7 +369,7 @@ test('what falls due within two days is read along, with everything worked out f
   await addRun('claims_nv', 'ok', '5 days 2 hours');
   await addRun('blm_sma', 'ok', '4 days');
   const steps = await stepsDue(pool);
-  assert.ok(['claims', 'names-nv', 'claim-owners', 'availability', 'prospectivity', 'alerts', 'checks'].every((s) => steps.includes(s)), steps.join());
+  assert.ok(['claims', 'names-nv', 'claim-owners', 'targets', 'alerts', 'checks'].every((s) => steps.includes(s)), steps.join());
   assert.ok(!['surface', 'states', 'grid', 'geochem', 'market-prices'].some((s) => steps.includes(s)), steps.join());
   assert.deepEqual(steps, Object.keys(STEPS).filter((s) => steps.includes(s))); // in run order
   // Nothing is due yet: nothing is read ahead of its time.
@@ -316,7 +403,7 @@ test('a sync holds its turn between two steps, and gives up on a database that n
   await other.end();
   const silent = require('node:net').createServer(() => {}).listen(0, '127.0.0.1');
   await new Promise((resolve) => silent.once('listening', resolve));
-  await assert.rejects(connect({ host: '127.0.0.1', port: silent.address().port, connectionTimeoutMillis: 200 }), (err) => /db:up/.test(explain(err)));
+  await assert.rejects(connect({ host: '127.0.0.1', port: silent.address().port, connectionTimeoutMillis: 200 }), (err) => /starts Docker/.test(explain(err)));
   silent.close();
 });
 
@@ -330,6 +417,6 @@ test('the weekly sync waits for a database that is not up yet', async () => {
   };
   const said = [];
   assert.equal(await startWhenDue({ db: late, sync, log: (line) => said.push(line), retryMs: 1 }), true);
-  assert.match(said[0], /db:up/);
+  assert.match(said[0], /starts Docker/);
   assert.equal(said.length, 2); // told once, then "starting it"
 });

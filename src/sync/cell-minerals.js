@@ -1,14 +1,20 @@
 // Works out, for every township and section of the states whose minerals are
 // mapped, how much of it is private land over federal minerals, and how much
 // is federal land where no claimable federal minerals are shown. Neither
-// changes the availability score (owner, 25 December 2026).
+// changes what counts as likely open (owner, 25 December 2026).
 'use strict';
 
-const { inTransaction } = require('../db');
+const { connect, inTransaction } = require('../db');
 const { recordSync } = require('./run');
 const { SOURCES, PATENT_STATES } = require('./mineral-estate');
 const { applyPending } = require('../land-rules');
-const { requireInputs, staleInputs, dropCells, scoredAgain, stateJobs, inParallel, LEVELS, GRID, LAND_INPUTS } = require('./scores');
+const { requireInputs, staleInputs, scoredAgain, GRID, LAND_INPUTS } = require('./scores');
+
+const LEVELS = {
+  township: { table: 'land.township', id: 'plss_id' },
+  section: { table: 'land.section', id: 'section_id' },
+};
+const WORKERS = 6;
 
 const say = (n) => Math.round(Number(n)).toLocaleString('en-US');
 
@@ -69,6 +75,53 @@ const mineralSql = (level) => {
     FROM freed WHERE area IS NOT NULL`;
 };
 
+// The cells of each state, per level, the longest jobs first. Nevada has half of all claims, so it leads:
+// no worker is left with a long one at the end.
+const stateJobs = async (db, states) => (
+  await db.query(
+    `SELECT * FROM (
+       SELECT 'section' AS level, state, count(*)::int AS n FROM land.section GROUP BY state
+       UNION ALL SELECT 'township', state, count(*)::int FROM land.township GROUP BY state) AS x
+     WHERE state = ANY ($1) ORDER BY state = 'NV' DESC, n DESC, state`,
+    [states]
+  )
+).rows;
+
+// Runs `sql(level)` for the state of every job, several at a time, each on a connection of its own.
+async function inParallel(db, jobs, cells, { sql, progress, onProgress }) {
+  let done = 0;
+  await progress(0, cells);
+  const failures = [];
+  const work = async () => {
+    const worker = await connect({ database: db.database });
+    try {
+      await worker.query("SET work_mem = '64MB'");
+      while (jobs.length > 0 && failures.length === 0) {
+        const job = jobs.shift();
+        await worker.query(sql(job.level), [job.state]);
+        done += job.n;
+        await progress(done, cells);
+        onProgress(done, cells);
+      }
+    } catch (err) {
+      failures.push(err);
+    } finally {
+      await worker.end().catch(() => {});
+    }
+  };
+  // allSettled: the stage is not touched again while any worker still writes to it.
+  await Promise.allSettled(Array.from({ length: WORKERS }, work));
+  if (failures.length > 0) throw failures[0];
+}
+
+// Takes the place of the stored rows of the cells of `states`, or of every one.
+const dropCells = (db, states) => db.query(
+  `DELETE FROM app.cell_minerals c WHERE $1::text[] IS NULL
+     OR (c.grid_level = 'section' AND c.cell_id IN (SELECT section_id FROM land.section WHERE state = ANY ($1)))
+     OR (c.grid_level = 'township' AND c.cell_id IN (SELECT plss_id FROM land.township WHERE state = ANY ($1)))`,
+  [states]
+);
+
 const syncCellMinerals = (db, arcgis, options) => recordSync(db, 'cell_minerals', (source, runId, run) => scoreMinerals(db, run, options));
 
 // Works out the cells of the mapped states, or of those among `only`.
@@ -90,7 +143,7 @@ async function scoreMinerals(db, { finish, progress }, { onProgress = () => {}, 
   if (missing.length > 0) warnings.push('Mineral ownership of ' + missing.join(', ') + ' is not loaded, so it reads as not mapped.');
   const result = await inTransaction(db, async () => {
     // Deleted, not truncated, so that the map can go on reading.
-    await dropCells(db, 'app.cell_minerals', only === null ? null : chosen);
+    await dropCells(db, only === null ? null : chosen);
     const worked = (await db.query('SELECT count(*)::int AS n FROM app.cell_minerals_stage')).rows[0].n;
     // Where only patents speak, a cell without one is not known, so it gets no row.
     await db.query('INSERT INTO app.cell_minerals SELECT * FROM app.cell_minerals_stage WHERE unshown_share IS NOT NULL OR split_share > 0');

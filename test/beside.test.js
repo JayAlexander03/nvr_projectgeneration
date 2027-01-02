@@ -333,7 +333,7 @@ test('the map draws them, and says what is high among enough analyses', async ()
 test('only ranked ground follows them, through the samples that count as evidence, and none of them touched a score', async () => {
   const beside = ['assays-emri', 'assays-nm', 'assays-or', 'reports-nv', 'potential-ut', 'mines-active-az', 'cores-az', 'districts-az'];
   for (const [name, step] of Object.entries(STEPS)) if (name !== 'targets') assert.ok(!(step.after ?? []).some((s) => beside.includes(s)), name);
-  for (const t of ['app.cell_mrds', 'app.township_geochem', 'app.section_deposit', 'geo.mrds']) assert.deepEqual(await rows('SELECT * FROM ' + t), [], t);
+  for (const t of ['app.township_geochem', 'geo.mrds']) assert.deepEqual(await rows('SELECT * FROM ' + t), [], t);
   const fs = require('node:fs');
   const path = require('node:path');
   const src = path.join(__dirname, '..', 'src');

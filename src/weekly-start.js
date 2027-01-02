@@ -4,7 +4,7 @@
 
 const { explain } = require('./db');
 const { schedule, isSyncLocked } = require('./health');
-const { STEPS } = require('./sync/steps');
+const { STEPS, isReady } = require('./sync/steps');
 const { LOCK_KEY, PROCESS_KEY } = require('./sync/run');
 const { tokenFileAt } = require('./bcentral');
 
@@ -14,14 +14,16 @@ const TOGETHER_HOURS = 48;
 // A source just tried is left alone for some hours: it may be down. Less than a day, since Windows looks at the same hour each day. A run that was cut off, by the PC going off, is taken up sooner.
 const AGAIN_HOURS = { often: 6, weekly: 20, cutOff: 1 };
 
-// The names of the steps to run now, in run order; none when nothing is due.
-async function stepsDue(db, { now = new Date(), settingsAt = tokenFileAt() } = {}) {
+// The names of the steps to run now, in run order; none when nothing is due. `asked`: the owner pressed the button, so
+// what was just tried is tried again, and so is a source whose last attempt failed.
+async function stepsDue(db, { now = new Date(), settingsAt = tokenFileAt(), asked = false } = {}) {
   const { rows } = await db.query(
     `SELECT DISTINCT ON (source_code) source_code, started_at AS at, status = 'running' OR coalesce(status = 'failed' AND message = 'interrupted', false) AS cut, status IN ('ok', 'warning') AS good
        FROM meta.sync_run ORDER BY source_code, id DESC`
   );
   const last = new Map(rows.map((r) => [r.source_code, r]));
   const isFree = ({ name, source, reloadedAt }) => {
+    if (asked) return true;
     const run = last.get(source);
     if (!run || run.at < reloadedAt) return true; // never tried, or not since what it rests on was read again
     const often = Boolean(STEPS[name].days);
@@ -31,7 +33,10 @@ async function stepsDue(db, { now = new Date(), settingsAt = tokenFileAt() } = {
   const dueAt = async (time) => (await schedule(db, time)).filter((s) => s.isDueItself && isFree(s)).map((s) => s.name);
   const chosen = new Set(await dueAt(now));
   for (const [name, step] of Object.entries(STEPS)) if (step.isWaiting && (last.get(step.source)?.good || isFree({ name, source: step.source, reloadedAt: null })) && (await step.isWaiting(db))) chosen.add(name);
-  if ([...chosen].some((name) => !STEPS[name].days && !STEPS[name].isWaiting)) {
+  if (asked) for (const [name, step] of Object.entries(STEPS)) if (isReady(step) && last.get(step.source)?.good === false) chosen.add(name);
+  // A source that is down is tried every day: that alone is no reason to read the others early.
+  const isDown = (name) => { const run = last.get(STEPS[name].source); return Boolean(run && !run.good && !run.cut); };
+  if ([...chosen].some((name) => !STEPS[name].days && !STEPS[name].isWaiting && !isDown(name))) {
     for (const name of await dueAt(new Date(now.getTime() + TOGETHER_HOURS * HOUR_MS))) if (!STEPS[name].days) chosen.add(name);
   }
   // STEPS is in run order, so one pass also takes the steps worked out from the chosen ones, however lately they ran.
@@ -39,6 +44,18 @@ async function stepsDue(db, { now = new Date(), settingsAt = tokenFileAt() } = {
     if (!chosen.has(name) && (STEPS[name].after ?? []).some((input) => chosen.has(input))) chosen.add(name);
     return chosen.has(name);
   });
+}
+
+// Whether step `name`, chosen because something it rests on was to be read, still has a reason to run when its turn comes:
+// not when those reads failed. Ranked ground alone takes minutes, and would come out the same.
+// A step whose own last run failed, or that falls due soon and was read along, runs in any case.
+async function stillDue(db, name, now = new Date()) {
+  const step = STEPS[name];
+  if (!step.after) return true;
+  const last = (await db.query('SELECT status FROM meta.sync_run WHERE source_code = $1 ORDER BY id DESC LIMIT 1', [step.source])).rows[0];
+  if (!last || !['ok', 'warning'].includes(last.status)) return true;
+  const soon = new Date(now.getTime() + TOGETHER_HOURS * HOUR_MS);
+  return (await schedule(db, soon)).find((s) => s.name === name).isDueItself || Boolean(step.isWaiting && (await step.isWaiting(db)));
 }
 
 // The lock of a step is free for a moment between two steps; that of the whole process is not.
@@ -73,4 +90,4 @@ function keepDue({ db, sync, everyMs = HOUR_MS / 2 }) {
   return timer;
 }
 
-module.exports = { stepsDue, isBusy, startDue, startWhenDue, keepDue };
+module.exports = { stepsDue, stillDue, isBusy, startDue, startWhenDue, keepDue };

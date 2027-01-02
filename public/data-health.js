@@ -1,4 +1,5 @@
 import { unfoldingRow } from '/rows.js';
+import { isBad, lateSources, headlineOf, progressOf, statesLine, checksLine } from '/page-words.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('en-US');
@@ -43,7 +44,6 @@ function onChange(name, value, draw) {
   if (at && !document.activeElement?.closest('button.fold')) document.getElementById(at)?.previousElementSibling.querySelector('.fold')?.focus({ preventScroll: true });
 }
 const sentences = (message) => message.split(/(?<=\.) (?=[A-Z\d])/);
-const isBad = (status) => status === 'failed' || status === 'interrupted';
 
 function took(run) {
   if (!run.finished_at || run.message === 'interrupted') return '';
@@ -56,50 +56,33 @@ let sync = null;
 
 function drawStatus() {
   const running = Boolean(sync && sync.running);
-  $('run-sync').disabled = !sync || running;
+  $('run-sync').disabled = $('run-all').disabled = !sync || running;
   $('run-sync').textContent = running ? 'Sync running' : 'Run sync';
   $('progress').hidden = !running;
   if (running) {
-    const { run } = sync;
+    const at = progressOf(sync);
     const bar = $('progress-bar');
-    if (run && run.rows_expected && run.rows_read < run.rows_expected) {
-      bar.max = run.rows_expected;
-      bar.value = run.rows_read;
-      $('progress-text').textContent = count(run.rows_read) + ' of ' + count(run.rows_expected) + ' rows read';
-    } else {
-      bar.removeAttribute('value');
-      $('progress-text').textContent = run && run.rows_expected
-        ? 'All rows read. Comparing them with the last sync and saving.'
-        : 'Asking the source what it holds.';
-    }
+    if (at.max) Object.assign(bar, { max: at.max, value: at.value });
+    else bar.removeAttribute('value');
+    $('progress-text').textContent = at.text;
   }
   if (!health) return;
 
   const claimsSource = health.sources.find((s) => s.code === 'blm_claims_open');
   const { lastGood } = claimsSource;
-  const built = health.sources.filter((s) => s.built);
-  // Prices are read every day: they are no reason to call the claims out of date.
-  const weekly = built.filter((s) => !s.often);
-  const isDue = weekly.some((s) => s.isDue);
-  const due = weekly.map((s) => s.due).filter(Boolean).sort()[0]; // dates in ISO form sort by time
-  // A sync that stopped is one thing, a source that failed while the others were read another.
-  const stopped = Boolean(sync && sync.lastError) || weekly.some((s) => s.latest && s.latest.status === 'interrupted');
-  const failed = weekly.filter((s) => s.latest && s.latest.status === 'failed');
-  const except = failed.length === 0 ? '' : (isDue ? ', and ' : ', but ') + failed.length + (failed.length === 1 ? ' source' : ' sources') + ' failed';
-  $('headline').textContent = running ? 'Sync running'
-    : stopped ? 'The last sync did not finish'
-    : !lastGood ? 'No claims loaded yet'
-    : failed.includes(claimsSource) ? 'The active claims could not be updated'
-    : built.some((s) => !s.lastGood) ? 'Some sources are not loaded yet'
-    : (isDue ? 'A sync is overdue' : 'Data is up to date') + except;
+  const weekly = health.sources.filter((s) => s.built && !s.often);
+  const isLate = lateSources(health.sources).length > 0;
+  const hasFailed = weekly.some((s) => isBad(s.latest?.status));
+  const due = weekly.filter((s) => !isBad(s.latest?.status)).map((s) => s.due).filter(Boolean).sort()[0]; // dates in ISO form sort by time
+  $('headline').textContent = headlineOf(health, sync);
   $('summary').textContent = !lastGood && running
     ? 'Copying the active claims from BLM for the first time. It takes a few minutes.'
     : !lastGood
     ? 'Run a sync to copy the active claims from BLM. It takes a few minutes.'
     : claims(health.states.reduce((sum, s) => sum + s.open, 0)) + ', copied from BLM on ' +
       dateTime(lastGood.finished_at) + '. ' +
-      (isDue ? 'A sync is due. ' : 'The next sync is due ' + date(due) + '. ') + 'It starts by itself, within half an hour, while the app is open.' +
-      (failed.length === 0 || failed.length > 3 ? '' : ' Failed last time: ' + failed.map((s) => s.title).join('; ') + '.');
+      (isLate ? 'A sync is due. ' : due ? 'The next sync is due ' + date(due) + '. ' : '') + 'It starts by itself, within half an hour, while the app is open.' +
+      (hasFailed && !running ? ' What could not be updated is named under Needs attention.' : '');
 }
 
 // Candidates, comments and companies exist only in the database: no sync brings them back.
@@ -111,7 +94,7 @@ function drawBackup(add) {
   // One that a later sync has made good is told calmly, and in full: it asks nothing of anybody.
   const missed = health.scheduledFailure;
   const later = missed && health.runs.find((r) => ['ok', 'warning'].includes(r.status) && new Date(r.started_at) > new Date(missed.at));
-  const isSettled = Boolean(later) && !(sync && sync.lastError) && !health.sources.some((s) => s.built && !s.often && (s.isDue || s.latest?.status === 'interrupted'));
+  const isSettled = Boolean(later) && !(sync && sync.lastError) && lateSources(health.sources).length === 0 && !health.sources.some((s) => s.built && !s.often && s.latest?.status === 'interrupted');
   const isAllWell = !health.sources.some((s) => s.built && (s.isDue || !s.latest || isBad(s.latest.status)));
   $('settled').hidden = !isSettled;
   $('settled').textContent = isSettled ? 'The sync that Windows started on ' + dateTime(missed.at) + ' failed, but a later one went through, last on ' + dateTime(later.finished_at) + '.' + (isAllWell ? ' Nothing is due, and there is nothing to do.' : '') + ' What went wrong then: ' + missed.message : '';
@@ -125,6 +108,9 @@ const periodText = (label) => { const text = label.replace(/\d{4}-\d\d-\d\d/g, (
 // What the app found when it checked its own copy, after the last sync.
 function drawChecks() {
   const run = health.checks;
+  const { text, isWrong } = checksLine(run);
+  $('checks-sum').textContent = text + (run ? ', ' + date(run.finished_at) : '');
+  openIfWrong('checks-fold', isWrong);
   const figures = run?.figures;
   $('figures').hidden = !figures;
   $('checks-rest').textContent = figures ? figures.rest : '';
@@ -137,6 +123,9 @@ function drawChecks() {
   $('checks').textContent = !run ? 'Not checked yet. The app checks the copy after each sync.'
     : (run.status === 'ok' ? 'Passed ' : 'Checked, with warnings, ') + dateTime(run.finished_at) + '. ' + (run.message || '');
 }
+
+// A fold opens by itself when something in it goes wrong, and after that stays as the reader leaves it.
+const openIfWrong = (id, isWrong) => onChange(id, isWrong, () => { $(id).open = isWrong; });
 
 // What went wrong or asks for a decision, and apart from it, folded, the known gaps and routine notes.
 function drawAttention() {
@@ -188,6 +177,9 @@ function drawAttention() {
 }
 
 function drawStates() {
+  $('states-sum').textContent = statesLine(health.states);
+  const claimsSource = health.sources.find((s) => s.code === 'blm_claims_open');
+  openIfWrong('states-fold', !claimsSource.lastGood || isBad(claimsSource.latest.status));
   const covered = health.states.filter((s) => s.covered);
   const most = Math.max(1, ...covered.map((s) => s.open));
   fillTable('states', covered.map((s) => {
@@ -220,13 +212,13 @@ function sourceLines(s) {
 }
 function drawSources() {
   // What went wrong first, then what is late, not loaded or has a warning that is no routine; the rest by name.
-  const isLate = (s) => s.isDue && !s.often && s.lastGood && !isBad(s.latest.status) && s.latest.status !== 'running';
-  const order = (s) => (s.latest && isBad(s.latest.status) ? 0 : isLate(s) ? 1 : !s.latest ? 2 : s.latest.status === 'warning' && !s.isRoutine ? 3 : 4);
+  const late = new Set(lateSources(health.sources));
+  const order = (s) => (s.latest && isBad(s.latest.status) ? 0 : late.has(s) ? 1 : !s.latest ? 2 : s.latest.status === 'warning' && !s.isRoutine ? 3 : 4);
   const rows = health.sources.filter((s) => s.built).sort((a, b) => order(a) - order(b) || a.title.localeCompare(b.title));
   fillTable('sources', rows.flatMap((s) => {
     const good = s.lastGood;
     const status = s.latest ? RESULTS[s.latest.status] : 'Not loaded yet';
-    const overdue = s.isDue && !s.often && good && !isBad(s.latest.status) && s.latest.status !== 'running';
+    const overdue = late.has(s);
     return unfoldingRow(el, { id: s.code, columns: 4, label: 'Details of ' + s.title, open: openSources.has(s.code),
       onTurn: (now) => { if (now) openSources.add(s.code); else openSources.delete(s.code); }, fill: (box) => box.replaceChildren(...sourceLines(s)),
       cellsOf: (arrow) => [
@@ -238,8 +230,7 @@ function drawSources() {
   const built = health.sources.filter((s) => s.built);
   const wrong = built.filter((s) => s.latest && isBad(s.latest.status)).length;
   const none = built.filter((s) => !s.latest).length;
-  const late = built.filter((s) => s.isDue && !s.often && s.lastGood && !isBad(s.latest.status) && s.latest.status !== 'running').length;
-  $('sources-sum').textContent = [count(built.filter((s) => s.lastGood).length) + ' copied', wrong > 0 ? wrong + ' could not be updated' : null, late > 0 ? late + ' overdue' : null, none > 0 ? none + ' not loaded yet' : null, wrong + late + none === 0 ? 'none failed or overdue' : null].filter(Boolean).join(', ');
+  $('sources-sum').textContent = [count(built.filter((s) => s.lastGood).length) + ' copied', wrong > 0 ? wrong + ' could not be updated' : null, late.size > 0 ? late.size + ' overdue' : null, none > 0 ? none + ' not loaded yet' : null, wrong + late.size + none === 0 ? 'none failed or overdue' : null].filter(Boolean).join(', ');
   const planned = health.sources.filter((s) => !s.built);
   $('planned').hidden = planned.length === 0;
   $('planned').querySelector('summary').textContent = planned.length + ' more sources are listed but not copied yet';
@@ -268,7 +259,7 @@ function draw() {
   drawAttention();
   drawChecks();
   drawStates();
-  onChange('sources', health.sources, drawSources);
+  onChange('sources', [health.sources, lateSources(health.sources).length], drawSources);
   onChange('runs', health.runs, drawRuns);
   $('content').hidden = false;
 }
@@ -314,7 +305,7 @@ async function refresh({ reload = false } = {}) {
     $('progress').hidden = true;
     $('content').hidden = true;
     $('run-sync').textContent = 'Run sync';
-    $('run-sync').disabled = true;
+    $('run-sync').disabled = $('run-all').disabled = true;
     $('notice').textContent = problem;
   } else {
     ({ sync, health } = answer);
@@ -324,17 +315,20 @@ async function refresh({ reload = false } = {}) {
   timer = setTimeout(refresh, sync && sync.running ? 2000 : 15000);
 }
 
-$('run-sync').addEventListener('click', async () => {
-  $('run-sync').disabled = true;
-  let problem = '';
+async function start(all) {
+  $('run-sync').disabled = $('run-all').disabled = true;
+  let said = '';
   try {
-    await ask('/api/sync', { method: 'POST', headers: { 'x-nvr-app': '1' } });
+    const answer = await ask('/api/sync', { method: 'POST', headers: { 'x-nvr-app': '1', 'content-type': 'application/json' }, body: JSON.stringify({ all }) });
+    if (answer.nothing) said = 'Nothing is due. To read everything again all the same, see Sources below.';
   } catch (err) {
-    problem = err.message;
+    said = err.message;
   }
   await refresh({ reload: true });
-  if (problem) $('notice').textContent = problem;
-});
+  if (said) $('notice').textContent = said;
+}
+$('run-sync').addEventListener('click', () => start(false));
+$('run-all').addEventListener('click', () => start(true));
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh({ reload: true });
 });
