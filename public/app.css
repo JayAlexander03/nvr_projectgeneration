@@ -155,12 +155,12 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .swatch.recent { background: #9dbbdb; border-color: var(--map-claim); }
 .swatch.partly { background: #f6c38b; border: 2px dotted var(--map-ink); }
 :is(#ranked-box, #some) label:not(.layer) { display: block; margin: 12px 0 6px; }
-#staking-box label:not(.layer), #falling-box label:not(.layer), #past-box > label:not(.layer) { display: block; margin: 12px 0 6px; }
+#staking-box label:not(.layer), #falling-box label:not(.layer), #past-box > label:not(.layer), #waste-box > label:not(.layer) { display: block; margin: 12px 0 6px; }
 #staking-year, #past-years { width: 100%; margin: 0; accent-color: var(--contour); }
-#staking-box h2.small, #ranked-box h2.small, #rocks-box h2.small, #past-box h2.small { font-size: 16px; margin: 16px 0 4px; }
-#busiest, #largest, #best { list-style: none; margin: 0; padding: 0; }
-#busiest li + li, #largest li + li, #best li + li { border-top: 1px solid var(--line); }
-#busiest button, #largest button, #best button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14px; padding: 4px; }
+#staking-box h2.small, #ranked-box h2.small, #rocks-box h2.small, #past-box h2.small, #waste-box h2.small { font-size: 16px; margin: 16px 0 4px; }
+#busiest, #largest, #best, #waste-list { list-style: none; margin: 0; padding: 0; }
+#busiest li + li, #largest li + li, #best li + li, #waste-list li + li { border-top: 1px solid var(--line); }
+#busiest button, #largest button, #best button, #waste-list button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font-size: 14px; padding: 4px; }
 #best button, .best-head { display: grid; grid-template-columns: minmax(0, 1fr) 57px 30px; gap: 0 4px; }
 #best .many { display: block; font-size: 12px; color: var(--muted); }
 #best button { font-size: 13px; padding: 4px 0; align-items: baseline; }
@@ -174,7 +174,8 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #best button > span + span { font-variant-numeric: tabular-nums; }
 #best button[aria-current] { box-shadow: inset 3px 0 0 var(--contour); padding-left: 6px; }
 #best-note button { display: block; margin-top: 6px; }
-#busiest button span:last-child, #largest button span:last-child { font-variant-numeric: tabular-nums; color: var(--muted); }
+#waste-list button > span:last-child { flex: none; }
+#busiest button span:last-child, #largest button span:last-child, #waste-list button > span:last-child { font-variant-numeric: tabular-nums; color: var(--muted); }
 #staking-box .dot.notice { background: #fff; border: 2px solid var(--map-ink); box-shadow: 0 0 0 1.5px var(--map-paper); }
 #staking-box .dot.plan { background: var(--map-ink); border: 1px solid #fff; }
 .staker { padding: 4px 0 16px; border-bottom: 1px solid var(--line); }
@@ -410,6 +411,12 @@ summary > h2 { display: inline; }
 
 /* Notices and Plans of Operations on the map */
 .dot { flex: none; display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .35); }
+.dot.waste { background: var(--waste); }
+.dot.waste.ring { background: #fff; border: 3px solid var(--waste); box-shadow: none; }
+.dot.waste.pale { opacity: .35; border: 0; box-shadow: none; }
+.plain-list { margin: 4px 0 0; padding-left: 18px; }
+#waste-list .doubt { color: var(--red); }
+.plain-list .bad { font-weight: 600; }
 .dot.notice { background: #0b62c4; }
 .dot.plan { background: var(--map-ink); }
 .dot.uncounted { background: #fff; box-shadow: inset 0 0 0 2px var(--map-mineral), 0 0 0 1px rgb(0 0 0 / .2); }

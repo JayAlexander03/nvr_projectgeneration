@@ -22,6 +22,9 @@ The owner's word on who holds the claims of a staking, after looking one of them
 **Past holder**
 Who held a claim that has closed: the claimant BLM had for it in March 2025, or in a later listing. Shown by the view "Closed claims by company". Never says who holds active claims, and closed never says the ground is open.
 
+**Mine waste**
+What mining left on the surface: tailings, mine dumps, leach piles, slag, ponds and stockpiles, as the USGS mapped them. Shown by the view of that name and never evidence. Standing on likely open ground does not make a pile free to take.
+
 **Company**
 A parent company maintained by the geologist, with ticker and market capitalization. Large means above US$100 million.
 

@@ -9,6 +9,7 @@ const { PLACES, NEAR_FROM, FAR_FROM } = require('./samples');
 const { GROUND, CLOSED, TODAY, STATES } = require('./falling-open');
 const { RING } = require('./sync/targets');
 const { dataVersion } = require('./data-version');
+const { HOLDS } = require('./waste');
 
 const EXTENT = 4096;
 const BUFFER = 64;
@@ -235,6 +236,19 @@ const LAYERS = {
     sql: (shape) => `SELECT ${shape('ST_PointOnSurface(p.geom)')} AS geom, p.serial_number, p.kind, (p.blm_created AT TIME ZONE 'UTC')::date - DATE '1970-01-01' AS entered,
                             extract(year FROM coalesce(p.effective_date, p.disposition_date))::int AS year
                        FROM claims.operation p, tile WHERE p.is_listed AND p.geom && tile.box`,
+  },
+  // Mine waste, each pile once: a dot, with its true place (a tile rounds it, far out to another section), with c_au ... for the commodities it can be about, and closer in its outline. `ground`: free, partly or none.
+  waste: {
+    minzoom: 3, detailFrom: 3,
+    sql: (shape) => `SELECT ${shape('w.at')} AS geom, w.id, w.kind, w.ground, w.ground_nm, w.acres, ST_X(w.at) AS lon, ST_Y(w.at) AS lat,
+                            ${HOLDS('w')} AS near
+                       FROM geo.mine_waste w, tile WHERE w.repeat_of IS NULL AND w.at && tile.box`,
+  },
+  'waste-shapes': {
+    minzoom: 11, detailFrom: 12,
+    sql: (shape) => `SELECT ${shape('w.geom')} AS geom, w.id, w.kind, w.ground, w.ground_nm, w.acres,
+                            ${HOLDS('w')} AS near
+                       FROM geo.mine_waste w, tile WHERE w.repeat_of IS NULL AND w.acres IS NOT NULL AND w.geom && tile.box`,
   },
   // Every section with evidence, open or not: a_au ... is how many kinds agree.
   'section-evidence': {

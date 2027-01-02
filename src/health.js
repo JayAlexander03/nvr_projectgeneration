@@ -99,6 +99,8 @@ const ROUTINE = [
   /^[\d,]+ are among the USGS samples too\.$/,
   /^\d{1,3} have no usable place and were left out\.$/,
   /^The gold of \d{1,3} samples was left out: its unit is not certain\.$/,
+  /^[\d,]+ places with mine waste; [\d,]+ repeat one on another map or list\.$/,
+  /^[\d,]+ of [\d,]+ piles have a mineral record within 1 km\.$/,
   /^[\d,]+ areas of rock and [\d,]+ pieces of faults, from \d+ maps\.$/,
   /^[\d,]+ pieces of young faults in the covered states\.$/,
   /^The samples have not changed since the last time\.$/,

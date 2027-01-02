@@ -13,13 +13,14 @@ export const OFFERS = {
   lands: ['surface', ...CLOSURES, 'open-withdrawals', 'estate', 'split'],
   rocks: ['faults', 'young-faults', 'samples', 'township-figure', 'assays', 'geophysics', ...FOUND, 'reports', 'potential', 'survey-places', 'districts'],
   past: FOUND,
+  waste: [...FOUND, ...CLOSURES],
 };
 export const offers = (view, group) => COMMON.includes(group) || !Object.hasOwn(OFFERS, view) || OFFERS[view].includes(group);
 
 const OFF_AT_FIRST = ['assays', 'reports', 'potential', 'survey-places', 'districts', 'estate', 'split', 'open-withdrawals', 'young-faults', 'township-figure'];
 // Until the geologist ticks or unticks them. Some are on in one view and off in another.
 export const isOnAtFirst = (view, group) => (['faults', 'samples'].includes(group) ? view === 'rocks'
-  : group === 'designations' ? !['ranked', 'falling'].includes(view) : !OFF_AT_FIRST.includes(group));
+  : group === 'designations' ? !['ranked', 'falling', 'waste'].includes(view) : !OFF_AT_FIRST.includes(group));
 
 // The settings as they are until the geologist changes them, and which of them each view has. The commodity is a choice, not
 // a setting, and has no usual one. `least` null stands for the room the ranking itself asks for; `near` 3 is up to 1 km.
@@ -29,6 +30,7 @@ export const USUAL = {
   fallingList: 'closed', fallingWhen: 'recent', fallingFree: false, // falling open
   onlyOpen: false, // open ground and lands
   years: 10, pastHidden: false, // closed claims by company
+  wasteKind: '', wasteLeast: 0, wasteNear: false, wasteAll: false, // mine waste
   claimColour: 'kind', media: ['rock', 'soil', 'sediment'], strength: 60, // of the layers
 };
 export const SETTINGS = {
@@ -38,6 +40,7 @@ export const SETTINGS = {
   lands: ['onlyOpen'],
   rocks: ['media', 'strength'],
   past: ['years', 'pastHidden'],
+  waste: ['wasteKind', 'wasteLeast', 'wasteNear', 'wasteAll'],
   '': ['media', 'strength'],
 };
 

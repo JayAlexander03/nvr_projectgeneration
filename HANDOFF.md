@@ -199,7 +199,7 @@ Who decided and when stands in brackets; without them it is a default of the app
 
 | Topic | Decision |
 | --- | --- |
-| One view at a time | Ranked ground (opens first), Recent staking, Falling open; then under More views Open ground and lands, Geology, Closed claims by company, and Active claims and land managers, which has every layer for a mix of one's own (owner, 27 to 29 December). Ask before adding a view |
+| One view at a time | Ranked ground (opens first), Recent staking, Falling open; then under More views Open ground and lands, Geology, Closed claims by company, Mine waste (owner, 2 January), and Active claims and land managers, which has every layer for a mix of one's own (owner, 27 to 29 December). Ask before adding a view |
 | A click | Takes the quarter section from zoom 11, with a button to the whole section (owner, 29 December). Not 40 acres: most claims are drawn by the quarter section |
 | Green answer | Only where a full claim fits on free ground of what was clicked, and no doubt hangs on it; otherwise amber. The headline says the same in words (`verdict` in `public/answer.js`): "likely open", "may not be open", "partly claimed", "nothing likely open". The evidence stands on the line below |
 | 40-acre cells where BLM has none | The app makes approximate ones, labelled approximate (`src/cells.js`) |
@@ -235,6 +235,7 @@ The views of the Explorer:
 | Open ground and lands | Solid: likely open, by manager. Pale: everything else. Closed areas by name |
 | Geology | Rock units, faults, samples as dots, geophysics pictures, state survey layers |
 | Closed claims by company | Who held ground before, back to 1976 |
+| Mine waste | Tailings, dumps, leach piles and slag on likely open ground; a tick adds the rest. Shown only: no ranking reads it |
 | Active claims and land managers | Every layer |
 
 **Rules for every page**
@@ -353,7 +354,7 @@ Search the file for a heading; most carry their date there.
 | Records, samples and other evidence | MRDS; Critical minerals; Phase 5: survey; Phase 5: more evidence; Four more mine lists; Six sources beside the scores; Arizona survey; Geochemistry: samples as dots |
 | Claim monitoring, Companies, Activity | Phase 2, claim monitoring: survey and foundations; Companies page; Companies corrected; Alerts; Alerts that help to choose, and closeness on the cards; Activity page; The Activity page; Notices and Plans of Operations; Acceptance checks of Phase 2; The app keeps itself fresh |
 | Rankings | Phase 3, prospectivity; The owner's vision for the map and commodities; Ranked ground; Evidence near new staking, and the whole block; Only the strongest evidence; The best blocks in view; Pieces without section lines are ranked by squares |
-| Views of the Explorer | Explorer; Recent staking; Recent staking in steps; Open ground and lands; Geophysics overlays; Geology: rock units and faults; More detailed geologic maps; Falling open page and closed-claims sync; Activity and Falling open join the Explorer; Closed claims by company |
+| Views of the Explorer | Explorer; Recent staking; Recent staking in steps; Open ground and lands; Geophysics overlays; Geology: rock units and faults; More detailed geologic maps; Falling open page and closed-claims sync; Activity and Falling open join the Explorer; Closed claims by company; Mine waste |
 | The panel, the report and words on screen | A shorter Explorer; A simpler panel; One meaning for each colour and stripe; The report, the menu and the other pages; Layers that belong to the view; A click takes the quarter section; Safer answers; Search; Wording, colours and folding; Back to usual settings; The signs cleared up; Simpler pages without losing information; Five steps after the second evaluation; Third evaluation; Claims the map does not show; Periods, filters and decisions; Fourth evaluation |
 | Candidates | Phase 4: survey; Phase 4: candidates; Legal descriptions and counties; From a report to a candidate; The whole block from the report |
 | HANDOFF.md before it was shortened | Section 2, Where things stand; Section 3, Database: running; Section 4, How the owner wants to work; Section 5, Decisions; Section 6, Pages; Section 7, Architecture; Section 8, Phases; Section 11, Open items; Section 12, Risks to keep in view |

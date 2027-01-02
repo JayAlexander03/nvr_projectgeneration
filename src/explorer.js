@@ -8,6 +8,7 @@ const { isBuilt } = require('./sync/targets');
 const { readRanked, readEvidenceRules, possibleEvidence, closeAsOf, rankedGround, PERIODS } = require('./ranked');
 const { readStakingSetup } = require('./staking');
 const { readPastSetup, pastOf } = require('./past');
+const { readWasteSetup, wasteAt } = require('./waste');
 const { readFallingSetup, fallingAt } = require('./falling-open');
 const { landAge } = require('./land-age');
 const { mappedStates } = require('./sync/cell-minerals');
@@ -64,6 +65,7 @@ async function readSetup(db) {
     ranked: { built: await isBuilt(db), asOf: await closeAsOf(db), found: await rankedGround(db), periods: PERIODS, least: Number(await getSetting(db, 'target_min_claims')), leastStaking: Number(await getSetting(db, 'activity_least_claims')), rules: await readEvidenceRules(db), possible: await possibleEvidence(db) },
     staking: await readStakingSetup(db),
     past: await readPastSetup(db),
+    waste: await readWasteSetup(db),
     falling: await readFallingSetup(db),
     lands: (await db.query(
       `SELECT EXISTS (SELECT 1 FROM app.open_manager) AS built, ARRAY(SELECT DISTINCT status FROM app.named_area) AS statuses,
@@ -521,6 +523,7 @@ async function readPlace(db, lon, lat, sample = null, part = 'section') {
     reports: section ? await nearbyReports(db, section.section_id, km) : [],
     potential: section ? await potentialOf(db, section.section_id) : [],
     past: section ? await pastOf(db, named) : null,
+    waste: await wasteAt(db, { area, args, clicked, argsWithPoint, isSection: Boolean(section), parts: quarter && ranked ? ranked.parts : null }),
     falling: await fallingAt(db, ground, args, quarter ? (geom) => `ST_Area(ST_Intersection(${geom}, a.geom)::geography) >= ${MIN_OVERLAP} AND ${countsOn(geom)}` : undefined),
     rocks: await rocksAt(db, area, args, clicked, argsWithPoint, share, kept),
     surveyPlaces: await nearbyPlaces(db, ...askedWhole, km),

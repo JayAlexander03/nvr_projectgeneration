@@ -135,6 +135,7 @@ test('serves a tile for every layer, cut from the stored shapes', async () => {
   await pool.query("INSERT INTO app.past_township SELECT plss_id, '{1,1,1,1}', '{0,0,0,0}', '2020-01-01', NULL FROM land.township");
   await pool.query(`INSERT INTO claims.closed_claim (serial_number, geo_state, claim_type, closed_about, closed_basis, is_listed, first_seen, last_seen, open_share, geom)
                     VALUES ('C1', 'NV', 'lode', now()::date - 5, 'blm_modified', true, now(), now(), 0, ST_Multi(${box(-117, 39, 0.01)}))`);
+  await pool.query(`INSERT INTO geo.mine_waste (id, source_code, kind, type, state, acres, geom, at, ground) VALUES ('w', 'waste_shapes', 'dump', 'Mine Dump', 'NV', 5, ${box(-117, 39, 0.01)}, ST_SetSRID(ST_MakePoint(-116.997, 39.003), 4326), 'free')`);
   await goodGround();
   const middle = Object.values((await pool.query('SELECT ST_X(p) AS x, ST_Y(p) AS y FROM (SELECT ST_PointOnSurface(geom) AS p FROM land.township LIMIT 1) t')).rows[0]);
   for (const [name, layer] of Object.entries(LAYERS)) {

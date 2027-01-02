@@ -36,6 +36,7 @@ const { syncReports } = require('./reports');
 const { syncActiveMines, syncCores, syncDistricts } = require('./arizona');
 const { syncPotential } = require('./potential');
 const { syncRocks, syncYoungFaults } = require('./rocks');
+const { SOURCES: WASTE_SOURCES, syncWaste, syncWasteRecords } = require('./waste');
 const { syncPlaceNames } = require('./place-names');
 const { syncMarketPrices } = require('./market-prices');
 const { syncMonthlyPrices } = require('./monthly-prices');
@@ -51,6 +52,7 @@ const stepName = (source) => source.replaceAll('_', '-');
 const HOLDERS = ['claims', ...LISTINGS.map((source) => stepName(source.replace('claims_', 'names-'))), ...Object.keys(BLM_LAYERS).map(stepName)];
 const MINES = MINE_SOURCES.map(stepName); // mines-usmin, mines-id ... mines-or
 const ESTATE = Object.keys(ESTATE_SOURCES).map(stepName); // minerals-co ... minerals-or-wa
+const WASTE = WASTE_SOURCES.map(stepName); // waste-shapes, waste-points, waste-inventory
 const CLOSURES = ['withdrawals', 'usfs-withdrawals', 'wilderness', 'study-areas', 'monuments', 'acec', 'usfs-wilderness', 'forest-areas', 'sattitla', 'forest-rivers', 'rivers', 'las-vegas', 'acquired-land', 'surface'];
 const STEPS = {
   states: { source: 'blm_states', once: true, run: syncStates },
@@ -123,6 +125,10 @@ const STEPS = {
   'mines-active-az': { source: 'mines_active_az', once: true, run: syncActiveMines() },
   'cores-az': { source: 'cores_az', once: true, run: syncCores() },
   'districts-az': { source: 'districts_az', once: true, run: syncDistricts() },
+  // Mine waste and tailings, for a view of their own: read again only when the USGS changed them, and never ranked. How much of it is
+  // likely open follows the ranked ground by itself (placeWaste in src/sync/waste.js).
+  ...Object.fromEntries(WASTE_SOURCES.map((source) => [stepName(source), { source, run: syncWaste(source) }])),
+  'waste-records': { source: 'waste_records', after: [...WASTE, 'mrds', ...MINES, 'mine-repeats'], run: syncWasteRecords },
   // Rock units and faults of the USGS, for the Geology view: read again only when they changed, and never ranked.
   rocks: { source: 'usgs_rocks', after: ['states'], run: syncRocks },
   'young-faults': { source: 'usgs_young_faults', after: ['states'], run: syncYoungFaults },

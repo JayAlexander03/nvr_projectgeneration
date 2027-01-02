@@ -42,6 +42,7 @@
         <option value="lands">Open ground and lands</option>
         <option value="rocks">Geology</option>
         <option value="past">Closed claims by company</option>
+        <option value="waste">Mine waste</option>
         <option value="">Active claims and land managers</option>
       </optgroup>
     </select>
@@ -232,6 +233,22 @@
       <h2 class="small">Largest holders in view</h2>
       <ol id="largest" class="busiest"></ol>
       <p id="largest-note" class="note" role="status"></p>
+    </div>
+    <div id="waste-box" hidden>
+      <label for="waste-kind">Kind of waste</label>
+      <select id="waste-kind"><option value="">Every kind</option><option value="tailings">Tailings</option><option value="dump">Mine dumps</option><option value="leach">Leach piles and ponds</option><option value="slag">Slag</option><option value="other">Ponds, stockpiles and other</option></select>
+      <label for="waste-least">Size</label>
+      <select id="waste-least"><option value="0">Any size</option><option value="1">1 acre or more</option><option value="5">5 acres or more</option><option value="20">20 acres or more</option></select>
+      <label class="layer"><input type="checkbox" id="waste-near"> Only near a mine with <span id="waste-commodity"></span></label>
+      <label class="layer"><input type="checkbox" id="waste-all"> Also waste on ground that is not open</label>
+      <ul class="key scores" id="waste-key"></ul>
+      <div class="check-here"></div>
+      <p class="note">From old maps: a pile may be gone, reclaimed or worked again. <strong>Open ground does not make the pile free to take:</strong> it can belong to an earlier owner, and can bring the duty to clean it up.</p>
+      <p id="waste-note" class="note"></p>
+      <div class="stripes-here"></div>
+      <h2 class="small" id="waste-title">Largest in view</h2>
+      <ol id="waste-list" class="busiest" aria-labelledby="waste-title"></ol>
+      <p id="waste-count" class="note" role="status"></p>
     </div>
     <p id="score-note" class="note" hidden></p>
     <div id="check-home">

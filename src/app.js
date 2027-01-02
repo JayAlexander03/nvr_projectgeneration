@@ -19,6 +19,7 @@ const { createCells } = require('./cells');
 const { readEvidenceRules, saveEvidenceRules, readNear, readBest, readBlock, rankedGround } = require('./ranked');
 const { readGroups, readGroup, readOperation, readTownships, readLocated, readClaimPlace, readParty } = require('./staking');
 const { readLargest } = require('./past');
+const { readWaste } = require('./waste');
 const { createCandidates } = require('./candidates');
 const { find } = require('./find');
 const { exportCandidate } = require('./export');
@@ -170,6 +171,11 @@ function createApp({ db, sync, tileDb = db, readDb = db, onError = () => {}, ove
   // The largest holders of closed claims in view: ?years=10&box=west,south,east,north (years 0 is all).
   app.get('/api/explorer/past', async (req, res) => {
     res.set('cache-control', 'no-store').json(await readLargest(readDb, req.query));
+  });
+
+  // The largest piles of mine waste in view: ?box=west,south,east,north&metal=1, narrowed by &kind=, &least= and &near=; &all=1 also those not on open ground.
+  app.get('/api/explorer/waste', async (req, res) => {
+    res.set('cache-control', 'no-store').json(await readWaste(readDb, req.query));
   });
 
   // The map library, from node_modules: nothing is fetched from outside. The browser asks each time whether it changed: its address has no version.

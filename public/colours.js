@@ -10,6 +10,7 @@
 //   red or orange to blue or purple   from the newest claims to the oldest
 //   clear blue ground   in Falling open: closed claims, and no active claim there now
 //   pale colour of a manager       who manages the land, not whether it is open; solid: likely open
+//   orange, brown, green, black and grey dots   in Mine waste: tailings, dumps, leach piles, slag and the rest; a ring: partly claimed
 //   grey lines          townships and sections
 
 export const COLOR = {
@@ -18,6 +19,7 @@ export const COLOR = {
   claim: '#0b4f9e', placer: '#9a6a00', site: '#5f6368', candidate: '#c2007a',
   large: '#0b4f9e', tracked: '#1f9fd0', untracked: '#b07a00', individual: '#8c2f5f',
   mineral: '#00798c', deposit: '#3fb8a5', leased: '#7a5230', undecided: '#787878', potential: '#8a4b08', survey: '#4a5568', 'young-fault': '#d4380d',
+  tailings: '#e0700a', dump: '#6d4a33', leach: '#4c9a2a', slag: '#2b2b33', 'other-waste': '#858b94',
 };
 for (const [name, hex] of Object.entries(COLOR)) document.documentElement.style.setProperty('--map-' + name, hex);
 

@@ -1214,6 +1214,19 @@ Group 4, speed and upkeep. No migration:
 
 Reviewed as the groups before. Four of five findings held and were corrected: Recent staking stayed half read when left too soon and its message of a failure vanished with the first move of the map; a read of prices made a stopped sync good; and two sources had a second limit that the take-over did not reach.
 
+### Mine waste, 2 January 2027 (migration 079)
+
+Asked for by the owner: mine waste and tailings on open land, as a view of its own. It ranks nothing.
+
+- **Sources**, all of the USGS and in the public domain: the features of its topographic maps (6,274 outlines and 17 points in the covered states, mostly of 1940 to 1990, without a commodity) and its National Mine Waste Inventory (423 points: AZ, CO, MT, NM, NV, UT), which names commodity, mine, Superfund and reclaimed status. Read again only when the USGS changed them.
+- **Looks right, is not:** layer 20 of the inventory's service, "Mine Waste Sites (points)", holds prospects, pits and adits.
+- **Each pile once:** 372 outlines repeat one of another map sheet, which means more than half of them lies inside it, and 148 points of the inventory stand on or within 50 m of an outline of the same kind. The newer map is kept, and the inventory's facts are told with the outline.
+- **On open ground:** by `app.section_open`, where half the pile or 5 acres lies on it: 273 free, 385 on ground partly claimed, of 6,194. `placeWaste` runs inside `storeOpen`, so the two never differ. The list says so where the ground may not be open; that holds for 33 of the 273.
+- **Reviewed** by others than the builder; every finding held and was corrected. Those that mattered: a small new outline hid the large old field around it (1,929 acres behind 12), the report gave the open acres of the whole pile on a section where none of it is open, and a click far out opened the section beside the pile.
+- **Found in passing, not changed:** 61 pieces of partly claimed ground that are closed to all but metals keep under an acre in `acres_nm` with no shape, and `src/tiles.js` and `src/quarters.js` read them as open to other minerals. `openSql` in `src/sync/targets.js` should store 0 there.
+- **The mines near** are records within 1 km. Placers count here, unlike in the rankings: dredge tailings are what a gold placer left.
+- **Not here yet:** version 2 of the inventory (October 2026, https://doi.org/10.5066/P148EEUA), for all eleven states with tonnage and grade where known. It is a file on ScienceBase, which refuses programs: the owner has to download it. Ask before building the import.
+
 ## HANDOFF.md as it stood on 1 January 2027
 
 The sections that were shortened or corrected, as they were before. Sections 1 and 9, and the rules for remote services, stand in HANDOFF.md.

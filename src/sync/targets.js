@@ -15,6 +15,7 @@ const scores = require('./scores');
 const { SOURCES: MINE_LISTS } = require('./mines');
 const { OTHER_CODES } = require('./geochem');
 const lands = require('./lands');
+const { placeWaste } = require('./waste');
 const { CLAIMS_DAY } = require('../claims-day');
 const { applyPending } = require('../land-rules');
 
@@ -242,6 +243,7 @@ async function storeOpen(db, states) {
   await db.query('INSERT INTO app.section_open SELECT * FROM app.section_open_stage');
   await db.query('INSERT INTO app.section_link SELECT * FROM app.section_link_stage ON CONFLICT DO NOTHING');
   await lands.storeLands(db, states);
+  await placeWaste(db, states);
 }
 
 // --------------------------------------------------------------- closeness
